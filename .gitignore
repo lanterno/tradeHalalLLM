@@ -50,3 +50,8 @@ coverage.xml
 # Local planning notes: they map open weaknesses of a public repo (CLAUDE.md).
 docs/MODERNIZATION_PLAN.md
 docs/assessment/
+
+# Plans that map where the edge is hoped to be and what is weak: local only, like MODERNIZATION_PLAN.md
+docs/ISSUES.md
+docs/EVENT_DRIVEN_ROADMAP.md
+docs/CORE_PORTFOLIO_ROADMAP.md

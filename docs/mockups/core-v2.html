@@ -1,0 +1,859 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halal Trader — Core portfolio mockup v2</title>
+<style>
+  :root {
+    --bg: #0a0a0f; --surface: #111118; --hover: #1a1a2e; --border: #1a1a2e;
+    --accent: #4ade80; --loss: #f87171; --warn: #facc15; --orange: #fb923c;
+    --muted: #6b7280; --text: #e0e0e0; --blue: #60a5fa; --purple: #c084fc;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--blue); text-decoration: none; }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); } .up { color: var(--accent); } .down { color: var(--loss); } .warn { color: var(--warn); }
+  .white { color: #fff; }
+  .xs { font-size: 11px; }
+  .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 10px; }
+  .label .muted, .label a { text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+  .frame { display: flex; min-height: 100vh; }
+  nav { width: 220px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--surface); padding: 20px 12px; }
+  nav .brand { display: flex; gap: 8px; align-items: center; font-weight: 700; color: #fff; font-size: 17px; padding: 0 8px 18px; }
+  nav .brand i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  nav .grp { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: #4b5563; padding: 14px 10px 4px; }
+  nav a { display: block; padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; }
+  nav a.on { background: var(--hover); color: #fff; }
+  main { flex: 1; min-width: 0; padding: 24px; }
+
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { font-size: 24px; color: #fff; display: flex; align-items: center; gap: 10px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+           padding: 3px 8px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
+  .badge.prod { color: var(--accent); border-color: #4ade8055; background: #4ade8010; }
+  .badge.paper { color: var(--warn); border-color: #facc1555; background: #facc1510; }
+  .sub { font-size: 13px; color: var(--muted); margin-top: 4px; max-width: 780px; }
+  .meta { font-size: 12px; color: var(--muted); text-align: right; }
+  .meta b { color: #fff; font-weight: 500; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  .big { font-size: 22px; font-weight: 700; color: #fff; margin: 2px 0; }
+  .big.warn { color: var(--warn); }
+  .big small { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .note { font-size: 11px; margin-top: 10px; padding: 7px 9px; border-radius: 8px; }
+  .warnline { color: var(--warn); background: #facc150d; border: 1px solid #facc1530; }
+  .tag { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 5px; white-space: nowrap; font-weight: 600; }
+  .tag.bad { color: var(--loss); background: #f8717118; }
+  .tag.dim { color: var(--muted); background: #6b728018; }
+  .tag.next { color: var(--blue); background: #60a5fa14; }
+  .sd { display: inline-block; width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+
+  /* ── summary strip ── */
+  .strip { display: grid; grid-template-columns: 1.25fr 1.15fr 1.1fr 1fr 1fr 1.1fr; padding: 0; margin-bottom: 16px; }
+  .strip > div { padding: 14px 16px; border-right: 1px solid var(--border); min-width: 0; }
+  .strip > div:last-child { border-right: 0; }
+  .strip p { font-size: 12px; color: var(--muted); }
+  .strip p b { color: #fff; font-weight: 500; }
+  .hero { font-size: 28px; font-weight: 700; color: #fff; letter-spacing: -.01em; }
+  .split { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin: 8px 0 6px; background: #1a1a2e; gap: 2px; }
+  .vs { display: grid; gap: 3px; font-size: 12px; margin-top: 4px; }
+  .vs div { display: flex; justify-content: space-between; gap: 6px; }
+
+  /* ── gate + performance ── */
+  .two { display: grid; grid-template-columns: 1.12fr 1fr; gap: 16px; margin-bottom: 16px; align-items: start; }
+  .gtop { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .gtop .big { font-size: 18px; }
+  .tl { display: grid; grid-template-columns: repeat(21, 1fr); gap: 3px; margin: 18px 0 6px; position: relative; }
+  .tleg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: var(--muted); margin-bottom: 12px; }
+  .tleg span { display: inline-flex; align-items: center; gap: 6px; }
+  .k { display: inline-block; width: 14px; height: 8px; border-radius: 2px; background: #1a1a2e; }
+  .k.done { background: var(--accent); } .k.sell { box-shadow: inset 0 0 0 2px var(--loss); } .k.twenty { box-shadow: inset 0 0 0 2px #ffffff55; }
+  .k.mon { background: #facc1540; box-shadow: inset 0 0 0 2px var(--warn); } .k.now { width: 2px; height: 14px; background: #fff; }
+  .td { position: relative; text-align: center; }
+  .td i { display: block; height: 10px; border-radius: 3px; background: #1a1a2e; }
+  .td span { font-size: 9px; color: #4b5563; }
+  .td.done i { background: var(--accent); }
+  .td.sell i { box-shadow: inset 0 0 0 2px var(--loss); }
+  .td.twenty i { box-shadow: inset 0 0 0 2px #ffffff55; }
+  .td.mon i { background: #facc1540; box-shadow: inset 0 0 0 2px var(--warn); }
+  .td .fl { position: absolute; bottom: 24px; font-size: 10px; white-space: nowrap; line-height: 1.2; }
+  .td.done .fl { left: 0; color: var(--accent); }
+  .td.sell .fl { left: 50%; transform: translateX(-50%); color: var(--loss); }
+  .td.twenty .fl { left: 50%; transform: translateX(-50%); color: #d1d5db; }
+  .td.mon .fl { right: 0; color: var(--warn); text-align: right; }
+  .td.today::after { content: ""; position: absolute; left: 50%; top: -5px; width: 2px; height: 20px; margin-left: -1px; background: #fff; border-radius: 1px; }
+  .checks { display: grid; }
+  .ck { display: grid; grid-template-columns: 22px 1fr 120px 74px; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid #1a1a2e; font-size: 13px; }
+  .ck .ic { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+  .ck .ic.y { background: #4ade8022; color: var(--accent); }
+  .ck .ic.p { border: 2px solid var(--warn); background: conic-gradient(var(--warn) var(--f), transparent 0); }
+  .ck .ic.o { border: 2px solid #374151; }
+  .ck b { color: #fff; font-weight: 500; }
+  .ck .d { font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .ck .when { font-size: 11px; color: var(--muted); text-align: right; }
+  .ck .when b { display: block; color: #d1d5db; font-weight: 500; }
+  .meter { height: 8px; background: #1a1a2e; border-radius: 3px; position: relative; }
+  .meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--warn); }
+  .meter.c i { background: var(--accent); }
+  .meter .z { position: absolute; left: 50%; top: -3px; width: 1px; height: 12px; background: #ffffff66; }
+  .meter .lim { position: absolute; top: -3px; width: 1px; height: 12px; background: var(--loss); opacity: .7; }
+  .mt { font-size: 10px; color: var(--muted); margin-top: 3px; display: flex; justify-content: space-between; }
+
+  .perf { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; align-items: start; }
+  svg.pchart { width: 100%; height: auto; display: block; }
+  .pchart .gl { stroke: #1a1a2e; stroke-width: 1; }
+  .pchart .ax { fill: #6b7280; font-size: 10px; }
+  .pchart .ac { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .pchart .acd { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+  .pchart .bk { fill: none; stroke: var(--blue); stroke-width: 2; stroke-dasharray: 5 3; }
+  .pchart .bkd { fill: var(--blue); stroke: var(--surface); stroke-width: 2; }
+  .pchart .bkp { stroke: #60a5fa55; stroke-width: 1.5; stroke-dasharray: 2 4; }
+  .pchart .pend { fill: var(--surface); stroke: var(--blue); stroke-width: 1.5; stroke-dasharray: 2 2; }
+  .pchart .lab { fill: #fff; font-size: 11px; font-weight: 600; }
+  .pchart .labb { fill: #93c5fd; font-size: 11px; }
+  .bbr { display: grid; grid-template-columns: 40px 1fr 52px 62px; gap: 8px; align-items: center; font-size: 12px; padding: 4px 0; }
+  .bbt { height: 8px; background: #1a1a2e; border-radius: 0 3px 3px 0; }
+  .bbt i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: #6b7280; }
+  .bbr.core .bbt i { background: var(--accent); }
+  .bbr b { color: #fff; text-align: right; font-weight: 600; }
+  .bbr .xs { text-align: right; }
+  .ptab { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 12px; }
+  .ptab th { text-align: right; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 5px 6px; border-bottom: 1px solid var(--border); }
+  .ptab th:first-child, .ptab td:first-child { text-align: left; }
+  .ptab td { text-align: right; padding: 6px; border-bottom: 1px solid #15151f; }
+  .ptab td:first-child { color: #d1d5db; }
+  .leg { display: flex; gap: 12px; white-space: nowrap; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .leg i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; }
+
+  /* ── holdings ── */
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .bar > div { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .search { background: var(--bg); border: 1px solid var(--border); border-radius: 9px; color: #fff; font-size: 12px; padding: 6px 10px; width: 210px; }
+  .search::placeholder { color: var(--muted); }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+  .seg button { background: transparent; border: 0; border-right: 1px solid var(--border); color: var(--muted); font-size: 12px; padding: 6px 11px; cursor: pointer; font-family: inherit; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: var(--hover); color: #fff; }
+  .seg button b { color: #fff; font-weight: 600; margin-left: 4px; }
+  .segl { font-size: 11px; color: var(--muted); }
+  .toggle { font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+  .toggle i { width: 26px; height: 14px; border-radius: 7px; background: #1a1a2e; position: relative; display: inline-block; }
+  .toggle i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+
+  .sstrip { display: flex; gap: 3px; margin: 22px 0 8px; }
+  .ss { min-width: 0; }
+  .ss .sl { font-size: 11px; color: #d1d5db; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 16px; margin-bottom: 3px; border-left: 2px solid var(--c); padding-left: 5px; }
+  .ss .sl b { color: #fff; font-weight: 600; }
+  .sc2 { display: flex; gap: 2px; height: 30px; }
+  .sc2 i { background: var(--c); opacity: .78; border-radius: 3px; font-style: normal; font-size: 10px; font-weight: 700; color: #0a0a0f; display: flex; align-items: center; justify-content: center; overflow: hidden; min-width: 0; }
+  .sc2 i.rest { opacity: .32; }
+  .sleg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: #c7c9cf; margin-bottom: 14px; }
+  .sleg span { display: inline-flex; align-items: center; gap: 5px; }
+  .sleg i { width: 8px; height: 8px; border-radius: 2px; }
+  .sleg b { color: #fff; font-weight: 500; }
+
+  .alert { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: #f871710c; border: 1px solid #f8717140; font-size: 12px; margin-bottom: 12px; }
+  .alert .ttl { color: #fff; font-weight: 600; font-size: 13px; }
+  .alert .ax { margin-left: auto; text-align: right; white-space: nowrap; }
+
+  table { width: 100%; border-collapse: collapse; }
+  table.ht { table-layout: fixed; }
+  th { text-align: left; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th.r, td.r { text-align: right; }
+  td { padding: 8px 10px; border-bottom: 1px solid #15151f; vertical-align: middle; font-size: 13px; }
+  table.ht td { padding: 5px 10px; line-height: 1.3; }
+  tr.h:hover td, tr.g:hover td { background: #14141d; }
+  .sy { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; }
+  .sy b { color: #fff; font-size: 14px; }
+  .nm { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .rk { color: #4b5563; font-size: 11px; width: 16px; text-align: right; flex-shrink: 0; }
+  tr.sub .sy { padding-left: 36px; }
+  tr.sub td { background: #0e0e15; }
+  tr.g td { background: #0f0f17; }
+  tr.g.open td { border-bottom-color: #1a1a2e; }
+  tr.g .chev { color: var(--muted); width: 12px; display: inline-block; flex-shrink: 0; font-size: 11px; }
+  tr.g .sy b { font-size: 13px; }
+  .gn { font-size: 11px; color: #4b5563; margin-left: 4px; }
+  tr.sold td { background: #f871710a; }
+  tr.div td { padding: 14px 10px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); border-bottom: 1px solid var(--border); }
+  tr.div td span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .wb { position: relative; height: 8px; background: #15151f; border-radius: 0 3px 3px 0; }
+  .wf { height: 8px; border-radius: 0 4px 4px 0; opacity: .85; }
+  .wt { position: absolute; top: -3px; width: 2px; height: 14px; background: #fff; border-radius: 1px; }
+  .db { position: relative; height: 6px; background: #15151f; border-radius: 3px; margin-bottom: 3px; }
+  .db .dm { position: absolute; left: 50%; top: -3px; width: 1px; height: 12px; background: #374151; }
+  .db .df { position: absolute; top: 0; height: 6px; background: #9ca3af; }
+  .db .df.r { left: 50%; border-radius: 0 3px 3px 0; } .db .df.l { right: 50%; border-radius: 3px 0 0 3px; }
+  td.sc { text-align: right; }
+  .ok { color: var(--accent); font-size: 12px; }
+  .tfoot { font-size: 11px; color: var(--muted); padding: 10px 10px 2px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .more { text-align: center; padding: 10px; font-size: 12px; }
+
+  /* ── runs + execution ── */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; margin-top: 16px; }
+  tr.run td { font-size: 13px; }
+  tr.run td.r { white-space: nowrap; }
+  tr.run.next td { color: #93c5fd; background: #60a5fa08; }
+  tr.run.next td b { color: #bfdbfe; }
+  tr.run.open td { background: #14141d; border-bottom-color: transparent; }
+  tr.run.dim td { color: var(--muted); }
+  tr.run td b { color: #fff; font-weight: 600; }
+  .kind { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .kind.m { color: var(--purple); background: #c084fc18; }
+  .kind.d { color: #d1d5db; background: #6b728020; }
+  .kind.p { color: var(--muted); border: 1px dashed #374151; }
+  .kind.s { color: var(--blue); background: #60a5fa14; }
+  tr.ord td { background: #14141d; padding: 2px 16px 14px; border-bottom: 1px solid var(--border); }
+  table.ot td, table.ot th { font-size: 12px; padding: 5px 8px; }
+  table.ot th { font-size: 9px; }
+  .chev2 { color: var(--muted); width: 18px; }
+  .xq { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .xq > div { background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; }
+  .xq b { color: #fff; font-size: 17px; display: block; }
+  .xq b.warn { color: var(--warn); }
+  .side h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 14px 0 8px; display: flex; justify-content: space-between; }
+  .side h3:first-child { margin-top: 0; }
+  .side h3 span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .hist { position: relative; display: flex; gap: 2px; align-items: flex-end; height: 64px; border-bottom: 1px solid #374151; }
+  .hb { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+  .hb i { display: block; width: 100%; background: #9ca3af; border-radius: 3px 3px 0 0; min-height: 0; }
+  .hb.neg i { background: var(--accent); opacity: .8; }
+  .hb.ovf i { opacity: .45; }
+  .hm { position: absolute; top: -4px; bottom: -4px; width: 1px; }
+  .hm.z { background: #ffffff88; } .hm.b { background: var(--blue); }
+  .hax { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 3px; }
+  .worst { list-style: none; font-size: 12px; }
+  .worst li { display: grid; grid-template-columns: 1fr 76px 56px; gap: 6px; padding: 4px 0; border-top: 1px solid #1a1a2e; text-align: right; }
+  .worst li b { text-align: left; }
+  .side p.x { font-size: 11px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+
+  /* ── phone + notes ── */
+  .below { display: grid; grid-template-columns: 410px 1fr; gap: 24px; margin-top: 28px; align-items: start; }
+  .phone { width: 390px; border: 1px solid #2a2a3e; border-radius: 28px; background: var(--bg); overflow: hidden; }
+  .phone .pt { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .phone .pt b { color: #fff; }
+  .phone .pin { padding: 14px 14px 18px; }
+  .pcard { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-top: 10px; }
+  .pkv { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); padding: 2px 0; }
+  .pkv b { color: #fff; font-weight: 500; }
+  .pchips { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .pchips span { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+  .pchips span b { color: #fff; font-weight: 600; }
+  .pprog { height: 8px; border-radius: 4px; background: #1a1a2e; overflow: hidden; margin: 8px 0 6px; }
+  .pprog i { display: block; height: 100%; background: var(--warn); }
+  .pstrip { display: flex; gap: 2px; height: 10px; margin: 8px 0 4px; }
+  .pstrip i { border-radius: 2px; opacity: .8; }
+  .pr { display: flex; justify-content: space-between; gap: 10px; padding: 8px 2px; border-bottom: 1px solid #15151f; align-items: center; }
+  .pr .pl { display: flex; gap: 7px; align-items: center; min-width: 0; }
+  .pr .pl b { color: #fff; }
+  .pr .pl .xs { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pr .pv { text-align: right; flex-shrink: 0; display: flex; flex-direction: column; }
+  .pg { display: flex; justify-content: space-between; gap: 8px; padding: 8px 2px; border-bottom: 1px solid #15151f; font-size: 12px; align-items: center; }
+  .pg > span:first-child { display: inline-flex; gap: 6px; align-items: center; color: #d1d5db; }
+  .pg .chev { color: var(--muted); }
+  .pchk { display: grid; gap: 5px; font-size: 12px; margin-top: 6px; }
+  .pchk div { display: flex; gap: 8px; } .pchk .y { color: var(--accent); } .pchk .o { color: var(--muted); }
+  .prun { display: grid; grid-template-columns: 62px 1fr auto; gap: 8px; padding: 7px 0; border-top: 1px solid #1a1a2e; font-size: 12px; align-items: baseline; }
+  .prun:first-of-type { border-top: 0; }
+  .ph2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 16px 0 6px; display: flex; justify-content: space-between; }
+  .ph2 span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .notes h2 { font-size: 16px; color: #fff; margin-bottom: 10px; }
+  .notes ol { padding-left: 18px; display: grid; gap: 8px; font-size: 13px; color: #c7c9cf; }
+  .notes ol b { color: #fff; }
+  .notes .mock { margin-top: 14px; padding: 10px 12px; border: 1px dashed #ffffff22; border-radius: 10px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="frame">
+<nav>
+  <div class="brand">Halal Trader <i></i></div>
+  <div class="grp">Core portfolio</div>
+  <a>Home</a><a class="on">Core portfolio</a><a>Positions</a><a>Halal</a>
+  <div class="grp">Research · advisory</div>
+  <a>Stock of the Day</a><a>Belief Board</a><a>Insights</a>
+  <div class="grp">Day-trader · retired</div>
+  <a>Trades</a><a>Analytics</a><a>Decisions</a>
+  <div class="grp">Operations</div>
+  <a>Risk &amp; Halt</a><a>Observability</a><a>System</a>
+</nav>
+<main>
+  <div class="head">
+    <div>
+      <h1>Core portfolio <span class="badge prod">The product</span> <span class="badge paper">● Paper</span></h1>
+      <div class="sub">The largest 100 names the strict halal screen passes, cap-weighted, rebalanced monthly within bands, on its own Alpaca account. A holding that stops passing is sold at the next daily check. Real money only after the gate below passes.</div>
+    </div>
+    <div class="meta">account snapshot <b>16:59 ET</b> · Tue 6 Oct<br>next daily check <b>Wed 7 Oct 15:40 ET</b> · next rebalance <b>Mon 2 Nov</b></div>
+  </div>
+
+  <!-- ═══ SUMMARY ═══ -->
+  <div class="card strip">
+    <div>
+      <div class="label">Equity</div>
+      <div class="hero num">$105,543.32</div>
+      <p class="num"><span class="up">+$742.80 (+0.71%)</span> today</p>
+    </div>
+    <div>
+      <div class="label">Today vs halal ETFs</div>
+      <div class="big num up">+0.03 pts <small>vs SPUS</small></div>
+      <div class="vs num">
+        <div><span class="muted">vs HLAL</span><span class="down">−0.12 pts</span></div>
+        <div><span class="muted">vs SPY</span><span class="up">+0.18 pts</span></div>
+      </div>
+      <p class="num" style="margin-top:3px">SPUS +0.68% · HLAL +0.83% today</p>
+    </div>
+    <div>
+      <div class="label">Since funding · 5 Oct</div>
+      <div class="big num up">+0.52% <small class="num">+$543.32</small></div>
+      <p>from <b class="num">$105,000</b> cash. Day one closed <span class="down num">−0.19%</span>: the fills cost <b class="num">$200.56</b> against the close.</p>
+    </div>
+    <div>
+      <div class="label">Cash</div>
+      <div class="big num">$1,036.61</div>
+      <div class="split"><i style="width:99%;background:var(--accent);opacity:.8"></i><i style="width:1%;background:var(--blue)"></i></div>
+      <p class="num">0.98% · invested <b>$104,507</b></p>
+    </div>
+    <div>
+      <div class="label">Positions</div>
+      <div class="big num">100</div>
+      <p><span class="tag bad">1 to be sold</span> CRDO, Wed</p><p class="num" style="margin-top:3px">top 10 = <b>66.7%</b></p>
+    </div>
+    <div>
+      <div class="label">Mode</div>
+      <div class="big warn">Paper</div>
+      <p>live after the gate passes,<br>earliest <b>Mon 2 Nov</b></p><p style="margin-top:3px">rebalance <b>Mon 2 Nov 15:40</b></p>
+    </div>
+  </div>
+
+  <!-- ═══ GATE + PERFORMANCE ═══ -->
+  <div class="two">
+    <div class="card">
+      <div class="gtop">
+        <div class="label" style="margin:0">Live-money gate</div>
+        <div class="xs muted">checked every evening · alerts once when it passes</div>
+      </div>
+      <div class="gtop" style="margin-top:6px">
+        <div class="big" style="color:var(--warn)">Not ready <small>· 2 of 6 checks pass</small></div>
+        <div class="xs muted">earliest pass <b class="white">Mon 2 Nov, evening</b></div>
+      </div>
+      <div class="tl" id="tl"><div class="td done" title="Mon 05 Oct"><i></i><span>5</span></div><div class="td done today" title="Tue 06 Oct"><i></i><span>6</span></div><div class="td sell" title="Wed 07 Oct"><i></i><span>7</span></div><div class="td " title="Thu 08 Oct"><i></i><span>8</span></div><div class="td " title="Fri 09 Oct"><i></i><span>9</span></div><div class="td " title="Mon 12 Oct"><i></i><span>12</span></div><div class="td " title="Tue 13 Oct"><i></i><span>13</span></div><div class="td " title="Wed 14 Oct"><i></i><span>14</span></div><div class="td " title="Thu 15 Oct"><i></i><span>15</span></div><div class="td " title="Fri 16 Oct"><i></i><span>16</span></div><div class="td " title="Mon 19 Oct"><i></i><span>19</span></div><div class="td " title="Tue 20 Oct"><i></i><span>20</span></div><div class="td " title="Wed 21 Oct"><i></i><span>21</span></div><div class="td " title="Thu 22 Oct"><i></i><span>22</span></div><div class="td " title="Fri 23 Oct"><i></i><span>23</span></div><div class="td " title="Mon 26 Oct"><i></i><span>26</span></div><div class="td " title="Tue 27 Oct"><i></i><span>27</span></div><div class="td " title="Wed 28 Oct"><i></i><span>28</span></div><div class="td twenty" title="Thu 29 Oct"><i></i><span>29</span></div><div class="td " title="Fri 30 Oct"><i></i><span>30</span></div><div class="td mon" title="Mon 02 Nov"><i></i><span>2</span></div></div>
+      <div class="tleg"><span><i class="k done"></i>ran · 5, 6 Oct</span><span><i class="k now"></i>today</span><span><i class="k sell"></i>CRDO sale · 7 Oct</span><span><i class="k twenty"></i>20th day · 29 Oct</span><span><i class="k mon"></i>first rebalance with sells · 2 Nov</span></div>
+      <div class="checks">
+        <div class="ck"><span class="ic p" style="--f:10%"></span>
+          <div><b>Long enough on paper</b><div class="d">2 of 20 trading days with the account and its book both recorded (the 2 Oct base and 5 Oct)</div></div>
+          <div><div class="meter"><i style="width:10%"></i></div><div class="mt num"><span>2</span><span>20</span></div></div>
+          <div class="when">clears<b>Thu 29 Oct</b></div></div>
+        <div class="ck"><span class="ic p" style="--f:10%"></span>
+          <div><b>Every day accounted for</b><div class="d">a run on 2 of the last 20 trading days. The 18 gaps (9 Sep – 2 Oct) predate the core's first run and roll out of the window</div></div>
+          <div><div class="meter"><i style="width:10%"></i></div><div class="mt num"><span>2</span><span>20</span></div></div>
+          <div class="when">clears<b>Fri 30 Oct</b></div></div>
+        <div class="ck"><span class="ic o"></span>
+          <div><b>A monthly rebalance with sells</b><div class="d">the first rebalance only bought. Tomorrow's CRDO sale is a daily run, so it doesn't count</div></div>
+          <div><div class="meter"><i style="width:0"></i></div><div class="mt"><span>0 of 1</span><span></span></div></div>
+          <div class="when">next chance<b>Mon 2 Nov</b></div></div>
+        <div class="ck"><span class="ic o"></span>
+          <div><b>Tracking error ≤ 3% a year</b><div class="d">needs two daily returns against the book; the second arrives with tonight's evening run</div></div>
+          <div><div class="mt"><span class="muted">not measurable yet</span></div></div>
+          <div class="when">measurable<b>from 7 Oct</b></div></div>
+        <div class="ck"><span class="ic y">✓</span>
+          <div><b>Cumulative gap to the book ≤ ±1%</b><div class="d">−0.14% after day one: the account paid 15:40 prices, the book assumes the close plus 5 bps</div></div>
+          <div><div class="meter c"><span class="z"></span><span class="lim" style="left:0"></span><span class="lim" style="left:100%"></span><i style="left:49.9%;width:0.1%"></i></div><div class="mt num"><span>−1%</span><span>+1%</span></div></div>
+          <div class="when">passing</div></div>
+        <div class="ck"><span class="ic y">✓</span>
+          <div><b>Clean</b><div class="d">0 refused · 0 unfilled · 0 partial fills · 0 halted runs in the window</div></div>
+          <div></div>
+          <div class="when">passing</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="gtop">
+        <div class="label" style="margin:0">Performance <span class="muted">· vs its forward book and the halal ETFs</span></div>
+        <div class="xs muted">1 trading day so far</div>
+      </div>
+      <div class="perf" style="margin-top:12px">
+        <div>
+          <div class="leg"><span><i style="background:var(--accent)"></i>account</span><span><i style="background:var(--blue)"></i>forward book</span><span>· 100 = funding</span></div>
+          <svg class="pchart" viewBox="0 0 310 175" preserveAspectRatio="xMidYMid meet">
+<line x1="34" x2="300" y1="151.0" y2="151.0" class="gl"/><text x="28" y="154.0" class="ax" text-anchor="end">99.6</text><line x1="34" x2="300" y1="102.0" y2="102.0" class="gl"/><text x="28" y="105.0" class="ax" text-anchor="end">100.0</text><line x1="34" x2="300" y1="52.9" y2="52.9" class="gl"/><text x="28" y="55.9" class="ax" text-anchor="end">100.4</text>
+<path d="M40,102.0 L165,108.1" class="bk"/>
+<line x1="165" y1="108.1" x2="290" y2="108.1" class="bkp"/>
+<circle cx="290" cy="108.1" r="4" class="pend"/>
+<path d="M40,102.0 L165,125.2 L290,38.5" class="ac"/>
+<circle cx="40" cy="102.0" r="4" class="acd"/><circle cx="165" cy="125.2" r="4" class="acd"/><circle cx="290" cy="38.5" r="4" class="acd"/>
+<circle cx="165" cy="108.1" r="4" class="bkd"/>
+<text x="282" y="29.5" class="lab" text-anchor="end">account 100.52</text>
+<text x="173" y="141.2" class="lab">99.81</text>
+<text x="157" y="100.1" class="labb" text-anchor="end">book 99.95</text>
+<text x="296" y="126.1" class="ax" text-anchor="end">book at 20:30 ET</text>
+<text x="34" y="169" class="ax" text-anchor="start">funded 15:40</text>
+<text x="165" y="169" class="ax" text-anchor="middle">5 Oct close</text>
+<text x="298" y="169" class="ax" text-anchor="end">6 Oct close</text>
+</svg>
+        </div>
+        <div>
+          <div class="label" style="margin-bottom:6px">6 Oct, close to close</div>
+          <div class="bbr core"><span>Core</span><div class="bbt"><i style="width:86%"></i></div><b class="num">+0.71%</b><span class="num muted xs"></span></div><div class="bbr "><span>SPUS</span><div class="bbt"><i style="width:82%"></i></div><b class="num">+0.68%</b><span class="num muted xs">+0.03 pts</span></div><div class="bbr "><span>HLAL</span><div class="bbt"><i style="width:100%"></i></div><b class="num">+0.83%</b><span class="num muted xs">−0.12 pts</span></div><div class="bbr "><span>SPY</span><div class="bbt"><i style="width:64%"></i></div><b class="num">+0.53%</b><span class="num muted xs">+0.18 pts</span></div>
+          <div class="xs muted" style="margin-top:6px">right column: core minus the ETF</div>
+        </div>
+      </div>
+      <table class="ptab num">
+        <tr><th>Period</th><th>Core</th><th>Book</th><th>SPUS</th><th>HLAL</th></tr>
+        <tr><td>Day one · 5 Oct 15:40 → close</td><td class="down">−0.19%</td><td class="down">−0.05%</td><td class="muted">—</td><td class="muted">—</td></tr>
+        <tr><td>6 Oct</td><td class="up">+0.71%</td><td class="muted">20:30 ET</td><td class="up">+0.68%</td><td class="up">+0.83%</td></tr>
+        <tr><td>Since funding</td><td class="up">+0.52%</td><td class="muted">tonight</td><td class="muted">—</td><td class="muted">—</td></tr>
+      </table>
+      <p class="xs muted" style="margin-top:8px">Points, not a trend: a line chart starts to mean something after a few weeks. Nothing recorded the ETFs' 15:40 price, so they join at the 5 Oct close. The book's 6 Oct value lands with the evening run.</p>
+    </div>
+  </div>
+
+  <!-- ═══ HOLDINGS ═══ -->
+  <div class="card">
+    <div class="bar">
+      <div>
+        <div class="label" style="margin:0">Holdings <span class="muted">· 100 names · weight against target</span></div>
+      </div>
+      <div class="xs muted">bar = weight, <span class="white">│</span> = target · drift bar = share of its rebalance band</div>
+    </div>
+    <div class="bar">
+      <div>
+        <input class="search" placeholder="Search 100 holdings…">
+        <span class="segl">view</span>
+        <div class="seg"><button class="on">Top 10 + sectors</button><button>All by sector</button><button>Flat</button></div>
+        <span class="segl">sort</span>
+        <div class="seg"><button class="on">Weight</button><button>Drift</button><button>Today</button><button>Since buy</button></div>
+      </div>
+      <span class="toggle"><i></i>only names to be sold <b class="white">1</b></span>
+    </div>
+
+    <div class="sstrip"><div class="ss" style="flex:299.74 1 0;--c:#4ade80"><div class="sl">Software &amp; internet <b class=num>30.0%</b></div><div class="sc2"><i style="flex:129.05 1 0" title="MSFT 12.90%">MSFT</i><i style="flex:70.29 1 0" title="GOOGL 7.03%">GOOGL</i><i style="flex:69.69 1 0" title="GOOG 6.97%">GOOG</i><i class="rest" style="flex:30.71 1 0" title="10 smaller names"></i></div></div><div class="ss" style="flex:230.50 1 0;--c:#60a5fa"><div class="sl">Computer hardware <b class=num>23.1%</b></div><div class="sc2"><i style="flex:159.83 1 0" title="AAPL 15.98%">AAPL</i><i style="flex:15.26 1 0" title="CSCO 1.53%"></i><i style="flex:11.27 1 0" title="PANW 1.13%"></i><i class="rest" style="flex:44.14 1 0" title="13 smaller names"></i></div></div><div class="ss" style="flex:170.15 1 0;--c:#facc15"><div class="sl">Semiconductors <b class=num>17.0%</b></div><div class="sc2"><i style="flex:59.14 1 0" title="AVGO 5.91%">AVGO</i><i style="flex:38.75 1 0" title="MU 3.88%">MU</i><i style="flex:34.93 1 0" title="AMD 3.49%">AMD</i><i style="flex:13.82 1 0" title="AMAT 1.38%"></i><i class="rest" style="flex:23.51 1 0" title="7 smaller names"></i></div></div><div class="ss" style="flex:108.37 1 0;--c:#c084fc"><div class="sl">Healthcare <b class=num>10.8%</b></div><div class="sc2"><i style="flex:35.81 1 0" title="LLY 3.58%">LLY</i><i style="flex:20.15 1 0" title="JNJ 2.02%"></i><i style="flex:11.49 1 0" title="MRK 1.15%"></i><i class="rest" style="flex:40.92 1 0" title="14 smaller names"></i></div></div><div class="ss" style="flex:49.39 1 0;--c:#fb923c"><div class="sl">Industrials <b class=num>4.9%</b></div><div class="sc2"><i style="flex:13.71 1 0" title="LRCX 1.37%"></i><i style="flex:9.01 1 0" title="GEV 0.90%"></i><i class="rest" style="flex:26.67 1 0" title="10 smaller names"></i></div></div><div class="ss" style="flex:49.27 1 0;--c:#4b5563"><div class="sl">Autos <b class=num>4.9%</b></div><div class="sc2"><i style="flex:49.27 1 0" title="TSLA 4.93%">TSLA</i></div></div><div class="ss" style="flex:23.91 1 0;--c:#4b5563"><div class="sl"></div><div class="sc2"><i style="flex:11.34 1 0" title="PG 1.13%"></i><i class="rest" style="flex:12.57 1 0" title="7 smaller names"></i></div></div><div class="ss" style="flex:19.00 1 0;--c:#4b5563"><div class="sl"></div><div class="sc2"><i class="rest" style="flex:19.00 1 0" title="7 smaller names"></i></div></div><div class="ss" style="flex:18.56 1 0;--c:#4b5563"><div class="sl"></div><div class="sc2"><i class="rest" style="flex:18.56 1 0" title="7 smaller names"></i></div></div><div class="ss" style="flex:9.31 1 0;--c:#4b5563"><div class="sl"></div><div class="sc2"><i class="rest" style="flex:9.31 1 0" title="3 smaller names"></i></div></div><div class="ss" style="flex:6.59 1 0;--c:#4b5563"><div class="sl"></div><div class="sc2"><i class="rest" style="flex:6.59 1 0" title="2 smaller names"></i></div></div><div class="ss" style="flex:5.40 1 0;--c:#4b5563"><div class="sl"></div><div class="sc2"><i class="rest" style="flex:5.40 1 0" title="3 smaller names"></i></div></div></div>
+    <div class="sleg"><span><i style="background:#4ade80"></i>Software &amp; internet <b class="num">30.0%</b> <span class="muted num">13</span></span><span><i style="background:#60a5fa"></i>Computer hardware <b class="num">23.1%</b> <span class="muted num">16</span></span><span><i style="background:#facc15"></i>Semiconductors <b class="num">17.0%</b> <span class="muted num">11</span></span><span><i style="background:#c084fc"></i>Healthcare <b class="num">10.8%</b> <span class="muted num">17</span></span><span><i style="background:#fb923c"></i>Industrials <b class="num">4.9%</b> <span class="muted num">12</span></span><span><i style="background:#4b5563"></i>Autos <b class="num">4.9%</b> <span class="muted num">1</span></span><span><i style="background:#4b5563"></i>Consumer goods <b class="num">2.4%</b> <span class="muted num">8</span></span><span><i style="background:#4b5563"></i>Materials &amp; mining <b class="num">1.9%</b> <span class="muted num">7</span></span><span><i style="background:#4b5563"></i>Retail <b class="num">1.9%</b> <span class="muted num">7</span></span><span><i style="background:#4b5563"></i>Energy <b class="num">0.9%</b> <span class="muted num">3</span></span><span><i style="background:#4b5563"></i>Real estate <b class="num">0.7%</b> <span class="muted num">2</span></span><span><i style="background:#4b5563"></i>Transport <b class="num">0.5%</b> <span class="muted num">3</span></span></div>
+
+    <div class="alert">
+      <span class="tag bad" style="margin-top:2px">to be sold</span>
+      <div><div class="ttl">CRDO · Credo Technology fails the 6 Oct screen</div>
+        <span class="muted">Interest income is <b class="white">5.2%</b> of revenue, over the 5% limit. It passed on 5 Oct at 2.9%: same filing, but the screen now also counts lender income (method v11).</span></div>
+      <div class="ax num"><div class="white">sold <b>Wed 7 Oct, 15:40 ET</b></div><div class="xs muted">daily check · $143.90 · 0.14% of the portfolio · <span class="up">+4.47%</span> since bought</div></div>
+    </div>
+
+    <table class="ht">
+      <colgroup><col style="width:290px"><col><col style="width:110px"><col style="width:150px"><col style="width:110px"><col style="width:80px"><col style="width:86px"><col style="width:100px"></colgroup>
+      <thead><tr><th>Holding</th><th>Weight vs target</th><th class="r">Weight</th><th>Drift <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">pts of band</span></th><th class="r">Value</th><th class="r">Today</th><th class="r">Since buy</th><th class="r">Screen</th></tr></thead>
+      <tbody>
+        <tr class="div"><td colspan="8">Top 10 <span>· 66.7% of the portfolio</span></td></tr>
+        <tr class="h">
+  <td><div class="sy"><span class="rk num">1</span><i class="sd" style="background:#60a5fa"></i><b>AAPL</b><span class="nm">Apple</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:95.8%;background:#60a5fa"></div><div class="wt" style="left:98.0%"></div></div></td>
+  <td class="r num"><b class="white">15.98%</b><div class="xs muted">target 16.35%</div></td>
+  <td class="dc"><div class="db" title="band ±4.09 pts"><div class="dm"></div><div class="df l" style="width:4.5%"></div></div><div class="xs muted num">−0.37 of ±4.09</div></td>
+  <td class="r num">$16,868.68</td>
+  <td class="r num up">+0.22%</td>
+  <td class="r num up">+0.06%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">2</span><i class="sd" style="background:#4ade80"></i><b>MSFT</b><span class="nm">Microsoft</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:77.4%;background:#4ade80"></div><div class="wt" style="left:77.4%"></div></div></td>
+  <td class="r num"><b class="white">12.90%</b><div class="xs muted">target 12.90%</div></td>
+  <td class="dc"><div class="db" title="band ±3.23 pts"><div class="dm"></div><div class="df l" style="width:0.0%"></div></div><div class="xs muted num">0.00 of ±3.23</div></td>
+  <td class="r num">$13,620.28</td>
+  <td class="r num up">+0.81%</td>
+  <td class="r num up">+0.26%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">3</span><i class="sd" style="background:#4ade80"></i><b>GOOGL</b><span class="nm">Alphabet A</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:42.1%;background:#4ade80"></div><div class="wt" style="left:42.6%"></div></div></td>
+  <td class="r num"><b class="white">7.03%</b><div class="xs muted">target 7.10%</div></td>
+  <td class="dc"><div class="db" title="band ±1.77 pts"><div class="dm"></div><div class="df l" style="width:2.0%"></div></div><div class="xs muted num">−0.07 of ±1.77</div></td>
+  <td class="r num">$7,418.36</td>
+  <td class="r num up">+0.42%</td>
+  <td class="r num up">+0.18%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">4</span><i class="sd" style="background:#4ade80"></i><b>GOOG</b><span class="nm">Alphabet C</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:41.8%;background:#4ade80"></div><div class="wt" style="left:42.2%"></div></div></td>
+  <td class="r num"><b class="white">6.97%</b><div class="xs muted">target 7.03%</div></td>
+  <td class="dc"><div class="db" title="band ±1.76 pts"><div class="dm"></div><div class="df l" style="width:1.9%"></div></div><div class="xs muted num">−0.07 of ±1.76</div></td>
+  <td class="r num">$7,354.82</td>
+  <td class="r num up">+0.33%</td>
+  <td class="r num up">+0.17%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">5</span><i class="sd" style="background:#facc15"></i><b>AVGO</b><span class="nm">Broadcom</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:35.5%;background:#facc15"></div><div class="wt" style="left:34.1%"></div></div></td>
+  <td class="r num"><b class="white">5.91%</b><div class="xs muted">target 5.69%</div></td>
+  <td class="dc"><div class="db" title="band ±1.42 pts"><div class="dm"></div><div class="df r" style="width:7.8%"></div></div><div class="xs muted num">+0.22 of ±1.42</div></td>
+  <td class="r num">$6,242.11</td>
+  <td class="r num up">+4.12%</td>
+  <td class="r num up">+4.00%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">6</span><i class="sd" style="background:#4b5563"></i><b>TSLA</b><span class="nm">Tesla</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:29.5%;background:#4b5563"></div><div class="wt" style="left:29.5%"></div></div></td>
+  <td class="r num"><b class="white">4.93%</b><div class="xs muted">target 4.92%</div></td>
+  <td class="dc"><div class="db" title="band ±1.23 pts"><div class="dm"></div><div class="df r" style="width:0.4%"></div></div><div class="xs muted num">+0.01 of ±1.23</div></td>
+  <td class="r num">$5,199.69</td>
+  <td class="r num up">+0.34%</td>
+  <td class="r num up">+0.03%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">7</span><i class="sd" style="background:#facc15"></i><b>MU</b><span class="nm">Micron Technology</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:23.2%;background:#facc15"></div><div class="wt" style="left:24.4%"></div></div></td>
+  <td class="r num"><b class="white">3.88%</b><div class="xs muted">target 4.08%</div></td>
+  <td class="dc"><div class="db" title="band ±1.02 pts"><div class="dm"></div><div class="df l" style="width:9.9%"></div></div><div class="xs muted num">−0.20 of ±1.02</div></td>
+  <td class="r num">$4,089.56</td>
+  <td class="r num down">−1.76%</td>
+  <td class="r num down">−1.69%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">8</span><i class="sd" style="background:#c084fc"></i><b>LLY</b><span class="nm">Eli Lilly</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:21.5%;background:#c084fc"></div><div class="wt" style="left:21.7%"></div></div></td>
+  <td class="r num"><b class="white">3.58%</b><div class="xs muted">target 3.61%</div></td>
+  <td class="dc"><div class="db" title="band ±0.90 pts"><div class="dm"></div><div class="df l" style="width:1.8%"></div></div><div class="xs muted num">−0.03 of ±0.90</div></td>
+  <td class="r num">$3,779.73</td>
+  <td class="r num up">+1.39%</td>
+  <td class="r num up">+0.92%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">9</span><i class="sd" style="background:#facc15"></i><b>AMD</b><span class="nm">Advanced Micro Devices</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:20.9%;background:#facc15"></div><div class="wt" style="left:20.8%"></div></div></td>
+  <td class="r num"><b class="white">3.49%</b><div class="xs muted">target 3.48%</div></td>
+  <td class="dc"><div class="db" title="band ±0.87 pts"><div class="dm"></div><div class="df r" style="width:1.0%"></div></div><div class="xs muted num">+0.02 of ±0.87</div></td>
+  <td class="r num">$3,686.81</td>
+  <td class="r num up">+3.19%</td>
+  <td class="r num up">+3.11%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h">
+  <td><div class="sy"><span class="rk num">10</span><i class="sd" style="background:#c084fc"></i><b>JNJ</b><span class="nm">Johnson &amp; Johnson</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:12.1%;background:#c084fc"></div><div class="wt" style="left:12.4%"></div></div></td>
+  <td class="r num"><b class="white">2.02%</b><div class="xs muted">target 2.07%</div></td>
+  <td class="dc"><div class="db" title="band ±0.52 pts"><div class="dm"></div><div class="df l" style="width:5.5%"></div></div><div class="xs muted num">−0.06 of ±0.52</div></td>
+  <td class="r num">$2,127.10</td>
+  <td class="r num up">+0.73%</td>
+  <td class="r num up">+0.34%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr>
+        <tr class="div"><td colspan="8">The other 90, by sector <span>· tap a sector to open it</span></td></tr>
+        <tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#60a5fa"></i><b>Computer hardware</b> <span class="muted num">15</span>
+    <span class="nm gn">CSCO, PANW, SNDK, TMO, QCOM, DHR +9</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:42.4%;background:#60a5fa;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">7.07%</b><div class="xs muted">target 7.12%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$7,457</td>
+  <td class="r num up">+1.08%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 15</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#c084fc"></i><b>Healthcare</b> <span class="muted num">15</span>
+    <span class="nm gn">MRK, GILD, ABT, ISRG, VRTX, MDT +9</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:31.4%;background:#c084fc;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">5.24%</b><div class="xs muted">target 5.35%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$5,531</td>
+  <td class="r num down">−0.16%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 15</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#fb923c"></i><b>Industrials</b> <span class="muted num">12</span>
+    <span class="nm gn">LRCX, GEV, GLW, PWR, TT, JCI +6</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:29.6%;background:#fb923c;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">4.94%</b><div class="xs muted">target 5.01%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$5,212</td>
+  <td class="r num up">+1.15%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 12</span></td>
+</tr><tr class="g open">
+  <td><div class="sy"><span class="chev">▾</span><i class="sd" style="background:#facc15"></i><b>Semiconductors</b> <span class="muted num">8</span>
+    <span class="nm gn">AMAT, TXN, ADI, MPWR, NXPI, CRDO +2</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:22.4%;background:#facc15;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">3.73%</b><div class="xs muted">target 3.82%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$3,941</td>
+  <td class="r num down">−0.32%</td>
+  <td></td>
+  <td class="sc"><span class="tag bad">1 to be sold</span></td>
+</tr><tr class="h sub">
+  <td><div class="sy"><i class="sd" style="background:#facc15"></i><b>AMAT</b><span class="nm">Applied Materials</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:8.3%;background:#facc15"></div><div class="wt" style="left:8.6%"></div></div></td>
+  <td class="r num"><b class="white">1.38%</b><div class="xs muted">target 1.44%</div></td>
+  <td class="dc"><div class="db" title="band ±0.36 pts"><div class="dm"></div><div class="df l" style="width:7.9%"></div></div><div class="xs muted num">−0.06 of ±0.36</div></td>
+  <td class="r num">$1,458.51</td>
+  <td class="r num down">−2.17%</td>
+  <td class="r num down">−2.00%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h sub">
+  <td><div class="sy"><i class="sd" style="background:#facc15"></i><b>TXN</b><span class="nm">Texas Instruments</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:5.3%;background:#facc15"></div><div class="wt" style="left:5.4%"></div></div></td>
+  <td class="r num"><b class="white">0.89%</b><div class="xs muted">target 0.90%</div></td>
+  <td class="dc"><div class="db" title="band ±0.23 pts"><div class="dm"></div><div class="df l" style="width:2.2%"></div></div><div class="xs muted num">−0.01 of ±0.23</div></td>
+  <td class="r num">$940.38</td>
+  <td class="r num up">+0.79%</td>
+  <td class="r num up">+1.05%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h sub">
+  <td><div class="sy"><i class="sd" style="background:#facc15"></i><b>ADI</b><span class="nm">Analog Devices</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:4.0%;background:#facc15"></div><div class="wt" style="left:4.1%"></div></div></td>
+  <td class="r num"><b class="white">0.67%</b><div class="xs muted">target 0.68%</div></td>
+  <td class="dc"><div class="db" title="band ±0.20 pts"><div class="dm"></div><div class="df l" style="width:3.0%"></div></div><div class="xs muted num">−0.01 of ±0.20</div></td>
+  <td class="r num">$704.22</td>
+  <td class="r num up">+0.10%</td>
+  <td class="r num up">+0.32%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h sub">
+  <td><div class="sy"><i class="sd" style="background:#facc15"></i><b>MPWR</b><span class="nm">Monolithic Power Systems</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:1.4%;background:#facc15"></div><div class="wt" style="left:1.4%"></div></div></td>
+  <td class="r num"><b class="white">0.24%</b><div class="xs muted">target 0.24%</div></td>
+  <td class="dc"><div class="db" title="band ±0.20 pts"><div class="dm"></div><div class="df r" style="width:0.0%"></div></div><div class="xs muted num">0.00 of ±0.20</div></td>
+  <td class="r num">$250.89</td>
+  <td class="r num down">−0.42%</td>
+  <td class="r num up">+0.09%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h sub">
+  <td><div class="sy"><i class="sd" style="background:#facc15"></i><b>NXPI</b><span class="nm">NXP Semiconductors</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:1.2%;background:#facc15"></div><div class="wt" style="left:1.2%"></div></div></td>
+  <td class="r num"><b class="white">0.20%</b><div class="xs muted">target 0.21%</div></td>
+  <td class="dc"><div class="db" title="band ±0.20 pts"><div class="dm"></div><div class="df l" style="width:1.0%"></div></div><div class="xs muted num">0.00 of ±0.20</div></td>
+  <td class="r num">$213.49</td>
+  <td class="r num up">+1.00%</td>
+  <td class="r num up">+0.84%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h sold sub">
+  <td><div class="sy"><i class="sd" style="background:#facc15"></i><b>CRDO</b><span class="nm">Credo Technology</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:0.8%;background:#facc15"></div><div class="wt" style="left:0.8%"></div></div></td>
+  <td class="r num"><b class="white">0.14%</b><div class="xs muted">target 0.14%</div></td>
+  <td class="dc"><div class="db" title="band ±0.20 pts"><div class="dm"></div><div class="df l" style="width:0.5%"></div></div><div class="xs muted num">0.00 of ±0.20</div></td>
+  <td class="r num">$143.90</td>
+  <td class="r num up">+4.01%</td>
+  <td class="r num up">+4.47%</td>
+  <td class="sc"><span class="tag bad">to be sold</span></td>
+</tr><tr class="h sub">
+  <td><div class="sy"><i class="sd" style="background:#facc15"></i><b>ON</b><span class="nm">ON Semiconductor</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:0.7%;background:#facc15"></div><div class="wt" style="left:0.7%"></div></div></td>
+  <td class="r num"><b class="white">0.11%</b><div class="xs muted">target 0.11%</div></td>
+  <td class="dc"><div class="db" title="band ±0.20 pts"><div class="dm"></div><div class="df r" style="width:0.0%"></div></div><div class="xs muted num">0.00 of ±0.20</div></td>
+  <td class="r num">$116.89</td>
+  <td class="r num up">+0.86%</td>
+  <td class="r num up">+0.69%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="h sub">
+  <td><div class="sy"><i class="sd" style="background:#facc15"></i><b>JBL</b><span class="nm">Jabil</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:0.6%;background:#facc15"></div><div class="wt" style="left:0.6%"></div></div></td>
+  <td class="r num"><b class="white">0.11%</b><div class="xs muted">target 0.11%</div></td>
+  <td class="dc"><div class="db" title="band ±0.20 pts"><div class="dm"></div><div class="df l" style="width:0.2%"></div></div><div class="xs muted num">0.00 of ±0.20</div></td>
+  <td class="r num">$112.24</td>
+  <td class="r num up">+2.74%</td>
+  <td class="r num up">+2.50%</td>
+  <td class="sc"><span class="ok">✓</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#4ade80"></i><b>Software &amp; internet</b> <span class="muted num">10</span>
+    <span class="nm gn">CRM, NOW, UBER, CDNS, SNPS, ADBE +4</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:18.4%;background:#4ade80;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">3.07%</b><div class="xs muted">target 3.12%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$3,241</td>
+  <td class="r num up">+0.12%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 10</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#4b5563"></i><b>Consumer goods</b> <span class="muted num">8</span>
+    <span class="nm gn">PG, ECL, CTAS, MDLZ, MNST, ADM +2</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:14.3%;background:#4b5563;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">2.39%</b><div class="xs muted">target 2.39%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$2,524</td>
+  <td class="r num up">+1.24%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 8</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#4b5563"></i><b>Materials &amp; mining</b> <span class="muted num">7</span>
+    <span class="nm gn">LIN, NEM, NUE, CRH, NKE, STLD +1</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:11.4%;background:#4b5563;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">1.90%</b><div class="xs muted">target 1.90%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$2,005</td>
+  <td class="r num up">+0.98%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 7</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#4b5563"></i><b>Retail</b> <span class="muted num">7</span>
+    <span class="nm gn">TJX, MCK, ROST, TEL, GWW, FAST +1</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:11.1%;background:#4b5563;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">1.86%</b><div class="xs muted">target 1.88%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$1,959</td>
+  <td class="r num up">+0.37%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 7</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#4b5563"></i><b>Energy</b> <span class="muted num">3</span>
+    <span class="nm gn">COP, EOG, DVN</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:5.6%;background:#4b5563;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">0.93%</b><div class="xs muted">target 0.94%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$984</td>
+  <td class="r num up">+0.46%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 3</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#4b5563"></i><b>Real estate</b> <span class="muted num">2</span>
+    <span class="nm gn">WELL, DHI</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:4.0%;background:#4b5563;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">0.66%</b><div class="xs muted">target 0.68%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$696</td>
+  <td class="r num up">+1.05%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 2</span></td>
+</tr><tr class="g">
+  <td><div class="sy"><span class="chev">▸</span><i class="sd" style="background:#4b5563"></i><b>Transport</b> <span class="muted num">3</span>
+    <span class="nm gn">UPS, WAB, ODFL</span></div></td>
+  <td class="wc"><div class="wb"><div class="wf" style="width:3.2%;background:#4b5563;opacity:.55"></div></div></td>
+  <td class="r num"><b class="white">0.54%</b><div class="xs muted">target 0.56%</div></td>
+  <td class="dc"><div class="xs muted">all in band</div></td>
+  <td class="r num">$571</td>
+  <td class="r num down">−0.53%</td>
+  <td></td>
+  <td class="sc"><span class="ok">✓ 3</span></td>
+</tr>
+      </tbody>
+    </table>
+    <div class="tfoot"><span>All 100 sit inside their bands: the largest drift is AAPL at <span class="num">−0.37</span> of ±4.09 pts. A band is a quarter of the target, at least 0.2 pts; outside it trades at the next monthly rebalance.</span><span>values at 16:59 ET · screen of 6 Oct (506 of 2,123 names halal)</span></div>
+  </div>
+
+  <!-- ═══ RUNS + EXECUTION ═══ -->
+  <div class="layout">
+    <div class="card" style="padding:12px 6px 6px">
+      <div class="bar" style="padding:0 10px"><div class="label" style="margin:0">Runs and their orders <span class="muted">· one row per run · 15:40 ET each trading day</span></div><a class="xs">all runs →</a></div>
+      <table>
+        <colgroup><col style="width:130px"><col style="width:124px"><col><col style="width:96px"><col style="width:92px"><col style="width:92px"><col style="width:84px"><col style="width:22px"></colgroup>
+        <thead><tr><th>Run</th><th>Kind</th><th>Orders</th><th class="r">Notional</th><th class="r">vs arrival</th><th class="r">vs close</th><th class="r">Filled</th><th></th></tr></thead>
+        <tbody>
+          <tr class="run next"><td><b>Wed 7 Oct</b> <span class="xs">scheduled</span></td><td><span class="kind s">Daily</span></td><td>1 sell planned: CRDO, fails the screen</td><td class="r num">~$143.90</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="chev2"></td></tr>
+          <tr class="run"><td><b>Tue 6 Oct</b></td><td><span class="kind d">Daily</span></td><td class="muted">no orders: every holding passed the 5 Oct screen</td><td class="r muted">—</td><td class="r muted">—</td><td class="r muted">—</td><td class="r muted">—</td><td class="chev2"></td></tr>
+          <tr class="run open"><td><b>Mon 5 Oct</b></td><td><span class="kind m">Monthly · first</span></td><td><b class="num">100</b> buys <span class="muted">· 0 sells · funded from cash</span></td><td class="r num">$103,963</td><td class="r num">+1.3 bps</td><td class="r num warn">+19.3 bps</td><td class="r num up">100 / 100</td><td class="chev2">▾</td></tr>
+          <tr class="ord"><td colspan="8">
+            <div class="bar" style="margin:6px 0 2px"><span class="xs muted">largest 8 by value · positive bps = a cost</span><div class="seg"><button class="on">Value</button><button>vs arrival</button><button>vs close</button></div></div>
+            <table class="ot">
+              <thead><tr><th>Symbol</th><th>Side</th><th class="r">Qty</th><th class="r">Filled value</th><th class="r">Arrival</th><th class="r">Fill</th><th class="r">vs arr. bps</th><th class="r">Close</th><th class="r">vs close bps</th><th>Status</th></tr></thead>
+              <tbody><tr><td><b class="white">AAPL</b></td><td class="up">buy</td><td class="r num">50.5595</td>
+<td class="r num">$16,858.20</td><td class="r num">$333.38</td><td class="r num">$333.433</td>
+<td class="r num ">+1.7</td><td class="r num">$332.89</td>
+<td class="r num ">+16.3</td><td class="muted">filled</td></tr><tr><td><b class="white">MSFT</b></td><td class="up">buy</td><td class="r num">25.7248</td>
+<td class="r num">$13,585.00</td><td class="r num">$528.00</td><td class="r num">$528.090</td>
+<td class="r num ">+1.7</td><td class="r num">$525.18</td>
+<td class="r num warn">+55.4</td><td class="muted">filled</td></tr><tr><td><b class="white">GOOGL</b></td><td class="up">buy</td><td class="r num">21.3214</td>
+<td class="r num">$7,404.93</td><td class="r num">$347.28</td><td class="r num">$347.300</td>
+<td class="r num ">+0.6</td><td class="r num">$346.47</td>
+<td class="r num ">+24.0</td><td class="muted">filled</td></tr><tr><td><b class="white">GOOG</b></td><td class="up">buy</td><td class="r num">21.3214</td>
+<td class="r num">$7,342.67</td><td class="r num">$344.33</td><td class="r num">$344.380</td>
+<td class="r num ">+1.5</td><td class="r num">$343.83</td>
+<td class="r num ">+16.0</td><td class="muted">filled</td></tr><tr><td><b class="white">AVGO</b></td><td class="up">buy</td><td class="r num">16.5376</td>
+<td class="r num">$6,001.77</td><td class="r num">$362.85</td><td class="r num">$362.917</td>
+<td class="r num ">+1.8</td><td class="r num">$362.51</td>
+<td class="r num ">+11.2</td><td class="muted">filled</td></tr><tr><td><b class="white">TSLA</b></td><td class="up">buy</td><td class="r num">13.6827</td>
+<td class="r num">$5,198.13</td><td class="r num">$380.06</td><td class="r num">$379.907</td>
+<td class="r num ">−4.2</td><td class="r num">$378.73</td>
+<td class="r num warn">+31.1</td><td class="muted">filled</td></tr><tr><td><b class="white">MU</b></td><td class="up">buy</td><td class="r num">3.9126</td>
+<td class="r num">$4,159.94</td><td class="r num">$1,063.45</td><td class="r num">$1,063.210</td>
+<td class="r num ">−2.3</td><td class="r num">$1,063.96</td>
+<td class="r num ">−7.0</td><td class="muted">filled</td></tr><tr><td><b class="white">LLY</b></td><td class="up">buy</td><td class="r num">3.2612</td>
+<td class="r num">$3,745.20</td><td class="r num">$1,148.06</td><td class="r num">$1,148.410</td>
+<td class="r num ">+3.0</td><td class="r num">$1,143.12</td>
+<td class="r num warn">+46.3</td><td class="muted">filled</td></tr></tbody>
+            </table>
+            <div class="more"><a>92 more orders</a> <span class="muted">· 0 refused · screen of 1 Oct</span></div>
+          </td></tr>
+          <tr class="run dim"><td>Sun 4 Oct</td><td><span class="kind p">Plan only ×3</span></td><td>64, 64 and 100 orders planned, none sent: dry runs before the first trade</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="chev2">▸</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card side">
+      <h3>Execution quality <span>last 30 days</span></h3>
+      <div class="xq num">
+        <div><span class="xs muted">filled</span><b>100 / 100</b><span class="xs muted">0 partial · 0 unfilled</span></div>
+        <div><span class="xs muted">traded</span><b>$103,963</b><span class="xs muted">1 run</span></div>
+        <div><span class="xs muted">vs arrival</span><b>+1.3 bps</b><span class="xs muted">spread and impact</span></div>
+        <div><span class="xs muted">vs close</span><b class="warn">+19.3 bps</b><span class="xs muted">book assumes +5 · $200.56</span></div>
+      </div>
+      <h3>Fills vs the close <span>by value, 10 bps bins</span></h3>
+      <div class="hist"><div class="hb neg ovf" title="-70 to -60 bps: $480"><i style="height:1%"></i></div><div class="hb neg" title="-60 to -50 bps: $251"><i style="height:1%"></i></div><div class="hb neg" title="-50 to -40 bps: $138"><i style="height:0%"></i></div><div class="hb neg" title="-40 to -30 bps: $864"><i style="height:3%"></i></div><div class="hb neg" title="-30 to -20 bps: $2,398"><i style="height:7%"></i></div><div class="hb neg" title="-20 to -10 bps: $6,154"><i style="height:18%"></i></div><div class="hb neg" title="-10 to 0 bps: $7,768"><i style="height:23%"></i></div><div class="hb" title="0 to 10 bps: $11,075"><i style="height:32%"></i></div><div class="hb" title="10 to 20 bps: $34,094"><i style="height:100%"></i></div><div class="hb" title="20 to 30 bps: $8,836"><i style="height:26%"></i></div><div class="hb" title="30 to 40 bps: $10,623"><i style="height:31%"></i></div><div class="hb" title="40 to 50 bps: $5,285"><i style="height:16%"></i></div><div class="hb" title="50 to 60 bps: $14,151"><i style="height:42%"></i></div><div class="hb ovf" title="60 to 70 bps: $1,846"><i style="height:5%"></i></div><span class="hm z" style="left:50.0%" title="0"></span><span class="hm b" style="left:53.6%" title="book's +5 bps"></span></div>
+      <div class="hax num"><span>≤ −60</span><span><span class="white">│</span> 0 · <span style="color:var(--blue)">│</span> book +5</span><span>≥ +60 bps</span></div>
+      <h3>Worst vs arrival</h3>
+      <ul class="worst num"><li><b class="white">BIIB</b><span class="num warn">+30.1 bps</span><span class="num muted">$114</span></li><li><b class="white">WAB</b><span class="num warn">+11.4 bps</span><span class="num muted">$171</span></li><li><b class="white">CMI</b><span class="num warn">+10.2 bps</span><span class="num muted">$251</span></li><li><b class="white">CRH</b><span class="num warn">+9.7 bps</span><span class="num muted">$191</span></li><li><b class="white">RMD</b><span class="num warn">+9.1 bps</span><span class="num muted">$112</span></li></ul>
+      <p class="x">Arrival is the price the plan used seconds before sending: +1.3 bps there means fills were cheap. The close is what the book trades at. Most of the +19 bps is the market falling between 15:40 and 16:00, not the fills, and over many runs it should net out near zero. 32 of 100 orders filled below their close.</p>
+    </div>
+  </div>
+
+  <!-- ═══ PHONE + NOTES ═══ -->
+  <div class="below">
+    <div class="phone">
+      <div class="pt"><b>Halal Trader</b><span class="muted">☰</span></div>
+      <div class="pin">
+        <h1 style="font-size:20px">Core portfolio <span class="badge paper">Paper</span></h1>
+        <div class="pcard">
+          <div class="label" style="margin-bottom:2px">Equity</div>
+          <div class="hero num" style="font-size:26px">$105,543.32</div>
+          <div class="num" style="font-size:12px"><span class="up">+$742.80 (+0.71%)</span> <span class="muted">today</span></div>
+          <div class="pchips num"><span>vs SPUS <b class="up">+0.03 pts</b></span><span>vs HLAL <b class="down">−0.12 pts</b></span><span>since 5 Oct <b class="up">+0.52%</b></span></div>
+          <div class="pkv num" style="margin-top:8px"><span>Cash</span><b>$1,036.61 · 0.98%</b></div>
+          <div class="pkv"><span>Next rebalance</span><b>Mon 2 Nov</b></div>
+        </div>
+        <div class="pcard">
+          <div class="pkv"><span class="label" style="margin:0">Live-money gate</span><span class="warn">2 of 6</span></div>
+          <div class="pprog"><i style="width:10%"></i></div>
+          <div class="pkv num"><span>day 2 of 20 on paper</span><span>earliest <b>Mon 2 Nov</b></span></div>
+          <div class="pchk">
+            <div class="y">✓ <span>Gap to the book −0.14% <span class="muted">(±1%)</span></span></div>
+            <div class="y">✓ <span>Clean: nothing refused or halted</span></div>
+            <div class="o">○ <span>Monthly rebalance with sells <span class="white">· 2 Nov</span></span></div>
+            <div class="o">○ <span>Tracking error <span class="white">· from 7 Oct</span></span></div>
+          </div>
+        </div>
+        <div class="alert" style="margin:10px 0 0">
+          <span class="tag bad">sell</span>
+          <div><div class="ttl">CRDO fails the 6 Oct screen</div><span class="muted">interest income 5.2% &gt; 5% · sold tomorrow at 15:40 ET</span></div>
+        </div>
+        <div class="ph2">Holdings <span>100 · by weight</span></div>
+        <div class="pstrip"><i style="flex:299.74 1 0;background:#4ade80"></i><i style="flex:230.50 1 0;background:#60a5fa"></i><i style="flex:170.15 1 0;background:#facc15"></i><i style="flex:108.37 1 0;background:#c084fc"></i><i style="flex:49.39 1 0;background:#fb923c"></i><i style="flex:49.27 1 0;background:#4b5563"></i><i style="flex:23.91 1 0;background:#4b5563"></i><i style="flex:19.00 1 0;background:#4b5563"></i><i style="flex:18.56 1 0;background:#4b5563"></i><i style="flex:9.31 1 0;background:#4b5563"></i><i style="flex:6.59 1 0;background:#4b5563"></i><i style="flex:5.40 1 0;background:#4b5563"></i></div>
+        <div class="xs muted" style="margin-bottom:4px">Software 30% · Hardware 23% · Semis 17% · Health 11% · …</div>
+        <div class="pr"><div class="pl"><i class="sd" style="background:#60a5fa"></i><b>AAPL</b><span class="xs muted">Apple</span></div>
+<div class="pv num"><b class="white">16.0%</b><span class="xs up">+0.22%</span></div></div><div class="pr"><div class="pl"><i class="sd" style="background:#4ade80"></i><b>MSFT</b><span class="xs muted">Microsoft</span></div>
+<div class="pv num"><b class="white">12.9%</b><span class="xs up">+0.81%</span></div></div><div class="pr"><div class="pl"><i class="sd" style="background:#4ade80"></i><b>GOOGL</b><span class="xs muted">Alphabet A</span></div>
+<div class="pv num"><b class="white">7.0%</b><span class="xs up">+0.42%</span></div></div><div class="pr"><div class="pl"><i class="sd" style="background:#4ade80"></i><b>GOOG</b><span class="xs muted">Alphabet C</span></div>
+<div class="pv num"><b class="white">7.0%</b><span class="xs up">+0.33%</span></div></div><div class="pr"><div class="pl"><i class="sd" style="background:#facc15"></i><b>AVGO</b><span class="xs muted">Broadcom</span></div>
+<div class="pv num"><b class="white">5.9%</b><span class="xs up">+4.12%</span></div></div><div class="pr"><div class="pl"><i class="sd" style="background:#4b5563"></i><b>TSLA</b><span class="xs muted">Tesla</span></div>
+<div class="pv num"><b class="white">4.9%</b><span class="xs up">+0.34%</span></div></div>
+        <div class="xs muted" style="padding:8px 2px 2px">4 more in the top 10, then 90 by sector:</div>
+        <div class="pg"><span><span class="chev">▸</span><i class="sd" style="background:#60a5fa"></i>Computer hardware <span class="muted num">15</span></span><span class="num">7.1%</span></div><div class="pg"><span><span class="chev">▸</span><i class="sd" style="background:#c084fc"></i>Healthcare <span class="muted num">15</span></span><span class="num">5.2%</span></div><div class="pg"><span><span class="chev">▸</span><i class="sd" style="background:#fb923c"></i>Industrials <span class="muted num">12</span></span><span class="num">4.9%</span></div><div class="pg"><span><span class="chev">▸</span><i class="sd" style="background:#facc15"></i>Semiconductors <span class="muted num">8</span></span><span class="num">3.7% <span class="tag bad">1 sell</span></span></div><div class="pg"><span><span class="chev">▸</span><i class="sd" style="background:#4ade80"></i>Software &amp; internet <span class="muted num">10</span></span><span class="num">3.1%</span></div>
+        <div class="xs muted" style="text-align:center;padding-top:8px">7 more sectors · search</div>
+        <div class="ph2">Runs <span>all →</span></div>
+        <div class="prun"><span class="num" style="color:#93c5fd">Wed 7</span><span><span class="kind s">Daily</span> 1 sell · CRDO</span><span class="xs" style="color:#93c5fd">scheduled</span></div>
+        <div class="prun"><span class="num muted">Tue 6</span><span><span class="kind d">Daily</span> no orders</span><span class="xs muted">—</span></div>
+        <div class="prun"><span class="num muted">Mon 5</span><span><span class="kind m">Monthly</span> 100 buys · $103,963</span><span class="xs num"><span class="warn">+19.3</span> <span class="muted">bps</span></span></div>
+      </div>
+    </div>
+
+    <div class="notes card">
+      <h2>What changes, and why</h2>
+      <ol>
+        <li><b>The answer first.</b> One strip answers "how is it doing?": equity and today's move, the same day against SPUS and HLAL, the result since funding, cash, positions and mode. The old page put an ISO timestamp under the equity and showed no benchmark at all.</li>
+        <li><b>The gate as a checklist with dates.</b> Each of the six checks the evening job runs has a state, a meter where it counts something, and the day it can clear. The 21-day strip shows the road to the earliest pass, Mon 2 Nov, when the first rebalance with sells can happen.</li>
+        <li><b>The "18 missing runs" failure is explained.</b> The API reports "no run on 18 trading days" because the 20-day window still reaches back to 9 Sep, before the core's first run. The gate is right, but on its own the line reads like an outage. It now says the days roll out of the window, and when.</li>
+        <li><b>Performance is honest about having one day.</b> Today's page said "Not enough history yet" and stopped. The new card shows the three real points (funded, first close, today), the book's first point and the one still to come, today against the ETFs, and a small table that leaves blank what nobody measured.</li>
+        <li><b>Day one is explained, not hidden.</b> The −0.19% first day is almost exactly the $200.56 the fills cost against the close. Execution quality splits that into spread (+1.3 bps vs arrival, cheap) and timing (+19.3 bps vs the close, which should net out over many runs).</li>
+        <li><b>100 holdings, grouped.</b> A treemap-style strip shows every sector and its big names at once. The table lists the top 10 (66.7%), then the other 90 in 11 sector rows that open on tap. Each row shows weight against target as a bar with a tick, drift as a share of its band, today, since buy, and screen status. Search and sort cover the rest.</li>
+        <li><b>Screen status on every holding.</b> 99 pass. CRDO is marked <span class="tag bad">to be sold</span> where it sits, and a banner explains why (5.2% interest income under screen method v11; it was 2.9% under the old method, from the same filing) and when it goes (Wed 15:40). Its sector row opens on its own.</li>
+        <li><b>Orders grouped by run.</b> 100 flat order rows become one row for the monthly run, with its count, notional, both slippage numbers and fill rate. It opens to the orders, largest first. Tomorrow's planned sale is shown as the next run, and the three Sunday dry runs fold into one dimmed row.</li>
+        <li><b>Sector colours:</b> five named sectors plus grey for the other seven, always labelled. The order differs from the home mockup (semiconductors yellow, healthcare purple) because blue next to purple failed the colour-blind check in the strip.</li>
+        <li><b>Phone:</b> equity and the gate first, then the CRDO sale, the top holdings and the sector groups, and the runs as three lines. The desktop page goes from about 7,150 px to about 3,300 px, with one sector open.</li>
+      </ol>
+      <div class="mock"><b class="white">Mockup.</b> Every figure is real, read on 6 Oct after the close: <code>/api/core</code>, <code>/api/home</code>, <code>/api/positions</code>, <code>/api/risk/core</code>, plus read-only queries on core_orders (fills and closes), forward_book_days, account_snapshots, daily_bars and halal_screen_results. Sectors come from the repo's own <code>sector_of()</code>. Search, sort and expand are drawn, not wired up.</div>
+    </div>
+  </div>
+</main>
+</div>
+</body>
+</html>

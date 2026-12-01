@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halal Trader — Operations mockup v2</title>
+<style>
+  :root {
+    --bg: #0a0a0f; --surface: #111118; --hover: #1a1a2e; --border: #1a1a2e;
+    --accent: #4ade80; --loss: #f87171; --warn: #facc15; --orange: #fb923c;
+    --muted: #6b7280; --text: #e0e0e0; --blue: #60a5fa; --purple: #c084fc;
+    --s-stock: #3987e5; --s-shadow: #d95926;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--blue); text-decoration: none; }
+  .num { font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+  .muted { color: var(--muted); } .up { color: var(--accent); } .down { color: var(--loss); } .warn { color: var(--warn); }
+  .blue { color: var(--blue); } .white { color: #fff; } .nowrap { white-space: nowrap; }
+  .xs { font-size: 11px; }
+  .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 10px; }
+  .label .muted, .label a { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  sup { color: var(--warn); font-size: 9px; }
+
+  .frame { display: flex; min-height: 100vh; }
+  nav { width: 220px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--surface); padding: 20px 12px; }
+  nav .brand { display: flex; gap: 8px; align-items: center; font-weight: 700; color: #fff; font-size: 17px; padding: 0 8px 18px; }
+  nav .brand i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  nav .grp { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: #4b5563; padding: 14px 10px 4px; }
+  nav a { display: block; padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; }
+  nav a.on { background: var(--hover); color: #fff; }
+  main { flex: 1; min-width: 0; padding: 24px; }
+
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { font-size: 24px; color: #fff; display: flex; align-items: center; gap: 10px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+           padding: 3px 8px; border-radius: 999px; border: 1px solid; }
+  .badge.ok { color: var(--accent); border-color: #4ade8055; background: #4ade8010; }
+  .badge.paper { color: var(--warn); border-color: #facc1555; background: #facc1510; }
+  .sub { font-size: 13px; color: var(--muted); margin-top: 4px; max-width: 760px; }
+  .meta { font-size: 12px; color: var(--muted); text-align: right; }
+  .meta b { color: #fff; font-weight: 500; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 12px;
+       display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  h2 span, h2 a { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; }
+  section { margin-bottom: 16px; }
+  .grid { display: grid; gap: 16px; }
+  .g2 { grid-template-columns: 1fr 1fr; }
+  .g-llm { grid-template-columns: 1.15fr 1fr; }
+
+  /* status strip */
+  .strip { display: grid; grid-template-columns: 1.35fr 1fr 1fr 1fr 1fr; padding: 0; margin-bottom: 16px; }
+  .strip > div { padding: 14px 16px; border-right: 1px solid var(--border); }
+  .strip > div:last-child { border-right: 0; }
+  .big { font-size: 22px; font-weight: 700; color: #fff; margin: 2px 0; display: flex; align-items: center; gap: 8px; }
+  .big.green { color: var(--accent); }
+  .big small { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .strip p { font-size: 12px; color: var(--muted); }
+  .strip p b { color: #fff; font-weight: 500; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .meter { position: relative; height: 6px; background: #1a1a2e; border-radius: 3px; margin: 7px 0 5px; }
+  .meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--accent); }
+  .meter i.hot { background: var(--warn); }
+  .meter b { position: absolute; top: -3px; width: 1px; height: 12px; background: #ffffff55; }
+
+  /* pills */
+  .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .pill.ok { color: var(--accent); background: #4ade8018; }
+  .pill.ok::before { content: "✓ "; }
+  .pill.pend { color: var(--blue); background: #60a5fa16; }
+  .pill.pend::before { content: "◌ "; }
+  .pill.gap { color: var(--warn); background: #facc1514; }
+  .pill.gap::before { content: "! "; }
+  .pill.idle { color: #9ca3af; background: #6b728018; }
+  .pill.idle::before { content: "◑ "; }
+  .pill.off { color: var(--muted); background: #6b728012; }
+  .pill.off::before { content: "– "; }
+  .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: #4b5563; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td { padding: 8px 10px; border-bottom: 1px solid #15151f; vertical-align: top; font-size: 13px; }
+  tr:last-child td { border-bottom: 0; }
+  th.r, td.r { text-align: right; }
+  td.when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  td.res { font-size: 12px; color: #c7c9cf; }
+  .tbl-jobs td:first-child, .tbl-jobs th:first-child, .tbl-proc td:first-child, .tbl-proc th:first-child { padding-left: 2px; }
+
+  /* timeline */
+  .tl { position: relative; height: 92px; margin: 6px 8px 0; }
+  .tltrack { position: absolute; left: 0; right: 0; top: 40px; height: 8px; border-radius: 4px; background: #1a1a2e; }
+  .tltrack .sess { position: absolute; top: 0; bottom: 0; background: #4ade8040; }
+  .tltrack .snap { position: absolute; top: 9px; height: 2px; background: #60a5fa66; }
+  .jm { position: absolute; top: 38px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--surface); }
+  .jm.done { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .jm.todo { background: var(--surface); box-shadow: 0 0 0 2px var(--blue); }
+  .jl { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .jl b { color: #d1d5db; font-weight: 600; }
+  .jl.up { top: 14px; } .jl.dn { top: 56px; }
+  .tnow { position: absolute; top: 30px; height: 28px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 3px #ffffff1c; }
+  .tnow span { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); font-size: 10px; color: #fff; white-space: nowrap; font-weight: 600; }
+  .tk { position: absolute; top: 76px; transform: translateX(-50%); font-size: 10px; color: #4b5563; }
+  .tlkey { display: flex; gap: 16px; flex-wrap: wrap; margin: 4px 0 10px; }
+  .tlkey .k { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  .tlkey .k.sess { background: #4ade8040; } .tlkey .k.snap { height: 2px; background: #60a5fa88; }
+  .tlkey .k.done { width: 8px; border-radius: 50%; background: var(--accent); }
+  .tlkey .k.todo { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--blue); }
+  .note { font-size: 12px; margin-top: 10px; padding: 8px 10px; border-radius: 8px; }
+  .warnline { color: var(--warn); background: #facc150d; border: 1px solid #facc1530; }
+  .warnline b { color: var(--warn); }
+  .infoline { color: #c7c9cf; background: #60a5fa0a; border: 1px solid #60a5fa26; }
+  .known { display: flex; gap: 10px; align-items: baseline; font-size: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed #ffffff14; }
+
+  /* freshness */
+  .fr { display: grid; grid-template-columns: 10px 1fr auto; gap: 10px; align-items: start; padding: 8px 0; border-bottom: 1px solid #15151f; }
+  .fr:last-child { border-bottom: 0; }
+  .fd { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; }
+  .fv { color: #fff; font-size: 13px; white-space: nowrap; text-align: right; }
+
+  /* llm */
+  .pools { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .pool { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .pool .row { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .pool .row b { color: #fff; font-weight: 600; }
+  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; vertical-align: 0; }
+  .sw.hollow { box-shadow: inset 0 0 0 1px #6b7280; }
+  tr.tot td { color: #fff; font-weight: 600; border-top: 1px solid var(--border); }
+  .chart { display: grid; grid-template-columns: 34px 1fr; gap: 6px; margin-top: 14px; }
+  .yax { position: relative; height: 130px; font-size: 10px; color: #4b5563; }
+  .yax span { position: absolute; right: 0; transform: translateY(50%); }
+  .plot { position: relative; height: 130px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0 14px; padding: 0 6px; border-bottom: 1px solid #2a2a3e; }
+  .plot .gl { position: absolute; left: 0; right: 0; height: 1px; background: #1a1a2e; }
+  .bcol { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 130px; cursor: default; }
+  .bstack { width: 28px; display: flex; flex-direction: column; gap: 2px; min-height: 4px; }
+  .seg2 { display: block; width: 100%; min-height: 1px; }
+  .seg2:first-child { border-radius: 4px 4px 0 0; }
+  .bval { font-size: 10px; color: #9ca3af; white-space: nowrap; margin-bottom: 3px; }
+  .blab { position: absolute; bottom: -18px; font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .bcol:hover .bstack { filter: brightness(1.25); }
+  .resrow { display: grid; grid-template-columns: 34px 1fr; gap: 6px; margin-top: 24px; font-size: 11px; }
+  .resrow > div { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0 14px; padding: 0 6px; text-align: center; color: #9ca3af; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); align-items: center; flex-wrap: wrap; }
+
+  /* database */
+  .dbstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+  .dbstats > div { background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; }
+  .dbstats b { color: #fff; font-size: 16px; display: block; }
+  .tb { display: grid; grid-template-columns: 128px 1fr 110px 64px; gap: 10px; align-items: center; font-size: 12px; padding: 4px 0; }
+  .tbar { height: 6px; background: #1a1a2e; border-radius: 3px; overflow: hidden; }
+  .tbar i { display: block; height: 100%; border-radius: 3px; }
+  .tb .r { text-align: right; color: #fff; }
+  .dim2 { color: #9ca3af; }
+  .split3 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .kv { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 3px 0; }
+  .kv span:first-child { color: var(--muted); }
+  .kv b { color: #fff; font-weight: 500; text-align: right; }
+  .wbars { display: flex; gap: 6px; align-items: flex-end; height: 44px; margin-top: 6px; }
+  .wcol { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; }
+  .wcol i { display: block; width: 100%; max-width: 22px; background: #d95926; border-radius: 3px 3px 0 0; }
+  .wcol span { font-size: 9px; color: #4b5563; margin-top: 2px; }
+
+  /* config */
+  .cfg td { padding: 6px 4px; font-size: 12.5px; border-bottom: 1px solid #15151f; }
+  .cfg td:first-child { width: 42%; }
+  details.retired { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+  details.retired summary { cursor: pointer; list-style: none; font-size: 12px; color: var(--muted); }
+  details.retired summary::-webkit-details-marker { display: none; }
+
+  /* phone + notes */
+  .below { display: grid; grid-template-columns: 410px 1fr; gap: 24px; margin-top: 28px; align-items: start; }
+  .phone { width: 390px; border: 1px solid #2a2a3e; border-radius: 28px; background: var(--bg); overflow: hidden; }
+  .phone .pt { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .phone .pt b { color: #fff; }
+  .phone .pin { padding: 14px 14px 18px; display: grid; gap: 10px; }
+  .phone .card { padding: 12px; border-radius: 12px; }
+  .phead { display: flex; justify-content: space-between; align-items: center; }
+  .phero { display: flex; gap: 10px; align-items: center; padding: 11px 12px; border-radius: 12px; background: #4ade800d; border: 1px solid #4ade8033; }
+  .phero b { color: var(--accent); font-size: 16px; }
+  .plist { display: grid; }
+  .plist div { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 6px 0; border-bottom: 1px solid #15151f; }
+  .plist div:last-child { border-bottom: 0; }
+  .plist .muted { font-size: 12px; }
+  .pdots { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 12px; }
+  .pdots span { display: flex; gap: 6px; align-items: center; }
+  .notes h2 { font-size: 16px; color: #fff; margin-bottom: 10px; text-transform: none; letter-spacing: 0; }
+  .notes ol { padding-left: 18px; display: grid; gap: 8px; font-size: 13px; color: #c7c9cf; }
+  .notes ol b { color: #fff; }
+  .notes code { font-size: 11.5px; color: #d1d5db; }
+  .notes .src { margin-top: 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 10px; }
+</style>
+</head>
+<body>
+<div class="frame">
+<nav>
+  <div class="brand">Halal Trader <i></i></div>
+  <div class="grp">Core portfolio</div>
+  <a>Home</a><a>Core portfolio</a><a>Positions</a><a>Halal</a>
+  <div class="grp">Research · advisory</div>
+  <a>Stock of the Day</a><a>Belief Board</a><a>Insights</a>
+  <div class="grp">Day-trader · retired</div>
+  <a>Trades</a><a>Analytics</a><a>Decisions</a>
+  <div class="grp">Operations</div>
+  <a>Risk &amp; Halt</a><a class="on">Operations</a>
+</nav>
+<main>
+  <div class="head">
+    <div>
+      <h1>Operations <span class="badge paper">● Paper money</span></h1>
+      <div class="sub">Is everything running, will tonight's jobs run, what is it costing, and is the data current. Every job is judged by the trading calendar, not by how long ago it ran.</div>
+    </div>
+    <div class="meta">read <b>Tue 6 Oct 17:22 ET</b> · 23:22 your time<br>market closed · next open <b>Wed 09:30 ET</b> · refreshes every 30 s</div>
+  </div>
+
+  <!-- status strip -->
+  <div class="card strip">
+    <div>
+      <div class="label">Fleet</div>
+      <div class="big green"><span class="dot" style="background:var(--accent)"></span>Healthy</div>
+      <p><b>3 processes</b> beating · every job that was due today <b>ran</b> · the watchdog has nothing suspect and nothing alerting</p>
+    </div>
+    <div>
+      <div class="label">Kill-switch</div>
+      <div class="big">Off</div>
+      <p>trading allowed · last changed Sun 4 Oct 20:04 ET by green<br><a href="#">Risk &amp; Halt →</a></p>
+    </div>
+    <div>
+      <div class="label">LLM spend today</div>
+      <div class="big num">$0.31 <small>1,022 calls</small></div>
+      <div class="meter"><i class="" style="width:9.5%"></i><b style="left:80%"></b></div>
+      <p>live pool <b class="num">$0.28</b> of its $3.00 daily cap (9.5%)</p>
+    </div>
+    <div>
+      <div class="label">Last backup</div>
+      <div class="big num">434 MB</div>
+      <p>20 h 19 m ago · verified · restore drill passed Mon 5 Oct (86 s)</p>
+    </div>
+    <div>
+      <div class="label">Deployed</div>
+      <div class="big num">0.3.0</div>
+      <p>image built today 16:39 ET · schema <span class="mono">b7d3f1a9c5e2</span> · <span class="warn">commit not recorded</span></p>
+    </div>
+  </div>
+
+  <!-- daily jobs -->
+  <section class="card">
+    <h2>Daily jobs <span class="muted">Tuesday 6 October · trading day · 16:00 close</span></h2>
+
+<div class="tl">
+  <div class="tltrack"><i class="sess" style="left:10.71%;width:46.43%"></i>
+  <i class="snap" style="left:7.14%;width:57.14%"></i></div>
+  <div class="jm done" style="left:7.74%" title="Stock of the day 09:05 ET"></div><div class="jl up" style="left:7.74%"><b>pick</b> 09:05</div><div class="jm done" style="left:54.76%" title="Core trade 15:40 ET"></div><div class="jl up" style="left:54.76%"><b>core</b> 15:40</div><div class="jm done" style="left:55.95%" title="End of day 15:50 ET"></div><div class="jl dn" style="left:55.95%"><b>EOD</b> 15:50</div><div class="jm done" style="left:60.71%" title="Broker ledger sync 16:30 ET"></div><div class="jl up" style="left:60.71%"><b>ledger</b> 16:30</div><div class="jm todo" style="left:89.29%" title="Evening research 20:30 ET"></div><div class="jl up" style="left:89.29%"><b>research</b> 20:30</div><div class="jm todo" style="left:92.86%" title="Nightly backup 21:00 ET"></div><div class="jl dn" style="left:92.86%"><b>backup</b> 21:00</div>
+  <div class="tnow" style="left:66.90%"><span>now 17:22</span></div>
+  <div class="tk" style="left:0.00%">8:00</div><div class="tk" style="left:14.29%">10:00</div><div class="tk" style="left:28.57%">12:00</div><div class="tk" style="left:42.86%">14:00</div><div class="tk" style="left:57.14%">16:00</div><div class="tk" style="left:71.43%">18:00</div><div class="tk" style="left:85.71%">20:00</div><div class="tk" style="left:100.00%">22:00</div>
+</div>
+<div class="tlkey xs muted"><span><i class="k sess"></i>regular session 9:30–16:00</span><span><i class="k snap"></i>per-minute snapshots 9:00–17:00</span><span><i class="k done"></i>ran today</span><span><i class="k todo"></i>still to come</span><span>all times ET · your time is +6 h</span></div>
+    <table class="tbl-jobs">
+      <colgroup><col style="width:100px"><col style="width:190px"><col style="width:120px"><col><col style="width:150px"><col style="width:130px"></colgroup>
+      <thead><tr><th>ET</th><th>Job</th><th>Last run</th><th>What it did</th><th>Next</th><th>Watched</th></tr></thead>
+      <tbody><tr><td class="num when">09:05</td><td><b class="white">Stock of the day</b><div class="code">recommendation.daily</div></td><td class="num">today 09:05</td><td class="res">MSFT, conviction 0.72 <span class='muted'>· from its table</span></td><td class="num">Wed 09:05<div class="xs muted">in 15 h 42 m</div></td><td><span class="pill pend">first beat Wed</span></td></tr><tr><td class="num when">15:40</td><td><b class="white">Core trade</b><div class="code">core_trade</div></td><td class="num">today 15:40</td><td class="res">sells-only day · 0 orders · screen of 5 Oct <span class='muted'>· from core_runs</span></td><td class="num">Wed 15:40<div class="xs muted">in 22 h 17 m</div></td><td><span class="pill gap">not watched</span></td></tr><tr><td class="num when">15:50</td><td><b class="white">End of day</b><div class="code">stock.eod</div></td><td class="num">today 15:50</td><td class="res">day P&amp;L booked: +$30.36, 1 trade <span class='muted'>· from daily_pnl</span></td><td class="num">Wed 15:50<div class="xs muted">in 22 h 27 m</div></td><td><span class="pill pend">first beat Wed</span></td></tr><tr><td class="num when">16:30</td><td><b class="white">Broker ledger sync</b><div class="code">stock.ledger</div></td><td class="num">today 16:30</td><td class="res">2 broker fills recorded</td><td class="num">Wed 16:30<div class="xs muted">in 23 h 07 m</div></td><td><span class="pill ok">OK</span></td></tr><tr><td class="num when">20:30</td><td><b class="white">Evening research</b><div class="code">research.daily</div></td><td class="num">Mon 20:39</td><td class="res">1,499 names screened · NKE re-screened after its report · 0 errors</td><td class="num">today 20:30<div class="xs blue">in 3 h 07 m</div></td><td><span class="pill ok">OK</span></td></tr><tr><td class="num when">21:00</td><td><b class="white">Nightly backup</b><div class="code">backup.nightly</div></td><td class="num">Mon 21:03</td><td class="res">434 MB dump, verified · 12 MB live events</td><td class="num">today 21:00<div class="xs blue">in 3 h 37 m</div></td><td><span class="pill ok">OK</span></td></tr><tr><td class="num when">Fri 17:15</td><td><b class="white">Weekly digest</b><div class="code">weekly_digest</div></td><td class="num"><span class="muted">not recorded</span></td><td class="res"><span class="muted">nothing stores that it was sent</span></td><td class="num">Fri 9 Oct 17:15<div class="xs muted">in 3 days</div></td><td><span class="pill gap">not watched</span></td></tr><tr><td class="num when">1st of month</td><td><b class="white">Restore drill</b><div class="code">backup.restore_drill</div></td><td class="num">Mon 00:13</td><td class="res">restored in 86 s · every table back · passed</td><td class="num">Sat 31 Oct ~22:00<div class="xs muted">in 25 days</div></td><td><span class="pill ok">OK</span></td></tr></tbody>
+    </table>
+    <div class="note warnline"><b>Two jobs nobody watches.</b> The 15:40 core trade and the Friday digest write no heartbeat, so a missed run would not alert. Today's core run is known only from its own record in <span class="mono">core_runs</span>.</div>
+    <div class="note infoline">The pick and end-of-day beats shipped in today's 16:40 deploy: both jobs ran today (their tables show it) before they could beat. The first beats land Wednesday; until then <span class="mono">/api/health</span> omits them rather than saying "not run yet".</div>
+  </section>
+
+  <section class="grid g2">
+    <!-- processes -->
+    <div class="card">
+      <h2>Processes <span class="muted">judged by heartbeat age</span></h2>
+      <table class="tbl-proc">
+        <colgroup><col style="width:200px"><col style="width:80px"><col style="width:96px"><col></colgroup>
+        <thead><tr><th>Component</th><th>Status</th><th>Last beat</th><th>Cadence · detail</th></tr></thead>
+        <tbody><tr><td><b class="white">Stock bot</b><div class="code">stock.process</div></td><td><span class="pill ok">OK</span></td><td class="num nowrap">65 s ago</td><td class="xs muted">beats every 60 s · stale after 3 min</td></tr><tr><td><b class="white">Stop-loss / take-profit monitor</b><div class="code">stock.monitor</div></td><td><span class="pill ok">OK</span></td><td class="num nowrap">2 s ago</td><td class="xs muted">ticks every 30 s · market closed, nothing to guard</td></tr><tr><td><b class="white">Shadow engine</b><div class="code">shadow.process</div></td><td><span class="pill ok">OK</span></td><td class="num nowrap">49 s ago</td><td class="xs muted">2.39 M events · last 17:13 · 32 live beliefs</td></tr><tr><td><b class="white">Market snapshot</b><div class="code">market.snapshot</div></td><td><span class="pill idle">idle</span></td><td class="num nowrap">23 min ago</td><td class="xs muted">per minute 9:00–17:00 on trading days · resumes Wed 09:00 · both accounts</td></tr><tr><td><b class="white">Watchdog</b><div class="code">web.watchdog</div></td><td><span class="pill ok">OK</span></td><td class="num nowrap">3 min ago</td><td class="xs muted">every 5 min · nothing suspect · nothing alerting · Telegram sender state not reported</td></tr><tr><td><b class="white">Day-trader cycle</b><div class="code">stock.cycle</div></td><td><span class="pill off">retired</span></td><td class="num nowrap">Fri 2 Oct 15:46</td><td class="xs muted">DAY_TRADER_ENABLED is off · never judged stale</td></tr></tbody>
+      </table>
+      <div class="known"><span class="pill idle" style="flex-shrink:0">known</span><span class="muted"><b class="white">Reconcile drift on the retired day-trader's ledger:</b> 28 rows today across 13 symbols, all phantom quantities on an account the broker shows as cash. Operator-gated: preview with <span class="mono">reconcile fix-drift</span> (dry run) before any <span class="mono">--apply</span>.</span></div>
+    </div>
+
+    <!-- freshness -->
+    <div class="card">
+      <h2>Data freshness <span class="muted">newest of each input</span></h2>
+      <div class="fr"><i class="fd" style="background:var(--accent)"></i><div><b class="white">Daily bars</b><div class="xs muted">1,502 symbols · fetched Mon 20:32 · today's arrive with tonight's 20:30 run</div></div><div class="fv num">Mon 5 Oct</div></div><div class="fr"><i class="fd" style="background:var(--accent)"></i><div><b class="white">Halal screen</b><div class="xs muted"><span class='mono'>aaoifi-sec-v11</span> · 2,123 names, 506 halal · ran today 16:48, outside the evening run · the core last traded on 5 Oct's (<span class='mono'>v10</span>) · limit 10 days</div></div><div class="fv num">Tue 6 Oct</div></div><div class="fr"><i class="fd" style="background:var(--accent)"></i><div><b class="white">SEC EDGAR</b><div class="xs muted">EPS facts for 1,854 companies (newest filing 2 Oct) and news, last night · filings Sat 3 Oct · insiders Fri 2 Oct · last run: 0 new filings, 0 errors</div></div><div class="fv num">Mon 20:37</div></div><div class="fr"><i class="fd" style="background:var(--accent)"></i><div><b class="white">Account snapshots</b><div class="xs muted">core $105,543.32, 100 holdings · paper $105,410.17, all cash · taken 16:59</div></div><div class="fv num">23 min ago</div></div><div class="fr"><i class="fd" style="background:var(--warn)"></i><div><b class="white">Broker equity</b><div class="xs muted">Alpaca's daily ledger: core $104,800.52, paper $105,273.37 · synced today 16:30 · today's day not in it yet</div></div><div class="fv num">Mon 5 Oct</div></div><div class="fr"><i class="fd" style="background:#4b5563"></i><div><b class="white">Minute bars</b><div class="xs muted">backfill only: no job keeps them current</div></div><div class="fv num">Thu 1 Oct</div></div>
+    </div>
+  </section>
+
+  <section class="grid g-llm">
+    <!-- LLM -->
+    <div class="card">
+      <h2>LLM spend <span class="muted">from the spend meter in the database · UTC days</span></h2>
+      <div class="pools">
+        <div class="pool">
+          <div class="row"><span>Live pool · stock bot + shadow</span><span class="pill ok">enforced</span></div>
+          <div class="row" style="margin-top:6px"><span>today</span><b class="num">$0.28 <span class="muted" style="font-weight:400">/ $3.00</span></b></div>
+          <div class="meter"><i class="" style="width:9.5%"></i><b style="left:80%"></b></div>
+          <div class="row"><span>October</span><b class="num">$1.55 <span class="muted" style="font-weight:400">/ $25</span></b></div>
+          <div class="meter"><i class="" style="width:6.2%"></i><b style="left:80%"></b></div>
+          <div class="row"><span>on pace for</span><span class="num">~$8.0 by 31 Oct</span></div>
+        </div>
+        <div class="pool">
+          <div class="row"><span>Research pool</span><span class="pill ok">enforced</span></div>
+          <div class="row" style="margin-top:6px"><span>today</span><b class="num">$0.03 <span class="muted" style="font-weight:400">no daily cap</span></b></div>
+          <div class="meter" style="visibility:hidden"><i></i></div>
+          <div class="row"><span>October</span><b class="num">$5.99 <span class="muted" style="font-weight:400">/ $15</span></b></div>
+          <div class="meter"><i class="" style="width:40.0%"></i><b style="left:80%"></b></div>
+          <div class="row"><span>$5.90 of it</span><span>the 2 Oct backfill</span></div>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Consumer</th><th class="r">Today</th><th class="r">Mon 5 Oct</th><th class="r">October</th></tr></thead>
+        <tbody><tr><td><i class="sw" style="background:#3987e5"></i><b class="white">Stock bot</b><div class="xs muted">news classifier, observe-only (entries off)</div></td><td class="r num">$0.14<div class="xs muted">317 calls</div></td><td class="r num">$0.12<div class="xs muted">310 calls</div></td><td class="r num">$1.03<div class="xs muted">1,844 calls</div></td></tr><tr><td><i class="sw" style="background:#d95926"></i><b class="white">Shadow engine</b><div class="xs muted">belief theses for the Belief Board</div></td><td class="r num">$0.15<div class="xs muted">694 calls</div></td><td class="r num">$0.13<div class="xs muted">574 calls</div></td><td class="r num">$0.52<div class="xs muted">2,528 calls</div></td></tr><tr><td><i class="sw hollow"></i><b class="white">Research</b><div class="xs muted">evening run: headline scoring</div></td><td class="r num">$0.03<div class="xs muted">11 calls</div></td><td class="r muted">—</td><td class="r num">$5.99<div class="xs muted">2,669 calls</div></td></tr><tr class="tot"><td>All</td><td class="r num">$0.31</td><td class="r num">$0.25</td><td class="r num">$7.55</td></tr></tbody>
+      </table>
+      <div class="label" style="margin:16px 0 0">Live pool per day <span class="muted">· hover a bar · the $3 cap is far above this scale; the busiest day used $0.58</span></div>
+      <div class="chart">
+        <div class="yax"><span style="bottom:0">0</span><span style="bottom:33.3%">.20</span><span style="bottom:66.6%">.40</span><span style="bottom:100%">.60</span></div>
+        <div class="plot">
+          <i class="gl" style="bottom:33.3%"></i><i class="gl" style="bottom:66.6%"></i><i class="gl" style="bottom:100%"></i>
+          <div class="bcol" title="Thu 1 Oct UTC — stock $0.294, shadow $0.018, live pool $0.312 of $3.00"><div class="bval num">$0.31</div><div class="bstack" style="height:52.1%"><i class="seg2" style="flex:18.1;background:#d95926"></i><i class="seg2" style="flex:294.3;background:#3987e5"></i></div><div class="blab">Thu 1</div></div><div class="bcol" title="Fri 2 Oct UTC — stock $0.446, shadow $0.134, live pool $0.580 of $3.00"><div class="bval num">$0.58</div><div class="bstack" style="height:96.7%"><i class="seg2" style="flex:134.2;background:#d95926"></i><i class="seg2" style="flex:446.1;background:#3987e5"></i></div><div class="blab">Fri 2</div></div><div class="bcol" title="Sat 3 Oct UTC — stock $0.011, shadow $0.043, live pool $0.055 of $3.00"><div class="bval num">$0.05</div><div class="bstack" style="height:9.1%"><i class="seg2" style="flex:43.5;background:#d95926"></i><i class="seg2" style="flex:11.2;background:#3987e5"></i></div><div class="blab">Sat 3</div></div><div class="bcol" title="Sun 4 Oct UTC — stock $0.022, shadow $0.045, live pool $0.067 of $3.00"><div class="bval num">$0.07</div><div class="bstack" style="height:11.1%"><i class="seg2" style="flex:44.6;background:#d95926"></i><i class="seg2" style="flex:22.0;background:#3987e5"></i></div><div class="blab">Sun 4</div></div><div class="bcol" title="Mon 5 Oct UTC — stock $0.125, shadow $0.130, live pool $0.254 of $3.00"><div class="bval num">$0.25</div><div class="bstack" style="height:42.4%"><i class="seg2" style="flex:129.7;background:#d95926"></i><i class="seg2" style="flex:124.6;background:#3987e5"></i></div><div class="blab">Mon 5</div></div><div class="bcol" title="Tue 6 Oct UTC — stock $0.135, shadow $0.150, live pool $0.285 of $3.00"><div class="bval num">$0.28</div><div class="bstack" style="height:47.5%"><i class="seg2" style="flex:149.7;background:#d95926"></i><i class="seg2" style="flex:135.2;background:#3987e5"></i></div><div class="blab">Tue 6</div></div>
+        </div>
+      </div>
+      <div class="resrow"><span class="muted" style="text-align:right">research</span><div><span class="num">—</span><span class="num">$5.90</span><span class="num">$0.06</span><span class="num">—</span><span class="num">—</span><span class="num">$0.03</span></div></div>
+      <div class="legend" style="margin-top:10px"><span><i class="sw" style="background:var(--s-stock)"></i>stock bot</span><span><i class="sw" style="background:var(--s-shadow)"></i>shadow engine</span><span class="muted">metering began 1 Oct</span></div>
+      <div class="note infoline" style="margin-top:12px">Tokens and latency are not in the meter yet. From the stock bot's log alone, last 7 days: <b class="white num">1,844</b> calls, <b class="white num">403k</b> tokens, p50 <b class="white num">1.07 s</b>, p95 <b class="white num">3.13 s</b>. The log prices those calls at $0.82; the meter, which the caps enforce, at $1.03.</div>
+    </div>
+
+    <!-- database -->
+    <div class="card">
+      <h2>Database &amp; backups <span class="muted">Postgres 16.14 · <span class="mono">postgres:5432/halal_trader</span></span></h2>
+      <div class="dbstats num">
+        <div><span class="xs muted">size</span><b>9.6 GB</b></div>
+        <div><span class="xs muted">tables</span><b>64</b></div>
+        <div><span class="xs muted">connections</span><b>14 <span class="xs muted" style="font-weight:400">1 active</span></b></div>
+        <div><span class="xs muted">dead rows</span><b>0.8%</b></div>
+      </div>
+      <div class="label">Biggest tables <span class="muted">· shadow engine's in orange: 39% of the database</span></div>
+      <div class="tb"><span class="mono white">hb_belief_state</span><span class="xs muted">shadow · every belief version · 927k rows</span><span class="tbar"><i style="width:100%;background:#d95926"></i></span><span class="num r">2.33 GB</span></div><div class="tb"><span class="mono white">events</span><span class="xs muted">event store · 2.62M rows · <span class=dim2>not in dump</span></span><span class="tbar"><i style="width:77%;background:#4b5563"></i></span><span class="num r">1.80 GB</span></div><div class="tb"><span class="mono white">hb_event_log</span><span class="xs muted">shadow · event log · 2.49M rows</span><span class="tbar"><i style="width:62%;background:#d95926"></i></span><span class="num r">1.45 GB</span></div><div class="tb"><span class="mono white">daily_bars</span><span class="xs muted">market data · 9.42M rows · <span class=dim2>not in dump</span></span><span class="tbar"><i style="width:59%;background:#4b5563"></i></span><span class="num r">1.38 GB</span></div><div class="tb"><span class="mono white">event_facts</span><span class="xs muted">event store · 5.41M rows · <span class=dim2>not in dump</span></span><span class="tbar"><i style="width:39%;background:#4b5563"></i></span><span class="num r">0.91 GB</span></div><div class="tb"><span class="mono white">event_labels</span><span class="xs muted">event store · 7.76M rows · <span class=dim2>not in dump</span></span><span class="tbar"><i style="width:32%;background:#4b5563"></i></span><span class="num r">0.76 GB</span></div><div class="tb"><span class="mono white">minute_bars</span><span class="xs muted">market data · 5.17M rows · <span class=dim2>not in dump</span></span><span class="tbar"><i style="width:26%;background:#4b5563"></i></span><span class="num r">0.62 GB</span></div><div class="tb"><span class="mono white">eps_facts</span><span class="xs muted">SEC · 580k rows · <span class=dim2>not in dump</span></span><span class="tbar"><i style="width:6%;background:#4b5563"></i></span><span class="num r">0.14 GB</span></div><div class="tb"><span class="muted">56 other tables</span><span></span><span class="tbar"><i style="width:9%;background:#374151"></i></span><span class="num r">0.20 GB</span></div>
+      <div class="split3">
+        <div>
+          <div class="label">Vacuum</div>
+          <div class="kv"><span>events</span><b class="num">238k dead (8.3%)</b></div>
+          <div class="kv"><span>last autovacuum</span><b>Fri 2 Oct</b></div>
+          <div class="kv"><span>daily_bars</span><b class="num">34k dead (0.4%)</b></div>
+          <div class="kv"><span>every other table</span><b>under 1k dead</b></div>
+          <div class="kv"><span>transaction-ID age</span><b class="num">2.5M <span class="muted" style="font-weight:400">of 200M</span></b></div>
+        </div>
+        <div>
+          <div class="label">Shadow events written per day</div>
+          <div class="wbars"><div class="wcol" title="1 Oct: 51,714 shadow events written"><i style="height:11%"></i><span>1</span></div><div class="wcol" title="2 Oct: 394,263 shadow events written"><i style="height:84%"></i><span>2</span></div><div class="wcol" title="3 Oct: 6,552 shadow events written"><i style="height:2%"></i><span>3</span></div><div class="wcol" title="4 Oct: 472,148 shadow events written"><i style="height:100%"></i><span>4</span></div><div class="wcol" title="5 Oct: 387,070 shadow events written"><i style="height:82%"></i><span>5</span></div><div class="wcol" title="6 Oct: 24,300 shadow events written"><i style="height:5%"></i><span>6</span></div></div>
+          <div class="xs muted" style="margin-top:4px">October · replays on the 2nd, 4th and 5th wrote 390k–470k; a quiet day is ~25k</div>
+        </div>
+      </div>
+      <div class="split3">
+        <div>
+          <div class="label">Nightly backup</div>
+          <div class="kv"><span>last</span><b>Mon 21:03 ET</b></div>
+          <div class="kv"><span>dump</span><b class="num">434 MB, <span class="mono">pg_restore --list</span> ok</b></div>
+          <div class="kv"><span>live events</span><b class="num">12 MB</b></div>
+          <div class="kv"><span>left out</span><b>market data, re-fetchable</b></div>
+          <div class="kv"><span>next</span><b>today 21:00 ET <span class="muted" style="font-weight:400">· in 3 h 37 m</span></b></div>
+        </div>
+        <div>
+          <div class="label">Restore drill</div>
+          <div class="kv"><span>last</span><b>Mon 5 Oct 00:13 ET</b></div>
+          <div class="kv"><span>result</span><b class="up">passed · 86 s</b></div>
+          <div class="kv"><span>checks</span><b>every table back, schema match</b></div>
+          <div class="kv"><span>next</span><b>Sat 31 Oct ~22:00 ET</b></div>
+          <div class="kv"><span>alerts if</span><b>no dump in 36 h, no drill in 40 d</b></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- configuration -->
+  <section class="card">
+    <h2>Configuration <span class="muted">read-only · change it in <span class="mono">.env</span> and recreate the container</span></h2>
+    <div class="grid g2" style="gap:28px">
+      <div>
+        <div class="label">Core portfolio</div>
+        <table class="cfg"><tr><td class='muted'>Core trading</td><td>on</td></tr><tr><td class='muted'>Account</td><td>paper</td></tr><tr><td class='muted'>Broker keys</td><td><span class="white">held by the bot only</span> <span class="muted">(not visible to the web)</span></td></tr><tr><td class='muted'>Holdings targeted</td><td>100 <span class="muted">largest that pass the screen</span></td></tr><tr><td class='muted'>Rebalance band</td><td>±25% of a holding's target weight, floor 0.2% of equity</td></tr><tr><td class='muted'>Smallest trade</td><td>$1 or 0.05% of equity</td></tr><tr><td class='muted'>Cash left uninvested</td><td>1% of equity</td></tr><tr><td class='muted'>Oldest screen it trades on</td><td>10 days</td></tr><tr><td class='muted'>Trades at</td><td>15:40 ET <span class="muted">(12:40 on an early close) · monthly rebalance, forced sales daily</span></td></tr></table>
+      </div>
+      <div>
+        <div class="label">LLM &amp; alerts</div>
+        <table class="cfg"><tr><td class='muted'>Model</td><td>GLM-5.2 via OpenRouter <span class="mono muted">z-ai/glm-5.2</span></td></tr><tr><td class='muted'>Budget mode</td><td>enforce <span class="muted">— calls stop once a cap is spent; exits keep working</span> <sup>†</sup></td></tr><tr><td class='muted'><span class="mono">LLM_DAILY_USD_CAP</span></td><td>$3.00 a day, live pool <sup>†</sup></td></tr><tr><td class='muted'><span class="mono">LLM_MONTHLY_LIVE_USD</span></td><td>$25 a month, stock bot + shadow <sup>†</sup></td></tr><tr><td class='muted'><span class="mono">LLM_MONTHLY_RESEARCH_USD</span></td><td>$15 a month, research <sup>†</sup></td></tr><tr><td class='muted'><span class="mono">WEB_WATCHDOG_INTERVAL_SECONDS</span></td><td>every 5 min, alerts after two failed passes</td></tr><tr><td class='muted'>Day-trader</td><td><span class="muted">retired</span> <span class="mono muted">DAY_TRADER_ENABLED</span></td></tr></table>
+        <div class="xs muted" style="margin-top:8px"><sup>†</sup> as decided on 4 Oct (OPERATOR_CONTEXT); the web does not serve these values yet</div>
+      </div>
+    </div>
+    <details class="retired">
+      <summary>▸ Retired day-trader settings · 4 <span class="muted">· still loaded, used by nothing that trades</span></summary>
+      <table class="cfg" style="margin-top:8px;max-width:560px">
+        <tr><td class="muted">Cycle every</td><td>15 min</td></tr>
+        <tr><td class="muted">Largest position</td><td>20% of equity</td></tr>
+        <tr><td class="muted">Daily loss limit</td><td>2%</td></tr>
+        <tr><td class="muted">Daily return target</td><td>1%</td></tr>
+      </table>
+    </details>
+  </section>
+
+  <div class="below">
+    <div class="phone">
+      <div class="pt"><b>Halal Trader</b><span class="muted">☰</span></div>
+      <div class="pin">
+        <div class="phead"><h1 style="font-size:20px">Operations</h1><span class="badge paper">Paper</span></div>
+        <div class="phero"><span class="dot" style="background:var(--accent)"></span><div><b>Healthy</b><div class="xs muted">3 processes beating · today's jobs ran · kill-switch off</div></div></div>
+        <div class="card">
+          <div class="label" style="margin-bottom:6px">Coming up <span class="muted">· ET</span></div>
+          <div class="plist num">
+            <div><span>Evening research <span class="muted">20:30</span></span><span class="blue">in 3 h 07 m</span></div>
+            <div><span>Nightly backup <span class="muted">21:00</span></span><span class="blue">in 3 h 37 m</span></div>
+            <div><span>Stock of the day <span class="muted">Wed 09:05</span></span><span class="muted">in 15 h 42 m</span></div>
+            <div><span>Core trade <span class="muted">Wed 15:40</span> <span class="pill gap" style="font-size:10px">not watched</span></span><span class="muted">in 22 h 17 m</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="label" style="margin-bottom:6px">Processes</div>
+          <div class="pdots">
+            <span><i class="dot" style="background:var(--accent)"></i>Stock bot <span class="muted xs">65 s ago</span></span>
+            <span><i class="dot" style="background:var(--accent)"></i>Monitor <span class="muted xs">2 s ago</span></span>
+            <span><i class="dot" style="background:var(--accent)"></i>Shadow <span class="muted xs">49 s ago</span></span>
+            <span><i class="dot" style="background:var(--accent)"></i>Watchdog <span class="muted xs">3 min ago</span></span>
+            <span><i class="dot" style="background:#4b5563"></i>Snapshots <span class="muted xs">idle</span></span>
+            <span><i class="dot" style="background:#374151"></i>Day-trader <span class="muted xs">retired</span></span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="label" style="margin-bottom:4px">LLM today</div>
+          <div class="phead num"><b class="white" style="font-size:18px">$0.31</b><span class="xs muted">live pool $0.28 / $3.00</span></div>
+          <div class="meter"><i class="" style="width:9.5%"></i><b style="left:80%"></b></div>
+          <div class="xs muted num">October: live $1.55 / $25 · research $5.99 / $15</div>
+        </div>
+        <div class="card">
+          <div class="label" style="margin-bottom:6px">Data &amp; backups</div>
+          <div class="plist num">
+            <div><span>Daily bars</span><span class="muted">Mon 5 Oct</span></div>
+            <div><span>Halal screen</span><span class="muted">today · v11</span></div>
+            <div><span><i class="dot" style="background:var(--warn);width:7px;height:7px"></i> Broker equity</span><span class="muted">Mon 5 Oct</span></div>
+            <div><span>Backup</span><span class="muted">434 MB · 20 h 19 m ago</span></div>
+            <div><span>Database</span><span class="muted">9.6 GB</span></div>
+          </div>
+        </div>
+        <div class="xs muted" style="text-align:center">configuration and the full tables below · tap a row for detail</div>
+      </div>
+    </div>
+
+    <div class="notes card">
+      <h2>What changes, and why</h2>
+      <ol>
+        <li><b>One page instead of Observability and System.</b> An operator asks four things: is it running, will tonight's jobs run, what is it costing, and is the data current. The two old pages answered none of them directly.</li>
+        <li><b>Jobs judged by the calendar, each with its last and next run.</b> A job that last ran at 20:39 yesterday is on time, not "20 hours stale". The timeline shows where today stands. Every row says what the run did: names screened, fills recorded, dump size.</li>
+        <li><b>Honest about what nobody watches.</b> The core trade and the weekly digest write no heartbeat, so a missed 15:40 run would go unnoticed. The page says so instead of showing a green dot it has no evidence for. The two beats added today are marked as pending, not stale.</li>
+        <li><b>LLM spend comes from the meter the caps enforce,</b> broken down by consumer and set against the $3 daily and monthly pool caps. The old panel parsed one log file. It saw only the stock bot (317 of today's 1,022 calls) and priced its calls 21% below the meter.</li>
+        <li><b>Data freshness is new:</b> bars, the halal screen (as-of date and method), SEC fetches, account snapshots and Alpaca's ledger. It flags that the broker's equity series stops at Monday.</li>
+        <li><b>The database is visible:</b> its size, what grows (the shadow engine's tables are 39%), vacuum health and the transaction-ID age. Backups show the dump's size and verification, and the monthly restore drill.</li>
+        <li><b>The broker-keys line is fixed.</b> The web never receives the core's keys (secrets are per container), so the old page said "not set" about keys that work. It now says "held by the bot only".</li>
+        <li><b>Removed:</b> the cycle-latency panel (0 cycles, the day-trader is retired), "API status: running" (hard-coded), "Bot running: yes" (now the processes table), the web container's uptime presented as the bot's, and the raw <code>database</code> row (moved to the database card). The retired day-trader's settings are collapsed.</li>
+        <li><b>Phone:</b> the verdict first, then what's next, the process dots, today's spend and data ages. The full tables stay on the desktop.</li>
+      </ol>
+      <div class="src"><b class="white">Mockup.</b> Every figure is real, read at Tue 6 Oct 17:22 ET from <code>/api/health</code>, <code>/api/system/*</code>, <code>/api/halabot/health</code>, <code>/api/metrics/llm</code> and read-only SQL (<code>llm_spend</code>, <code>pg_stat_user_tables</code>, <code>core_runs</code>, <code>daily_pnl</code>, <code>daily_recommendations</code>, <code>halal_screen_results</code>, <code>broker_equity</code>, <code>backfill_progress</code>, <code>reconciliation_log</code>). The cap values come from OPERATOR_CONTEXT, not from <code>.env</code>. The image build time comes from Docker.</div>
+    </div>
+  </div>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120"><circle cx="60" cy="60" r="58" fill="#e9c46a"/><circle cx="60" cy="60" r="53.5" fill="#173a2a"/><clipPath id="m-trader"><circle cx="60" cy="60" r="53.5"/></clipPath><g clip-path="url(#m-trader)"><g transform="translate(60 60) scale(.86) translate(-60 -62)">
+<circle cx="26" cy="28" r="9" fill="#f7dc92"/>
+<path d="M8 112 V102 H34 V96 H58 V88 H82 V78 H112 V112 Z" fill="#c9a24a"/>
+<path d="M8 102 H34 V96 H58 V88 H82 V78 H112" fill="none" stroke="#f7dc92" stroke-width="2.4"/>
+<path d="M8 112 Q40 104 70 110 Q92 114 112 104 V112 Z" fill="#a8862f"/>
+<path d="M37 76 V96 M45 76 V96 M63 76 V88 M71 74 V88" stroke="#b8804c" stroke-width="5" stroke-linecap="round"/>
+<path d="M26 72 Q24 60 34 58 Q40 42 54 44 Q66 46 68 60 L72 62 Q78 52 80 42 Q82 32 90 30 Q98 30 100 37 L98 41 L91 41 Q89 50 85 62 Q80 76 68 78 H34 Q26 78 26 72 Z" fill="#d9a066"/>
+<path d="M27 68 Q21 72 23 82" fill="none" stroke="#b8804c" stroke-width="2.8" stroke-linecap="round"/>
+<path d="M38 50 Q46 42 56 44 Q64 46 66 54 Z" fill="#c4452f"/><path d="M38 50 H66" stroke="#e9c46a" stroke-width="2.4"/>
+<rect x="42" y="56" width="16" height="13" rx="2" fill="#12402a"/><path d="M42 56 H58 M50 56 V69" stroke="#e9c46a" stroke-width="2"/>
+<circle cx="93" cy="35" r="1.8" fill="#1b1d2a"/><path d="M98 39 h3" stroke="#b8804c" stroke-width="2" stroke-linecap="round"/>
+<path d="M86 30 L88 25 L91 30 Z" fill="#b8804c"/></g></g></svg>
