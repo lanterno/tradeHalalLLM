@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from functools import partial
 
 import pytest
 from fastapi.testclient import TestClient
@@ -79,7 +80,14 @@ def client(database_url, tmp_path, monkeypatch):
     config._settings = None
 
 
-def test_core_page_shows_holdings_against_targets_and_the_gate(client) -> None:
+def test_core_page_shows_holdings_against_targets_and_the_gate(client, monkeypatch) -> None:
+    # The page reads fills from the 60 days before today, and the seeded order is
+    # dated 2026-10-05: on the real clock it aged out on 2026-12-04 and the test
+    # went red with no code change. Hold the clock on the morning after the seed.
+    from halal_trader.portfolio import core_view
+
+    now = datetime(2026, 10, 7, 14, 0, tzinfo=UTC)
+    monkeypatch.setattr(core_view, "build", partial(core_view.build, now=now))
     body = client.get("/api/core").json()
 
     assert body["equity"] == 1010.0

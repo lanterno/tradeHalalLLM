@@ -137,9 +137,7 @@ async def test_a_mapped_ticker_is_screened_under_its_filer_and_rescreened(
     async with engine.connect() as conn:
         row = (await conn.execute(text("SELECT cik, verdict FROM halal_screen_results"))).one()
     assert (row.cik, row.verdict) == (50, "halal")
-    assert (
-        await rescreen_mapped(sec, engine) == {}
-    )  # nothing left screened as unmapped  # type: ignore[arg-type]
+    assert await rescreen_mapped(sec, engine) == {}  # nothing left screened as unmapped  # type: ignore[arg-type]
 
 
 async def test_the_rescreen_sizes_the_index_veto_by_the_dates_other_rows(
