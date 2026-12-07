@@ -156,7 +156,7 @@ async def set_level(
     async with AsyncSession(engine, expire_on_commit=False) as session:
         row = await _row(session)
         current = _status(row, today).level
-        values = {
+        values: dict[str, Any] = {
             "level": level,
             "previous_level": current,
             "effective_from": next_trading_day(today) if level > current else None,
