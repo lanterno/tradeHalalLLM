@@ -43,7 +43,7 @@ def _stub_steps(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return SimpleNamespace(
         edgar=SimpleNamespace(user_agent="t t@example.invalid"),
         alpaca=SimpleNamespace(api_key="k", secret_key="s", paper_trade=True),
-        llm=SimpleNamespace(model="m", monthly_live_usd=25.0, monthly_research_usd=15.0),
+        llm=SimpleNamespace(classifier_model="m", monthly_live_usd=25.0, monthly_research_usd=15.0),
         glm=None,
     )
 

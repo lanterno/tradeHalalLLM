@@ -42,7 +42,7 @@ class Broker(Protocol):
 
 
 class LLMBackend(Protocol):
-    """Abstraction over an LLM backend (GLM over any OpenAI-compatible endpoint)."""
+    """Abstraction over an LLM backend (Claude, or GLM over an OpenAI-compatible endpoint)."""
 
     model: str
 

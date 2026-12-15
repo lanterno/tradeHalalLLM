@@ -558,7 +558,8 @@ def _config(settings: Any, *, core_enabled: bool) -> dict[str, Any]:
             ],
         ],
         "llm": [
-            ["Model", f"GLM-5.2 · {llm.model}"],
+            ["Model", llm.model],
+            ["Small calls", f"{llm.classifier_model} (headlines, shadow theses)"],
             ["Budget mode", "enforce: calls stop once a cap is spent; exits keep working"],
             ["Daily cap", f"${llm.daily_usd_cap:.2f} a day, live pool"],
             ["LLM_MONTHLY_LIVE_USD", f"${llm.monthly_live_usd:.2f} a month, stock bot + shadow"],
@@ -648,10 +649,11 @@ async def build(
     ]
     # The evening run's reading of what the LLM account can still pay for,
     # judged by the same rule its alert uses.
-    from halal_trader.core.llm.credits import LLM_CREDITS, Credits
+    from halal_trader.core.llm.credits import LLM_CREDITS, Credits, applies
 
     llm = await _llm(engine, settings, now)
-    credit = beats.get(LLM_CREDITS)
+    # On Claude the last OpenRouter reading would otherwise stay up for good.
+    credit = beats.get(LLM_CREDITS) if applies(settings) else None
     llm["credits"] = None
     if credit is not None and credit.detail:
         d = credit.detail

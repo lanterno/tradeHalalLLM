@@ -182,30 +182,32 @@ automate as much as possible. Recorded here so they can be revisited:
 - **No key rotation needed**: the only tokens in old local logs are retired
   ones; the current Finnhub and FRED keys never reached a log.
 
-## LLM provider: GLM-5.2 (and don't undo it)
+## LLM provider: Claude, on the operator's own key (2026-12-15)
 
-Sole provider since the 2026-07-01 cutover (commit `d42c5aa`) — OpenAI /
-Anthropic / Ollama were removed entirely. `core/llm/glm.py:GLMLLM` speaks any
-OpenAI-compatible endpoint; **OpenRouter is the default** and the deliberate
-choice (verified research verdict, 2026-07-01):
+The operator's decision, replacing GLM-5.2 via OpenRouter (sole provider from
+2026-07-01). What set it off: the OpenRouter balance ran out, and no trading
+decision succeeded after 2026-11-13 while every container stayed healthy.
 
-- GLM-5.2 is at parity with the top OpenAI model on independent evals at ~1/5
-  the price. But the real reason for OpenRouter over Z.ai-direct is **multi-host
-  failover**: MIT-weight GLM is served by many hosts, so `FallbackLLM` can chain
-  a second GLM endpoint — a structural fix for single-provider outages that an
-  OpenAI-exclusive model can't offer. Z.ai's own API had near-total 429 outages
-  (2026-06-15/17); the GLM Coding Plan's ToS forbids SDK/bot use. **Do not
-  "simplify" back to a single vendor.** (Exclude SiliconFlow + Databricks hosts
-  — missing JSON mode / function calling.)
-- **The bot won't start without `GLM_API_KEY`** in `.env` (an OpenRouter key by
-  default). Load-bearing compat points on the hot path: forced
-  `tool_choice=submit_decisions` and `response_format=json_object`. Failure mode
-  is **silent no-action cycles**, not crashes — smoke-test the first live cycle
-  after any provider/env change. GLM thinking is OFF by default (latency/cost).
-- If 429s ever return: an OpenAI-style `insufficient_quota` / OpenRouter 402
-  "Insufficient credits" is a **billing** problem (top up), not a rate limit —
-  switching providers won't fix it. The strategy LLM now fires a rate-limited
-  Telegram alert on credit exhaustion (`llm.quota_exhausted`).
+- **What it gives up:** GLM is open-weight, so many hosts serve it and
+  `FallbackLLM` could chain a second one. Claude here is a single vendor: an
+  Anthropic outage means no-action cycles until it ends. The GLM client stays
+  in the code for that. `LLM_MODEL` and `LLM_CLASSIFIER_MODEL` set to
+  `z-ai/glm-5.2`, with a funded `GLM_API_KEY`, is the whole way back. (On
+  OpenRouter, exclude the SiliconFlow and Databricks hosts: no JSON mode or
+  function calling.)
+- **Cost:** a trading call is about 13-16k tokens in and a few hundred out,
+  about 550 calls a month. Claude costs more than GLM for the trading decision
+  and less, on Haiku, for the small calls. The monthly pools
+  (`LLM_MONTHLY_LIVE_USD`, `LLM_MONTHLY_RESEARCH_USD`) still stop the calls.
+- **Failure mode is silent no-action cycles**, not crashes: watch the first
+  live cycle after any provider, model or key change.
+- **Out of credit** is a billing problem, not a rate limit. The strategy alerts
+  on it (`llm.quota_exhausted`). Claude publishes no balance to an API key, so
+  the evening credit check covers only OpenRouter: turn on auto-reload in the
+  Claude Console.
+- **Scores start over.** A headline score belongs to the model that gave it,
+  and only headlines after that model's training count. Claude's series starts
+  on 2026-12-01; GLM's stays in the store under its own scorer id.
 
 ## Open operator-gated issues (you cannot fix these in code)
 
@@ -231,8 +233,8 @@ choice (verified research verdict, 2026-07-01):
    destructive fix-drift tool and an "open-buys-only" detection model breaks
    fix-drift's reduce path. See git history around commits e685886/6b35d69 for
    why a clean-looking refactor was reverted.
-3. **OpenRouter credits** — the GLM-era equivalent of the old OpenAI quota. Watch
-   for 402 "Insufficient credits"; that's a top-up, not a code fix.
+3. **Claude API credit** — running out is a top-up in the Claude Console, not a
+   code fix.
 
 ## The `src/halabot` shadow engine — safety + lessons
 

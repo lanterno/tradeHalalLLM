@@ -53,8 +53,9 @@ template (`core/cycle.py`):
    catalysts (FRED, SEC 8-K, Fed speak), the newest ticker-tagged headlines,
    recent performance (`portfolio/analytics.py`) and active self-review
    adjustments. Stages live in `core/cycle_stages.py`.
-4. **One LLM call** (`trading/strategy.py`): GLM-5.2 with a forced
-   `submit_decisions` tool call. A reply missing required fields is a
+4. **One LLM call** (`trading/strategy.py`): Claude, told to
+   answer through the `submit_decisions` tool. A reply without that call, or
+   missing required fields, is a
    *failed* call, recorded and alerted, never a silent hold.
 5. **Execution** (`trading/executor.py`), then a heartbeat.
 

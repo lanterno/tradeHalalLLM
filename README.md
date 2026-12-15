@@ -10,7 +10,7 @@ plus the research platform used to decide which strategies deserve capital.
 
 ## What it does
 
-- **Trades** a halal-screened universe with one GLM-5.2 decision per
+- **Trades** a halal-screened universe with one Claude decision per
   15-minute cycle, news-driven "fast in, slow out" momentum entries, and a
   position monitor that enforces stops and trailing stops between cycles.
 - **Keeps halal compliance in the mechanism**: every buy is checked against
@@ -33,7 +33,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how the pieces fit.
   fleet; Node 22 to build the dashboard.
 - An [Alpaca](https://alpaca.markets) paper account (trading and free market
   data).
-- An [OpenRouter](https://openrouter.ai) key for GLM-5.2.
+- A [Claude API](https://platform.claude.com/settings/keys) key.
 - Optional: Finnhub (news), FRED (macro calendar); an `EDGAR_USER_AGENT`
   with a contact e-mail for SEC data.
 

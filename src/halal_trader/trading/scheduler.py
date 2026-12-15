@@ -232,7 +232,7 @@ class TradingBot:
         assert repo is not None
 
         # One daily LLM spend total for every process on the key
-        # (core/llm/spend.py); every GLM call below reports into it.
+        # (core/llm/spend.py); every LLM call below reports into it.
         from halal_trader.core.llm import spend
 
         spend.install(
@@ -272,7 +272,7 @@ class TradingBot:
         strategy = TradingStrategy(
             llm,
             repo,
-            llm_provider_name="glm",
+            llm_provider_name=llm.provider,
             max_position_pct=self.settings.stocks.max_position_pct,
             daily_loss_limit=self.settings.stocks.daily_loss_limit,
             max_simultaneous_positions=self.settings.stocks.max_simultaneous_positions,
@@ -438,9 +438,8 @@ class TradingBot:
                 StockNewsEventReactor,
             )
 
-            # Reuse the strategy's LLM for classification — same key,
-            # same provider, same rate budget. GLM-5.2 at ~$0.001
-            # per headline stays well under the operator daily cap.
+            # The classifier runs on the small model (create_classifier_llm),
+            # so a headline costs a fraction of a cent.
             try:
                 watchlist = await self.screener.get_halal_symbols()
             except Exception as exc:  # noqa: BLE001
@@ -450,7 +449,7 @@ class TradingBot:
                 )
                 watchlist = []
             if watchlist:
-                # Dedicated classifier GLM stack (separate instances from the
+                # Dedicated classifier stack (separate instances from the
                 # strategy LLM) so backoff state and usage accounting don't
                 # bleed between the two workloads. See create_classifier_llm.
                 from halal_trader.core.llm import create_classifier_llm

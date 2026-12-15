@@ -21,7 +21,7 @@ Two places, both ending in the bot's Telegram chat:
 |---|---|---|
 | `cycle.failed` | A trading cycle raised | Read the bot's log (`just docker-logs`); a cycle that keeps failing is a bug to fix, not to restart away |
 | `llm.failing` | Several strategy LLM calls failed in a row | [chain-backoff.md](chain-backoff.md) |
-| `llm.quota_exhausted` | The LLM key is out of credits | Top up the OpenRouter key; cycles resume on their own |
+| `llm.quota_exhausted` | The LLM key is out of credits | Add credit at platform.claude.com/settings/billing (or OpenRouter, for a GLM model); cycles resume on their own |
 | `reconcile.drift` | The bot's positions differ from the broker's | `halal-trader reconcile check` to see it; read `docs/OPERATOR_CONTEXT.md` before running `reconcile fix-drift`, which is destructive |
 | `safeguards.violation` | Live-mode safeguards tripped | Stop and read the details; never override on live money |
 | `ledger.sync_failed` / `ledger.fill_drift` | The broker-ledger sync failed, or the bot's fills differ from Alpaca's | `halal-trader ledger sync` / `ledger reconcile --day <day>` |

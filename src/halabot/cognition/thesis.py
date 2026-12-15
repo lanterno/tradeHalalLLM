@@ -100,7 +100,7 @@ class LlmHeadlineScorer:
     """Scores a headline to a polarity via the LLM (the sparse news path), for a
     SPECIFIC ticker and with the article summary when available. Returns None on
     an unparseable reply (abstain rather than fabricate a signal). The prompt asks
-    for JSON because the GLM backend runs in json_object response mode."""
+    for JSON, so either backend returns an object."""
 
     def __init__(self, llm: Generator) -> None:
         self._llm = llm

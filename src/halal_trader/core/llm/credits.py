@@ -25,6 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.core.http import request
+from halal_trader.core.llm.claude import is_claude_model
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,13 @@ class Credits:
             f"LLM credit low: ${a:.2f} left on OpenRouter{pace_note}; add credits at "
             "openrouter.ai/settings/credits or every GLM call will fail"
         )
+
+
+def applies(settings: Any) -> bool:
+    """Whether any role runs on GLM, the only provider whose balance can be read."""
+    return not (
+        is_claude_model(settings.llm.model) and is_claude_model(settings.llm.classifier_model)
+    )
 
 
 async def pace(engine: AsyncEngine, today: date) -> float:
@@ -114,10 +122,14 @@ async def check(
 ) -> list[str]:
     """Read and record the LLM credit; the problems to alert (empty when fine).
 
-    Only an OpenRouter endpoint publishes a balance; another endpoint is skipped.
+    Only an OpenRouter endpoint publishes a balance; another endpoint is skipped,
+    and so is the whole check while no role runs on GLM (Claude publishes none:
+    there, an exhausted balance shows as ``llm.quota_exhausted``).
     """
     from halal_trader.core.heartbeat import beat
 
+    if not applies(settings):
+        return []
     glm = settings.llm.glm
     if not glm.api_key or "openrouter.ai" not in glm.base_url:
         return []

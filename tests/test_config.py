@@ -4,6 +4,7 @@ from typing import Any
 
 from halal_trader.config import (
     AlpacaSettings,
+    ClaudeSettings,
     GLMSettings,
     LiveModeSettings,
     LLMSettings,
@@ -25,6 +26,7 @@ def _isolated_settings(**overrides: Any) -> Settings:
         "alpaca": AlpacaSettings(_env_file=None),
         "llm": LLMSettings(
             _env_file=None,
+            claude=ClaudeSettings(_env_file=None),
             glm=GLMSettings(_env_file=None),
         ),
         "stocks": StockSettings(_env_file=None),
@@ -39,7 +41,8 @@ def _isolated_settings(**overrides: Any) -> Settings:
 class TestSettings:
     def test_default_values(self):
         settings = _isolated_settings()
-        assert settings.llm.model == "z-ai/glm-5.2"
+        assert settings.llm.model == "claude-opus-5-5"
+        assert settings.llm.classifier_model == "claude-haiku-5-5"
         assert settings.llm.glm.base_url == "https://openrouter.ai/api/v1"
         # GLM-5.2 thinks by default upstream; the bot pins it off for
         # cycle latency + cost.

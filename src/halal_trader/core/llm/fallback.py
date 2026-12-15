@@ -18,6 +18,7 @@ class FallbackLLM(BaseLLM):
     def __init__(self, primary: BaseLLM, fallbacks: list[BaseLLM] | None = None) -> None:
         super().__init__(primary.model)
         self._primary = primary
+        self.provider = primary.provider
         self._fallbacks = fallbacks or []
         self._consecutive_failures = 0
         self._backoff_until: float = 0

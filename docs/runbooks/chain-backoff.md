@@ -1,5 +1,12 @@
 # `chain.backoff` — LLM endpoint chain in backoff
 
+**On Claude (the default) there is no chain.** Failed calls alert as
+`llm.failing` or `llm.quota_exhausted`: check <https://status.claude.com>, the
+credit at platform.claude.com/settings/billing, and `ANTHROPIC_API_KEY` in
+`.env`. To trade on GLM meanwhile, set `LLM_MODEL` and `LLM_CLASSIFIER_MODEL`
+to `z-ai/glm-5.2` with a funded `GLM_API_KEY`, and recreate the containers. The
+rest of this page is for a GLM model with a second endpoint.
+
 **Severity:** WARN
 **Triggers when:** the `FallbackLLM` chain has tried every
 configured GLM endpoint and is now sleeping the

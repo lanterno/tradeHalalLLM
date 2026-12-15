@@ -335,7 +335,7 @@ async def test_the_broker_ledger_is_expected_a_session_behind(engine) -> None:
     assert evening["status"] == "stale" and "expected Wed 07 Oct" in evening["detail"]
 
 
-async def test_a_low_llm_credit_is_a_problem_on_the_page(engine) -> None:
+async def test_a_low_llm_credit_is_a_problem_on_the_page(engine, monkeypatch) -> None:
     from halal_trader.core.llm.credits import LLM_CREDITS
 
     await _seed(engine)
@@ -345,10 +345,17 @@ async def test_a_low_llm_credit_is_a_problem_on_the_page(engine) -> None:
         NOW,
         {"balance_usd": 0.1, "key_remaining_usd": 39.8, "pace_usd_per_day": 0.5},
     )
+    monkeypatch.setattr(get_settings().llm, "model", "z-ai/glm-5.2")
     body = await build(engine, get_settings(), now=NOW)
     credits = body["llm"]["credits"]
     assert credits["available_usd"] == pytest.approx(0.1) and credits["low"] is True
     assert any(p.startswith("LLM credit low: $0.10") for p in body["fleet"]["problems"])
+
+    # Off OpenRouter, its last reading is history, not a problem.
+    monkeypatch.setattr(get_settings().llm, "model", "claude-opus-5-5")
+    body = await build(engine, get_settings(), now=NOW)
+    assert body["llm"]["credits"] is None
+    assert not any("LLM credit" in p for p in body["fleet"]["problems"])
 
 
 async def test_no_off_site_copy_is_off_not_a_problem(engine) -> None:

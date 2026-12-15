@@ -76,6 +76,8 @@ class BaseLLM(ABC):
     # us. When False, the strategy falls back to the ``generate_json``
     # path with the schema-repair retry.
     supports_tool_use: bool = False
+    # The name stored on each LlmDecision row ("claude", "glm").
+    provider: str = ""
 
     def __init__(self, model: str, *, temperature: float = 0.2) -> None:
         self.model = model
@@ -148,8 +150,8 @@ class BaseLLM(ABC):
 
         Default implementation falls back to ``generate_json`` and
         materialises a single tool call from the parsed JSON, matching
-        ``force_tool`` if provided. GLMLLM overrides with native
-        tool-use semantics.
+        ``force_tool`` if provided. Both providers override it with
+        native tool-use semantics.
         """
         from halal_trader.core.llm.tools import ToolCall
 

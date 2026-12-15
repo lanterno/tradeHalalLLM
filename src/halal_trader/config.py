@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from pydantic import Field
 from pydantic.fields import FieldInfo
@@ -120,11 +120,27 @@ class HalalSettings(_Group):
     universe_size: int = Field(default=20, ge=1, le=500)
 
 
-# ── LLM (GLM-5.2 only) ─────────────────────────────────────────
+# ── LLM (Claude; GLM-5.2 as the way back) ──────────────────────
+
+
+class ClaudeSettings(_Group):
+    """The Claude API, on the operator's own key."""
+
+    model_config = SettingsConfigDict(**_BASE_CONFIG, env_prefix="ANTHROPIC_")
+    ENV = frozenset({"api_key"})
+
+    api_key: str = ""  # required while a role runs on a claude- model
+    # Claude thinks before it answers; GLM ran with thinking off, in 60.
+    timeout_seconds: int = Field(default=120, gt=0)
+    effort: Literal["low", "medium", "high"] = "medium"
+    # A one-line headline needs no deliberation.
+    classifier_effort: Literal["low", "medium", "high"] = "low"
 
 
 class GLMSettings(_Group):
     """GLM-5.2 over an OpenAI-compatible API; OpenRouter by default.
+
+    Read only by a role whose model id is not a ``claude-`` one.
 
     Another host (e.g. Z.ai direct, https://api.z.ai/api/paas/v4) needs its
     own model id in ``LLM_MODEL`` (``glm-5.2`` there).
@@ -135,7 +151,7 @@ class GLMSettings(_Group):
         {"api_key", "base_url", "fallback_base_url", "fallback_model", "fallback_api_key"}
     )
 
-    api_key: str = ""  # required: create_llm() refuses to start without it
+    api_key: str = ""  # required while a role runs on GLM
     base_url: str = "https://openrouter.ai/api/v1"
     # Optional second endpoint for the same model, tried when the primary
     # fails; the key defaults to the primary's.
@@ -151,15 +167,19 @@ class GLMSettings(_Group):
 
 class LLMSettings(_Group):
     model_config = SettingsConfigDict(**_BASE_CONFIG, env_prefix="LLM_")
-    ENV = frozenset({"model", "monthly_live_usd", "monthly_research_usd"})
+    ENV = frozenset({"model", "classifier_model", "monthly_live_usd", "monthly_research_usd"})
 
-    model: str = "z-ai/glm-5.2"
+    # The trading decision, the daily pick and the self-review.
+    model: str = "claude-opus-5-5"
+    # The many small calls: headline scores and the shadow engine's theses.
+    classifier_model: str = "claude-haiku-5-5"
     # Spend caps, always enforced (core/llm/spend.py): a daily total over every
     # process on the key, and monthly pools: "live" (the bot and the shadow)
-    # and "research". They sit under the key's own $50 limit.
+    # and "research". They sit under whatever limit the key itself has.
     daily_usd_cap: float = 3.0
     monthly_live_usd: float = 25.0
     monthly_research_usd: float = 15.0
+    claude: ClaudeSettings = Field(default_factory=ClaudeSettings)
     glm: GLMSettings = Field(default_factory=GLMSettings)
 
 

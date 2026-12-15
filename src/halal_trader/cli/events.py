@@ -542,7 +542,7 @@ def llm_score_cmd(max_pairs: int) -> None:
         return await score_all(
             create_classifier_llm(settings),
             engine,
-            model=settings.llm.model,
+            model=settings.llm.classifier_model,
             max_pairs=max_pairs,
         )
 
@@ -568,7 +568,7 @@ def tech_score_cmd(variant: str, max_pairs: int) -> None:
         return await score_all(
             create_classifier_llm(settings),
             engine,
-            model=settings.llm.model,
+            model=settings.llm.classifier_model,
             max_pairs=max_pairs,
             variant=variants(await tech_symbols(engine))[variant],
         )
@@ -595,7 +595,7 @@ def tech_eval_cmd(extra: tuple[str, ...], since: Any) -> None:
         scorers = dict(e.split("=", 1) for e in extra) or None
         return await compare(
             engine,
-            settings.llm.model,
+            settings.llm.classifier_model,
             scorers=scorers,
             since=since.replace(tzinfo=UTC) if since else None,
         )

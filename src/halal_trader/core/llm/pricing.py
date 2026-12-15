@@ -1,6 +1,6 @@
 """LLM token pricing — single source of truth for cost attribution.
 
-USD per 1M tokens, current as of late 2025 / early 2026 list prices. The
+USD per 1M tokens, at each provider's list price (dates beside the rows). The
 table is intentionally narrow — providers change pricing several times
 a year, so we want one place to bump the numbers when they shift.
 
@@ -36,6 +36,12 @@ def _p(*nums: str) -> ModelPricing:
 
 # input, output, cache_read, cache_write — USD per 1M tokens.
 _PRICING: dict[str, ModelPricing] = {
+    # Claude, Anthropic's list prices as of 2026-11-03. Cache writes are the
+    # 5-minute rate, 1.25x input. Haiku's row is for prompts up to 100K tokens
+    # (five times dearer beyond); no prompt here comes near that.
+    "claude-opus-5-5": _p("4.00", "20.00", "0.20", "5.00"),
+    "claude-sonnet-5-5": _p("2.00", "10.00", "0.10", "2.50"),
+    "claude-haiku-5-5": _p("0.10", "0.50", "0.01", "0.125"),
     # GLM-5.2 via OpenRouter (verified 2026-07-01). OpenRouter passes
     # per-host prompt-cache discounts through inconsistently, so cache
     # reads are billed at the full input rate here — errs high.

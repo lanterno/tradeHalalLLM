@@ -1,4 +1,6 @@
-"""Tests for :func:`create_llm` factory + endpoint-fallback chain assembly.
+"""Tests for the GLM side of the factory: endpoint-fallback chain assembly.
+
+Which provider serves which model is in `test_claude_llm.py`.
 
 The GLMLLM provider itself is tested in `test_glm_usage.py` /
 `test_glm_tool_call.py`; this file pins the wiring: the fail-loud
@@ -41,7 +43,7 @@ def _settings(
         thinking=thinking,
         require_parameters=require_parameters,
     )
-    return SimpleNamespace(llm=SimpleNamespace(model=model, glm=glm))
+    return SimpleNamespace(llm=SimpleNamespace(model=model, classifier_model=model, glm=glm))
 
 
 # ── primary construction ──────────────────────────────────────

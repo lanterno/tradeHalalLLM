@@ -18,7 +18,7 @@ dependencies = [
     # CLI
     "click",
     "rich",
-    # OpenAI-compatible client — talks to GLM-5.2 endpoints (OpenRouter/Z.ai)
+    # LLM clients: Claude (the default), and GLM-5.2 over an OpenAI-compatible host
     "openai",
     # Indicator / risk maths
     "numpy",
@@ -32,6 +32,7 @@ dependencies = [
     "psycopg[binary]>=3.3.3",
     "pgvector>=0.4.2",
     "hijridate>=2.6.0",
+    "anthropic>=2.21.0",
 ]
 
 [project.optional-dependencies]

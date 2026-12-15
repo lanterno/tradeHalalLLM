@@ -33,6 +33,8 @@ def test_schema_includes_well_known_envvars(client):
     rows = client.get("/api/config/schema").json()
     env_names = {row["env_name"] for row in rows}
     # Smoke-check a few representative keys from every settings group.
+    assert "ANTHROPIC_API_KEY" in env_names
+    assert "LLM_CLASSIFIER_MODEL" in env_names
     assert "GLM_API_KEY" in env_names
     assert "GLM_BASE_URL" in env_names
     assert "LLM_MODEL" in env_names
@@ -72,7 +74,12 @@ def test_schema_never_sends_a_secrets_default(client):
     # Its default holds the repo-default Postgres password.
     assert by_name["DATABASE_URL"]["secret"] is True
     assert by_name["DATABASE_URL"]["default"] is None
-    for name in ("GLM_API_KEY", "LIVE_MODE_CONFIRMATION", "TELEGRAM_BOT_TOKEN"):
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "GLM_API_KEY",
+        "LIVE_MODE_CONFIRMATION",
+        "TELEGRAM_BOT_TOKEN",
+    ):
         assert by_name[name]["secret"] is True
     assert all(r["default"] is None for r in rows if r["secret"])
     assert "trader-dev-only" not in str(rows)

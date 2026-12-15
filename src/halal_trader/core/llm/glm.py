@@ -1,6 +1,7 @@
 """GLM-5.2 via any OpenAI-compatible endpoint (default: OpenRouter).
 
-The bot's single LLM provider. GLM-5.2's weights are MIT-licensed and
+The provider before Claude (claude.py), kept as the way back: it serves any
+role whose model id is not a ``claude-`` one. GLM-5.2's weights are MIT-licensed and
 served by many independent hosts, so the same provider class covers
 OpenRouter (multi-host failover), Z.ai direct, Fireworks, Together, …
 — only ``base_url`` (and the model id naming convention) changes.
@@ -50,6 +51,7 @@ MAX_OUTPUT_TOKENS = 16_384
 class GLMLLM(BaseLLM):
     """GLM-5.2 through an OpenAI-compatible chat-completions endpoint."""
 
+    provider = "glm"
     supports_tool_use = True
 
     def __init__(

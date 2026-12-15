@@ -7,8 +7,10 @@ message because the SDK exception class isn't always preserved through
 the wrapper layers (FallbackLLM, asyncio.wait_for, broad excepts).
 
 Markers cover the OpenAI-compat shape (``insufficient_quota`` /
-"exceeded your current quota") and OpenRouter's 402 "Insufficient
-credits".
+"exceeded your current quota"), OpenRouter's two 402s ("Insufficient
+credits"; "This request requires more credits, or fewer max_tokens", which
+went unrecognised from 2026-11-06 while every call failed), and Claude's
+(``billing_error``, "credit balance is too low").
 """
 
 from __future__ import annotations
@@ -17,6 +19,9 @@ QUOTA_ERROR_MARKERS: tuple[str, ...] = (
     "insufficient_quota",
     "exceeded your current quota",
     "insufficient credits",
+    "requires more credits",
+    "billing_error",
+    "credit balance is too low",
 )
 
 

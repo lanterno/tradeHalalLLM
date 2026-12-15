@@ -243,7 +243,7 @@ async def refresh_events(engine: AsyncEngine, settings: Any, *, today: date) -> 
                 return await score_all(
                     create_classifier_llm(settings),
                     engine,
-                    model=settings.llm.model,
+                    model=settings.llm.classifier_model,
                     max_pairs=5000,
                 )
 

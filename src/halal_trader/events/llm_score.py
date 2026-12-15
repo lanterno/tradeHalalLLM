@@ -5,10 +5,10 @@ and size of the move the headline alone implies for that stock over the
 next few days. Fifty pairs go in one call, the reply is terse JSON, and
 every call is metered in the research pool (stopped by its monthly cap).
 
-Only news published on or after ``POST_CUTOFF`` is scored: the model's
-recall of reported EPS stops in 2025-09 (events/llm_cutoff.py), and two
-months of margin are added. Earlier headlines are the model's training
-data; their scores would measure memory, not judgement.
+Only news published after the scoring model's training is scored
+(:func:`post_cutoff`). Earlier headlines are the model's training data; their
+scores would measure memory, not judgement. So the start date belongs to the
+model, and a new model starts its own series: the model is in the scorer id.
 
 Multi-ticker roundups (more than 3 symbols on the article) are skipped
 before any token is spent: they are market-wide, not company news.
@@ -32,9 +32,17 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.core.llm.claude import is_claude_model
+
 logger = logging.getLogger(__name__)
 
-POST_CUTOFF = datetime(2025, 12, 1, tzinfo=UTC)
+# GLM-5.2: its recall of reported EPS stops in 2025-09 (events/llm_cutoff.py),
+# plus two months of margin.
+_GLM_POST_CUTOFF = datetime(2025, 12, 1, tzinfo=UTC)
+# Claude 5.5: not measured. Every model in use was released before this date, so
+# none can have trained on what follows. `events cutoff-probe` can justify an
+# earlier one.
+_CLAUDE_POST_CUTOFF = datetime(2026, 12, 1, tzinfo=UTC)
 BATCH = 50
 MAX_SYMBOLS = 3
 
@@ -68,6 +76,11 @@ class Variant:
 GENERIC = Variant("llm-batch", SYSTEM)
 
 
+def post_cutoff(model: str) -> datetime:
+    """The first publication date whose headlines ``model`` cannot have trained on."""
+    return _CLAUDE_POST_CUTOFF if is_claude_model(model) else _GLM_POST_CUTOFF
+
+
 def scorer_id(model: str, variant: Variant = GENERIC) -> str:
     return f"{variant.name}:{model}:{hashlib.sha1(variant.system.encode()).hexdigest()[:8]}"
 
@@ -83,7 +96,12 @@ async def pending(
 ) -> dict[Pair, Pending]:
     """(symbol, headline) -> event ids still unscored by ``scorer``, newest first."""
     where = ""
-    params: dict[str, Any] = {"cut": POST_CUTOFF, "maxs": MAX_SYMBOLS, "sc": scorer, "n": limit}
+    params: dict[str, Any] = {
+        "cut": post_cutoff(scorer.split(":")[1]),
+        "maxs": MAX_SYMBOLS,
+        "sc": scorer,
+        "n": limit,
+    }
     if variant.symbols is not None:
         where += " AND e.symbol = ANY(:syms)"
         params["syms"] = sorted(variant.symbols)

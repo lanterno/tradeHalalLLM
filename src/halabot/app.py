@@ -184,9 +184,9 @@ async def build_engine(
     # updater). OFF by default (costs money); enable via cognition.llm_thesis_enabled,
     # which lazily wires the legacy FallbackLLM. Explicit args override.
     if thesis_writer is None and s.cognition.llm_thesis_enabled:
-        from halal_trader.core.llm import create_llm
+        from halal_trader.core.llm import create_classifier_llm
 
-        _llm = create_llm()
+        _llm = create_classifier_llm()  # hundreds of short notes a day: the small model
         # Retrieval grounding (Task B slice 2) — reuse the legacy pgvector
         # rationale store per the spec's rag_grounding row. Deterministic
         # hashing embedder, same shared DB; failure degrades to "" so it
@@ -278,11 +278,11 @@ async def build_engine(
         # it rather than fail the engine (the lexicon path still runs).
         try:
             from halabot.cognition.thesis import LlmHeadlineScorer
-            from halal_trader.core.llm import create_llm
+            from halal_trader.core.llm import create_classifier_llm
 
             interpreters.append(
                 NewsLlmInterpreter(
-                    LlmHeadlineScorer(create_llm()),
+                    LlmHeadlineScorer(create_classifier_llm()),
                     max_per_window=s.cognition.news_llm_max_per_min,
                 )
             )

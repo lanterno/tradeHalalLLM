@@ -11,7 +11,7 @@ high-impact headline. Two design points:
 
 2. **LLM-scored headlines, not exchange-vote sentiment.** Each new
    headline goes through a :class:`HeadlineClassifier` (default is
-   the GLM wrapper) and only events with ``score >= threshold``
+   the LLM wrapper) and only events with ``score >= threshold``
    trigger callbacks. The keyword-lexicon
    :func:`sentiment.headline_polarity.classify_headline` stays as the
    sentiment field for downstream prompt rendering, but it's too
@@ -170,7 +170,7 @@ class HeadlineClassification:
 
 class HeadlineClassifier(Protocol):
     """Stable surface the reactor depends on. Production impl wraps
-    GLM-5.2; tests stub with deterministic returns."""
+    the small model; tests stub with deterministic returns."""
 
     async def classify(
         self,
@@ -612,7 +612,7 @@ class StockNewsEventReactor:
         )
 
 
-# ── Default LLM classifier (GLM wrapper) ────────────────────────
+# ── Default LLM classifier ──────────────────────────────────────
 
 
 # Default per-UTC-day call ceiling — pure cost backstop (see config.py).
@@ -644,9 +644,7 @@ class GPTHeadlineClassifier:
     ``score`` / ``tag`` / ``rationale`` fields.
 
     The strategy's existing :class:`LLMBackend` already satisfies
-    this surface, so composition reuses one LLM client across the
-    bot. Costs at GLM-5.2: ~$0.001 per headline, well inside
-    operator budgets at the reactor's ~100-300 classified events/day.
+    this surface. It runs on ``LLM_CLASSIFIER_MODEL``, the small model.
 
     Two guards added 2026-05-23 after a quota-exhaustion incident
     triggered 3,736 wasted 429 calls to OpenAI in ~9.5h:
@@ -785,7 +783,7 @@ class GPTHeadlineClassifier:
     def scorer_id(self) -> str:
         """Names this scorer in the event store: the model and the prompt's hash.
         A changed prompt is a different scorer, never mixed with the old one."""
-        model = str(getattr(self._llm, "model", "") or "glm")
+        model = str(getattr(self._llm, "model", "") or "llm")
         digest = hashlib.sha1(self._SYSTEM_PROMPT.encode()).hexdigest()[:8]
         return f"llm:{model}:{digest}"
 
@@ -830,7 +828,7 @@ class GPTHeadlineClassifier:
         # Success path: roll up per-provider usage from the LLM's
         # ``last_usage`` if the provider populated it (every BaseLLM
         # subclass calls _record_usage on success, so this is reliable
-        # by the GLM provider; the telemetry degrades gracefully
+        # by the provider; the telemetry degrades gracefully
         # too but cost stays 0).
         self._total_successes += 1
         # Half-open probe succeeded → quota recovered; close the breaker so the

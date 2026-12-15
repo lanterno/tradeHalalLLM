@@ -21,8 +21,8 @@ def print_config() -> None:
     table.add_column("Setting", style="dim")
     table.add_column("Value")
 
-    table.add_row("LLM Provider", "glm")
     table.add_row("LLM Model", settings.llm.model)
+    table.add_row("LLM Classifier", settings.llm.classifier_model)
     table.add_row("Trading Interval", f"{settings.stocks.trading_interval_minutes} min")
     table.add_row("Max Position Size", f"{settings.stocks.max_position_pct:.0%}")
     table.add_row("Daily Loss Limit", f"{settings.stocks.daily_loss_limit:.1%}")

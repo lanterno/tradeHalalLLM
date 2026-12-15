@@ -6,14 +6,25 @@ a JSON blob and schema-repair on retry". The model emits a structured
 returns a Python dict and we materialise the TradingPlan from it.
 
 The tools are encoded in a provider-agnostic ``Tool`` dataclass and
-projected onto the OpenAI-compatible API shape (``for_openai``), which
-is what every GLM endpoint speaks.
+projected onto each API's shape: ``for_anthropic`` (Claude) and
+``for_openai`` (every GLM endpoint).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+
+# Schema keywords the Claude API refuses in a strict tool.
+_NOT_STRICT = frozenset({"minimum", "maximum"})
+
+
+def _strict(schema: Any) -> Any:
+    if isinstance(schema, dict):
+        return {k: _strict(v) for k, v in schema.items() if k not in _NOT_STRICT}
+    if isinstance(schema, list):
+        return [_strict(v) for v in schema]
+    return schema
 
 
 @dataclass(frozen=True)
@@ -23,6 +34,14 @@ class Tool:
     name: str
     description: str
     input_schema: dict[str, Any] = field(default_factory=dict)
+
+    def for_anthropic(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "strict": True,
+            "input_schema": _strict(self.input_schema),
+        }
 
     def for_openai(self) -> dict[str, Any]:
         return {

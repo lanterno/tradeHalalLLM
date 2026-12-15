@@ -48,9 +48,15 @@ def _openrouter(balance: tuple[float, float], remaining: float | None) -> httpx.
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-def _settings(base_url: str = "https://openrouter.ai/api/v1") -> SimpleNamespace:
+def _settings(
+    base_url: str = "https://openrouter.ai/api/v1", model: str = "z-ai/glm-5.2"
+) -> SimpleNamespace:
     return SimpleNamespace(
-        llm=SimpleNamespace(glm=SimpleNamespace(api_key="sk-or-test", base_url=base_url))
+        llm=SimpleNamespace(
+            model=model,
+            classifier_model=model,
+            glm=SimpleNamespace(api_key="sk-or-test", base_url=base_url),
+        )
     )
 
 
@@ -85,3 +91,11 @@ async def test_another_endpoint_is_not_checked(engine: AsyncEngine) -> None:
             await check(engine, _settings("https://api.z.ai/api/paas/v4"), TODAY, client=client)
             == []
         )
+
+
+async def test_nothing_is_read_while_every_role_runs_on_claude(engine: AsyncEngine) -> None:
+    """An old, empty OpenRouter account must not raise an alert nobody can act on."""
+    client = _openrouter((30.0, 30.16), 50.0)
+    settings = _settings(model="claude-sonnet-5-5")
+    assert await check(engine, settings, TODAY, client=client) == []
+    assert await read_beat(engine, LLM_CREDITS) is None

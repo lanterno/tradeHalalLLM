@@ -1,9 +1,9 @@
 """The LLM spend caps: a daily and a monthly total per pool, across processes.
 
-Every GLM call reports its cost here (core/llm/glm.py) and asks first
+Every LLM call reports its cost here (claude.py, glm.py) and asks first
 whether it may run. The total lives in the ``llm_spend`` table, one row per
 (UTC day, consumer), so it survives restarts and adds up the stock bot and
-the shadow engine, which share one OpenRouter key and one bill.
+the shadow engine, which share one key and one bill.
 
 Once the day's total reaches the cap, every further LLM call is refused for
 the rest of the UTC day; an alert goes out at 80% and at the cap. That is
