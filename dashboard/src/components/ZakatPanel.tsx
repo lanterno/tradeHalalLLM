@@ -94,7 +94,8 @@ export function ZakatPanel() {
               </div>
             ))}
             <p className="text-[11px] leading-relaxed text-muted">
-              {z.source}. Both accounts are paper for now. The nisab test and cash
+              {z.source}. Only real money is owed zakat; paper
+              accounts are a rehearsal. The nisab test and cash
               held depend on your whole wealth and are not included.
             </p>
           </div>
@@ -122,7 +123,7 @@ export function ZakatPanel() {
                   <span className="font-medium text-white">
                     {line.symbol}{" "}
                     <span className="text-[10px] font-normal uppercase text-muted">
-                      {line.account === "paper" ? "day-trader" : "core"}
+                      {line.account === "paper" || line.account === "live" ? "day-trader" : "core"}
                     </span>
                   </span>
                   <span className="text-right text-muted">

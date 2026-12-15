@@ -34,7 +34,7 @@ function MarkedAt({ account }: { account: AccountPositions }) {
 
 function HoldingsTable({ account }: { account: AccountPositions }) {
   const [all, setAll] = useState(false);
-  const dayTrader = account.account === "paper";
+  const dayTrader = account.account === "paper" || account.account === "live";
   const rows: Holding[] = all ? account.positions : account.positions.slice(0, SHOWN);
   const hidden = account.positions.length - rows.length;
 

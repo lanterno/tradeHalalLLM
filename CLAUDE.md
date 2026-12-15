@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-LLM-powered halal day-trading bot for **US stocks** (Alpaca paper trading via MCP). Python 3.14+, managed with `uv`. Single developer, working directly on `main`. Paper only, until a strategy passes the written capital gates (see below).
+LLM-powered halal day-trading bot for **US stocks** (Alpaca paper trading via MCP). Python 3.14+, managed with `uv`. Single developer, working directly on `main`. Paper, except a small live experiment on the day-trader's account when `ALPACA_PAPER_TRADE=false` (operator, 2026-12-15); anything larger waits for the written capital gates (see below).
 
 **Crypto trading was abandoned on 2026-10-01**: its code was deleted then, and its tables dropped on 2026-10-08 (migration `732583ae4034`).
 
@@ -83,7 +83,7 @@ Before writing a query, a client or a job, use the shared helper; a second copy 
 - **CLI commands** that need the database use `cli/_run.py`: `run_db(work)` and `fail(message)`. Engines come from `db.models.create_engine`/`init_db`/`open_db` only.
 - **The halal screen** is read through `halal/strict.py` (`newest_screen`, `screen_rows`, `verdict`, `halal_universe`); both strategies' order boundaries use `verdict`.
 - **Shared reads:** `data.store.last_closes`/`stored_symbols`, `execution.ledger.equity_history`, `research.forward_book.nav_series`/`latest_weights`, `portfolio.snapshots.read_snapshot(s)`, `heartbeat.read_beat(s)`, `portfolio.holdings` (marking, screen view, sectors), `compliance.purification.unpaid`.
-- **Accounts:** names from `portfolio/core_account.py` (`DAY_TRADER`, `core_account()`), the configured list from `broker_accounts(settings)`; never a literal `'core'`/`'paper'`.
+- **Accounts:** names from `portfolio/core_account.py` (`day_trader_account()`: `paper` or `live`; `core_account()`), the configured list from `broker_accounts(settings)`; never a literal `'core'`/`'paper'`.
 - **Time:** `market_hours.py` (`MARKET_TZ`, `today_eastern()`, the calendar walks); never a private `ZoneInfo` or a UTC "today" for a trading day. SEC filing times: `compliance.sec.filed_at`.
 - **HTTP:** `core/http.py` (`request` with retries, `Pacer`, `redact`); Alpaca's URLs, auth and timestamps in `execution/alpaca_http.py`; snapshots parsed by `trading.bars.parse_snapshot`; Finnhub news by `sentiment/finnhub.py`.
 - **Numbers:** `core.num.to_float`, and `money`/`ratio` for what the API reports (cents, five-decimal fractions).

@@ -294,8 +294,10 @@ class LiveModeSettings(_Group):
     # Today's "I-UNDERSTAND-REAL-MONEY-<UTC date>"; without it the bot refuses.
     confirmation: str = ""
     max_daily_loss_pct: float = Field(default=0.02, ge=0, le=0.5)
-    max_account_balance_usd: float = Field(default=500.0, gt=0)
-    max_single_order_usd: float = Field(default=100.0, gt=0)
+    # A small live experiment (operator, 2026-12-15), not a passed capital
+    # gate: more money than this in the account stops the bot.
+    max_account_balance_usd: float = Field(default=25.0, gt=0)
+    max_single_order_usd: float = Field(default=5.0, gt=0)
 
 
 class LogSettings(_Group):

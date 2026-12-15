@@ -51,7 +51,7 @@ with price confirming it is the setup this strategy is built on. "Momentum", \
 2x portfolio_value by default; you must NOT use margin for position sizing). \
 Default to 8–15% of portfolio_value on typical entries. Size UP toward the cap \
 only when the catalyst and the price action clearly agree. \
-Quantity = floor((target_pct × portfolio_value) / current_price).
+{quantity_rule}
 6. Daily loss limit is {daily_loss_limit:.0%}. Only become defensive when you're \
 already past 60% of that floor — not preemptively on news headlines alone.
 7. Maximum simultaneous open positions: {max_positions}. There is no target \
@@ -105,7 +105,7 @@ You MUST respond with valid JSON matching this exact schema:
     {{
       "action": "buy" | "sell" | "hold",
       "symbol": "TICKER",
-      "quantity": <integer>,
+      "quantity": <{quantity_type}>,
       "confidence": <float 0-1>,
       "reasoning": "<brief explanation>",
       "target_price": <float or null>,
@@ -181,6 +181,21 @@ Today's P&L: ${today_pnl:+,.2f} ({today_pnl_pct:+.2%})
 Based on this data, what trades should I make right now? \
 Remember: optimize for 1%+ daily return with proper risk management.
 """
+
+
+# How rule 5 turns a target size into an order. A small live account cannot buy
+# one whole share of anything in the universe, so it trades fractions.
+WHOLE_SHARES = (
+    "Quantity = floor((target_pct × portfolio_value) / current_price).",
+    "integer",
+)
+FRACTIONAL_SHARES = (
+    "This is a small real-money account: buy FRACTIONS of a share. "
+    "Quantity = (target_pct × portfolio_value) / current_price, rounded DOWN to 6 decimals. "
+    "An order must be worth at least $1.00 or it is refused, so size each buy between $1.00 "
+    "and the cap, even where that is more than the default percentage.",
+    "number",
+)
 
 
 # Register the static templates so every LlmDecision row records exactly
@@ -478,7 +493,7 @@ def _format_sector_exposure(
         elif pct >= cap_pct * 0.80:  # within 80% of cap
             flag = "  ⚠ near cap"
             near_cap_sectors.append(sector)
-        lines.append(f"  {sector}: {pct:.0%} (${value:,.0f}){flag}")
+        lines.append(f"  {sector}: {pct:.0%} (${value:,.2f}){flag}")
     if near_cap_sectors:
         lines.append(
             "⚠ NEW BUYS IN "
@@ -543,7 +558,7 @@ def _format_symbol_headroom(
     cap_usd = max_position_pct * portfolio_value
     lines = [
         f"Per-symbol size cap: {max_position_pct:.0%} of equity "
-        f"(≈${cap_usd:,.0f} per name, held value + new buy combined). "
+        f"(≈${cap_usd:,.2f} per name, held value + new buy combined). "
         "Add-on buys beyond a symbol's headroom WILL BE REJECTED — size "
         "any add-on at or below its headroom:"
     ]
@@ -552,13 +567,13 @@ def _format_symbol_headroom(
         headroom = cap_usd - held
         if headroom <= 0:
             lines.append(
-                f"  {p.symbol}: ${held:,.0f} held ({held / portfolio_value:.1%}) "
+                f"  {p.symbol}: ${held:,.2f} held ({held / portfolio_value:.1%}) "
                 f"— AT CAP, do not propose adds"
             )
         else:
             lines.append(
-                f"  {p.symbol}: ${held:,.0f} held ({held / portfolio_value:.1%}) "
-                f"— max add ≈ ${headroom:,.0f}"
+                f"  {p.symbol}: ${held:,.2f} held ({held / portfolio_value:.1%}) "
+                f"— max add ≈ ${headroom:,.2f}"
             )
     return "\n".join(lines)
 
@@ -641,6 +656,7 @@ class TradingStrategy(BaseStrategy):
         max_simultaneous_positions: int,
         max_sector_pct: float = 0.40,
         sectors: Callable[[list[str]], Awaitable[dict[str, str]]] | None = None,
+        fractional: bool = False,
     ) -> None:
         super().__init__(
             llm,
@@ -659,6 +675,7 @@ class TradingStrategy(BaseStrategy):
         # The executor's sector lookup (HalalScreener.sectors), so the prompt
         # shows the exposure the cap will actually count.
         self._sectors = sectors
+        self._quantity_rule, self._quantity_type = FRACTIONAL_SHARES if fractional else WHOLE_SHARES
 
     async def analyze(
         self,
@@ -688,6 +705,8 @@ class TradingStrategy(BaseStrategy):
             max_position_pct=self._max_position_pct,
             daily_loss_limit=self._daily_loss_limit,
             max_positions=self._max_simultaneous_positions,
+            quantity_rule=self._quantity_rule,
+            quantity_type=self._quantity_type,
         )
 
         user_prompt = USER_PROMPT_TEMPLATE.format(

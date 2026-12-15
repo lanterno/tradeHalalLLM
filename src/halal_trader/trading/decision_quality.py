@@ -36,6 +36,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.market_hours import MARKET_TZ
+from halal_trader.portfolio.core_account import configured_day_trader
 
 BENCHMARK = "SPY"
 WINDOW_DAYS = 30
@@ -250,11 +251,11 @@ async def closed_trips(engine: AsyncEngine, start: date, end: date) -> list[Trip
                 "SELECT symbol, filled_at, closed_at, filled_price, exit_price, "
                 "coalesce(filled_quantity, quantity) AS qty, coalesce(exit_reason, '') AS why, "
                 "coalesce(entry_type, 'cycle') AS kind, stop_loss, target_price FROM trades "
-                "WHERE side = 'buy' AND filled_price > 0 AND exit_price > 0 "
+                "WHERE account = :account AND side = 'buy' AND filled_price > 0 AND exit_price > 0 "
                 "AND filled_at >= :lo AND filled_at < :hi AND closed_at IS NOT NULL "
                 "ORDER BY filled_at"
             ),
-            {"lo": lo, "hi": hi},
+            {"lo": lo, "hi": hi, "account": configured_day_trader()},
         )
         return [
             Trip(

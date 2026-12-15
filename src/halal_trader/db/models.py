@@ -43,6 +43,8 @@ class Trade(SQLModel, table=True):
     symbol: str
     side: str  # 'buy' or 'sell'
     quantity: float
+    # The day-trader's broker account: "paper" or "live" (portfolio/core_account.py).
+    account: str = Field(default="paper", sa_column_kwargs={"server_default": "paper"})
     price: float | None = None
     order_id: str | None = None
     status: str = Field(default="pending")
@@ -92,9 +94,12 @@ class DailyPnl(SQLModel, table=True):
     """Daily profit-and-loss snapshot."""
 
     __tablename__ = "daily_pnl"
+    __table_args__ = (sa.UniqueConstraint("account", "date", name="daily_pnl_account_date_key"),)
 
     id: int | None = Field(default=None, primary_key=True)
-    date: str = Field(unique=True)
+    # Which day-trader account: "paper" or "live" (portfolio/core_account.py).
+    account: str = Field(default="paper", sa_column_kwargs={"server_default": "paper"})
+    date: str
     starting_equity: float
     ending_equity: float | None = None
     realized_pnl: float = Field(default=0)

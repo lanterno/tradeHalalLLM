@@ -20,7 +20,7 @@ from halal_trader.config import Settings
 from halal_trader.data.alpaca_market import AlpacaMarketData
 from halal_trader.data.store import BENCHMARKS, stored_symbols
 from halal_trader.halal import strict
-from halal_trader.portfolio.core_account import CORE_PAPER, DAY_TRADER, core_account
+from halal_trader.portfolio.core_account import CORE_PAPER, core_account, day_trader_account
 
 logger = logging.getLogger(__name__)
 
@@ -257,7 +257,7 @@ async def _zakat(engine: AsyncEngine, settings: Settings, today: date) -> dict[s
         }
     out: dict[str, float] = {}
     for account in [
-        DAY_TRADER,
+        day_trader_account(settings.alpaca.paper_trade),
         *_core_ledgers(settings),
         *(f"book:{b}" for b in await book_names(engine)),
     ]:
@@ -274,7 +274,7 @@ async def _purify(engine: AsyncEngine, settings: Settings, today: date) -> dict[
     from halal_trader.compliance.purification import (
         accrue_account,
         accrue_book,
-        accrue_paper,
+        accrue_day_trader,
         held_symbols,
         sync_dividends,
     )
@@ -288,7 +288,8 @@ async def _purify(engine: AsyncEngine, settings: Settings, today: date) -> dict[
         )
     finally:
         await market.aclose()
-    out = {DAY_TRADER: len(await accrue_paper(engine, through=today))}
+    day_trader = day_trader_account(settings.alpaca.paper_trade)
+    out = {day_trader: len(await accrue_day_trader(engine, through=today))}
     for account in _core_ledgers(settings):
         out[account] = len(await accrue_account(engine, account, through=today))
     for book in await book_names(engine):

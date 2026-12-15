@@ -22,6 +22,7 @@ from halal_trader.market_hours import (
     trading_day_end_utc,
     trading_day_start_utc,
 )
+from halal_trader.portfolio.core_account import configured_day_trader
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +33,10 @@ NEVER_FILLED = (TradeStatus.REJECTED.value, TradeStatus.CANCELED.value)
 class TradeRepoImpl:
     """Concrete implementation of :class:`TradeRepo` for stocks."""
 
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(self, engine: AsyncEngine, account: str | None = None) -> None:
         self._engine = engine
+        # Reads and writes are of this account only (default: the configured one).
+        self._account = account or configured_day_trader()
 
     async def record_trade(
         self,
@@ -56,6 +59,7 @@ class TradeRepoImpl:
         risk_level: int | None = None,
     ) -> int:
         trade = Trade(
+            account=self._account,
             symbol=symbol,
             side=side,
             quantity=quantity,
@@ -88,6 +92,7 @@ class TradeRepoImpl:
         async with AsyncSession(self._engine) as session:
             statement = (
                 select(Trade)
+                .where(Trade.account == self._account)
                 .where(Trade.timestamp >= day_start)
                 .where(Trade.timestamp < day_end)
                 .order_by(col(Trade.timestamp).desc())
@@ -113,7 +118,7 @@ class TradeRepoImpl:
 
         ``first_day``/``last_day`` are Eastern trading days, both inclusive.
         """
-        statement = select(Trade)
+        statement = select(Trade).where(Trade.account == self._account)
         if symbol:
             statement = statement.where(Trade.symbol == symbol)
         if side:
@@ -138,6 +143,7 @@ class TradeRepoImpl:
         async with AsyncSession(self._engine) as session:
             statement = (
                 select(Trade)
+                .where(Trade.account == self._account)
                 .where(col(Trade.closed_at).is_(None))
                 .where(Trade.side == "buy")
                 # An order the broker refused or that expired never held a
@@ -161,6 +167,7 @@ class TradeRepoImpl:
         async with AsyncSession(self._engine) as session:
             statement = (
                 select(Trade)
+                .where(Trade.account == self._account)
                 .where(Trade.side == "buy")
                 .where(col(Trade.closed_at).is_not(None))
                 .where(col(Trade.closed_at) >= cutoff)
@@ -183,6 +190,7 @@ class TradeRepoImpl:
         async with AsyncSession(self._engine) as session:
             statement = (
                 select(Trade)
+                .where(Trade.account == self._account)
                 .where(Trade.side == "sell")
                 .where(Trade.timestamp >= cutoff)
                 .order_by(col(Trade.timestamp).desc())
@@ -222,6 +230,7 @@ class TradeRepoImpl:
         async with AsyncSession(self._engine) as session:
             statement = (
                 select(Trade)
+                .where(Trade.account == self._account)
                 .where(Trade.side == "buy")
                 .where(Trade.symbol == symbol)
                 .where(col(Trade.closed_at).is_(None))
@@ -271,6 +280,7 @@ class TradeRepoImpl:
         async with AsyncSession(self._engine) as session:
             statement = (
                 select(Trade)
+                .where(Trade.account == self._account)
                 .where(Trade.side == "buy")
                 .where(col(Trade.closed_at).is_not(None))
                 .order_by(col(Trade.closed_at).desc())

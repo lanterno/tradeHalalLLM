@@ -223,9 +223,14 @@ class TradingBot:
         logger.info("Initializing trading bot...")
 
         # Live-mode token check: refuse to start without a daily confirmation.
-        from halal_trader.core.safeguards import LiveModeChecker, check_live_mode_token
+        from halal_trader.core.safeguards import (
+            LiveModeChecker,
+            check_live_account,
+            check_live_mode_token,
+        )
 
         check_live_mode_token(self.settings, market="stocks")
+        live = await check_live_account(self.settings)
         self._live_mode_checker = LiveModeChecker(settings=self.settings, market="stocks")
 
         repo = self._repo
@@ -277,6 +282,7 @@ class TradingBot:
             daily_loss_limit=self.settings.stocks.daily_loss_limit,
             max_simultaneous_positions=self.settings.stocks.max_simultaneous_positions,
             sectors=self.screener.sectors,
+            fractional=live,
         )
         # Operator alert on strategy-LLM credit exhaustion (rate-limited
         # by the sink). The classifier already had this; the strategy
@@ -299,6 +305,7 @@ class TradingBot:
                 self.settings.stocks.reactor_trailing_stop_distance_pct
             ),
             screener=self.screener,
+            fractional=live,
         )
         self.portfolio = PortfolioTracker(
             self.broker,

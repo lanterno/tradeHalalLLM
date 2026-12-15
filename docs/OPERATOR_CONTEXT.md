@@ -24,8 +24,8 @@ throughput, not review.
   money, choosing a model/provider, or a destructive/irreversible op. Otherwise
   proceed.
 - **Hard invariants that override all of the above** (never violate for
-  throughput): paper only until a strategy passes the written capital gates
-  (below); halal compliance is non-negotiable (long-only, no short/interest/
+  throughput): paper only until a strategy passes the written capital gates,
+  except the small live experiment of 2026-12-15 (both below); halal compliance is non-negotiable (long-only, no short/interest/
   leverage/derivatives); never destabilize the live bot; the `src/halabot`
   engine never trades (see below).
 
@@ -148,6 +148,29 @@ The operator wants one control over how much risk the day trader takes
 - **Drawdown (HAL-12):** the peak is the highest end-of-day equity of the last
   20 trading days, persisted so a restart can't reset it. After a trip, new
   buys stay off until the operator resumes; exits still run.
+
+## Operator decision of 2026-12-15: a small live experiment
+
+The operator wants the day-trader on real money now, with an amount whose
+loss does not matter, because a real result is worth more to the work than a
+paper one. **No gate was passed and this does not stand in for one**: the
+day-trader has not beaten its benchmark, and scaling up still needs G1.
+
+- **Day-trader only**; the core stays on its paper account. Its ledger name is
+  `live`, and `trades` and `daily_pnl` carry it, so paper's history never sets
+  the live loss limit, statistics or cooldowns.
+- **At most $25 in the account** (`LiveModeSettings.max_account_balance_usd`)
+  and $5 an order; more money than that halts the bot. A fixed setting, so
+  raising it is a commit.
+- **Fractions of a share** on the live account only, at least $1 an order
+  (Alpaca's minimum). Paper keeps whole shares.
+- **An account that could borrow or short is refused at start**
+  (`check_live_account`). Alpaca has no cash accounts: under $2,000 the
+  multiplier is 1, and `max_margin_multiplier=1` with `no_shorting` set on the
+  account keeps it so.
+- **Each start needs that day's `LIVE_MODE_CONFIRMATION`.** A restart on a
+  later day leaves the bot down until the token is renewed, with any open
+  position unmanaged until then.
 
 ## Decisions taken under the operator's delegation (2026-10-04)
 

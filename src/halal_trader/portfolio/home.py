@@ -207,7 +207,7 @@ async def build(
     from halal_trader.core.heartbeat import core_running
     from halal_trader.portfolio import readiness as gate
     from halal_trader.portfolio import snapshots
-    from halal_trader.portfolio.core_account import DAY_TRADER, core_account
+    from halal_trader.portfolio.core_account import core_account, day_trader_account
     from halal_trader.portfolio.core_executor import monthly_due
     from halal_trader.portfolio.holdings import (
         broker_position,
@@ -255,7 +255,11 @@ async def build(
             "active" if core_on else "disabled",
             settings.core.paper,
         ),
-        DAY_TRADER: ("Day-trader", "active", True),
+        day_trader_account(settings.alpaca.paper_trade): (
+            "Day-trader",
+            "active",
+            settings.alpaca.paper_trade,
+        ),
     }
     ledger: dict[str, list[tuple[date, float]]] = {}
     for account, day, equity in equity_rows:

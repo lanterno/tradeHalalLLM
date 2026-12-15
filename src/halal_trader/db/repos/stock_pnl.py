@@ -1,6 +1,6 @@
 """Stock daily P&L repository.
 
-Owns the ``daily_pnl`` table — one row per trading day with
+Owns the ``daily_pnl`` table — one row per account and trading day with
 starting/ending equity and realized P&L. Matching ``StockPnlRepo``
 Protocol in ``protocols.py``.
 """
@@ -16,13 +16,16 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from halal_trader.db.models import DailyPnl
 from halal_trader.market_hours import today_eastern
+from halal_trader.portfolio.core_account import configured_day_trader
 
 
 class StockPnlRepoImpl:
     """Concrete implementation of :class:`StockPnlRepo`."""
 
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(self, engine: AsyncEngine, account: str | None = None) -> None:
         self._engine = engine
+        # Reads and writes are of this account only (default: the configured one).
+        self._account = account or configured_day_trader()
 
     async def start_day(self, starting_equity: float) -> float:
         """Record today's starting equity once; return the one on record.
@@ -33,19 +36,29 @@ class StockPnlRepoImpl:
         """
         today = today_eastern().isoformat()
         async with AsyncSession(self._engine) as session:
-            statement = select(DailyPnl).where(DailyPnl.date == today)
+            statement = (
+                select(DailyPnl)
+                .where(DailyPnl.account == self._account)
+                .where(DailyPnl.date == today)
+            )
             result = await session.exec(statement)
             existing = result.first()
             if existing is not None:
                 return float(existing.starting_equity)
-            session.add(DailyPnl(date=today, starting_equity=starting_equity))
+            session.add(
+                DailyPnl(account=self._account, date=today, starting_equity=starting_equity)
+            )
             await session.commit()
             return starting_equity
 
     async def end_day(self, ending_equity: float, realized_pnl: float, trades_count: int) -> None:
         today = today_eastern().isoformat()
         async with AsyncSession(self._engine) as session:
-            statement = select(DailyPnl).where(DailyPnl.date == today)
+            statement = (
+                select(DailyPnl)
+                .where(DailyPnl.account == self._account)
+                .where(DailyPnl.date == today)
+            )
             result = await session.exec(statement)
             row = result.first()
             if row is None:
@@ -66,7 +79,7 @@ class StockPnlRepoImpl:
         on or after it (a calendar window, where ``limit`` alone counts rows
         and a 30-row window spanned June to October across idle months)."""
         async with AsyncSession(self._engine) as session:
-            statement = select(DailyPnl)
+            statement = select(DailyPnl).where(DailyPnl.account == self._account)
             if since is not None:
                 statement = statement.where(col(DailyPnl.date) >= since.isoformat())
             statement = statement.order_by(col(DailyPnl.date).desc()).limit(limit)

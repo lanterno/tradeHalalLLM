@@ -49,7 +49,7 @@ export default function Analytics() {
         <div>
           <h1 className="text-2xl font-bold text-white">Day-trader analytics</h1>
           <p className="mt-1 max-w-2xl text-xs text-muted">
-            The intraday day-trader's record on its own paper account. The core portfolio has its own
+            The intraday day-trader's record on its configured account. The core portfolio has its own
             page.
           </p>
         </div>

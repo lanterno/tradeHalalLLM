@@ -96,7 +96,7 @@ async def test_reactor_entry_skips_when_below_one_share():
 
     out = await executor.execute_reactor_entry("NVDA", score=0.9, reasoning="beat")
     assert out["status"] == "skipped"
-    assert "below 1 share" in out["reason"]
+    assert "below the smallest order" in out["reason"]
 
 
 # ── happy path: places a half-size, reactor-tagged BUY ──────────────

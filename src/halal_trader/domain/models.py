@@ -76,7 +76,7 @@ class TradeDecision(BaseModel):
 
     action: TradeAction
     symbol: str
-    quantity: int = Field(ge=0, description="Number of shares")
+    quantity: float = Field(ge=0, description="Number of shares; a fraction on a live account")
     confidence: float = Field(ge=0.0, le=1.0, description="0-1 confidence score")
     reasoning: str = Field(description="Brief explanation of the decision")
     target_price: float | None = Field(default=None, description="Expected target price")

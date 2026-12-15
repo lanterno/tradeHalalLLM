@@ -102,7 +102,7 @@ class TelegramNotifier:
         prefix = f"[{market}] " if market else ""
         msg = (
             f"{emoji} <b>{prefix}{side.upper()}</b> {symbol}\n"
-            f"Qty: {quantity:.6f} @ ${price:,.2f}  (\u2248${notional:,.0f})\n"
+            f"Qty: {quantity:.6f} @ ${price:,.2f}  (\u2248${notional:,.2f})\n"
         )
         if order_id:
             msg += f"Order: \u2026{order_id[-8:]}\n"

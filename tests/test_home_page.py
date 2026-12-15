@@ -147,6 +147,7 @@ async def test_the_home_view_reads_the_live_snapshot(engine: AsyncEngine) -> Non
     await snapshots.snapshot_quotes(engine, FakeBroker())
     await _seed_screen(engine)
     settings = SimpleNamespace(
+        alpaca=SimpleNamespace(paper_trade=True),
         core=SimpleNamespace(enabled=True, paper=True),
         zakat=SimpleNamespace(hawl_hijri=""),
     )
@@ -181,6 +182,7 @@ async def test_set_aside_counts_broker_accounts_and_zakat_is_an_estimate(
             )
         )
     settings = SimpleNamespace(
+        alpaca=SimpleNamespace(paper_trade=True),
         core=SimpleNamespace(enabled=True, paper=True),
         zakat=SimpleNamespace(hawl_hijri="09-01"),
     )
@@ -193,6 +195,7 @@ async def test_set_aside_counts_broker_accounts_and_zakat_is_an_estimate(
 async def test_a_live_core_is_shown_from_its_own_account(engine: AsyncEngine) -> None:
     await snapshots.snapshot_account(engine, "core", FakeBroker())  # the paper history
     settings = SimpleNamespace(
+        alpaca=SimpleNamespace(paper_trade=True),
         core=SimpleNamespace(enabled=True, paper=False),
         zakat=SimpleNamespace(hawl_hijri=""),
     )

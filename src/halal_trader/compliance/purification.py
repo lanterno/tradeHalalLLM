@@ -37,7 +37,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.market_hours import MARKET_TZ
-from halal_trader.portfolio.core_account import BROKER_ACCOUNTS, DAY_TRADER
+from halal_trader.portfolio.core_account import (
+    BROKER_ACCOUNTS,
+    DAY_TRADER,
+    configured_day_trader,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -265,9 +269,9 @@ async def accrue_account(engine: AsyncEngine, account: str, *, through: date) ->
     return out
 
 
-async def accrue_paper(engine: AsyncEngine, *, through: date) -> list[Accrual]:
-    """The day-trader's account (the ledger's original, "paper")."""
-    return await accrue_account(engine, DAY_TRADER, through=through)
+async def accrue_day_trader(engine: AsyncEngine, *, through: date) -> list[Accrual]:
+    """The day-trader's configured account ("paper" or "live")."""
+    return await accrue_account(engine, configured_day_trader(), through=through)
 
 
 async def accrue_book(

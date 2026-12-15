@@ -30,7 +30,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.market_hours import today_eastern
-from halal_trader.portfolio.core_account import DAY_TRADER
+from halal_trader.portfolio.core_account import DAY_TRADER, configured_day_trader
 
 if TYPE_CHECKING:
     from halal_trader.execution.alpaca_rest import AlpacaRestClient
@@ -225,8 +225,12 @@ async def sync_accounts(
     return out
 
 
-async def reconcile_fills(engine: AsyncEngine, day: date) -> FillReconciliation:
-    """Compare the broker's fills on ``day`` (US/Eastern) with the bot's recorded fills."""
+async def reconcile_fills(
+    engine: AsyncEngine, day: date, *, account: str | None = None
+) -> FillReconciliation:
+    """Compare the broker's fills on ``day`` (US/Eastern) with the bot's recorded fills,
+    on the day-trader's configured account."""
+    account = account or configured_day_trader()
     broker: dict[tuple[str, str], float] = defaultdict(float)
     recorded: dict[tuple[str, str], float] = defaultdict(float)
     async with engine.connect() as conn:
@@ -234,11 +238,11 @@ async def reconcile_fills(engine: AsyncEngine, day: date) -> FillReconciliation:
             text(
                 """
                 SELECT symbol, side, qty FROM broker_activities
-                WHERE activity_type = 'FILL' AND account = 'paper'
+                WHERE activity_type = 'FILL' AND account = :account
                   AND (transaction_time AT TIME ZONE 'America/New_York')::date = :day
                 """
             ),
-            {"day": day},
+            {"day": day, "account": account},
         )
         broker_fills = 0
         for symbol, side, qty in rows:
@@ -248,11 +252,11 @@ async def reconcile_fills(engine: AsyncEngine, day: date) -> FillReconciliation:
             text(
                 """
                 SELECT symbol, side, coalesce(filled_quantity, quantity) FROM trades
-                WHERE status IN ('filled', 'partially_filled', 'closed')
+                WHERE status IN ('filled', 'partially_filled', 'closed') AND account = :account
                   AND (coalesce(filled_at, timestamp) AT TIME ZONE 'America/New_York')::date = :day
                 """
             ),
-            {"day": day},
+            {"day": day, "account": account},
         )
         for symbol, side, qty in rows:
             recorded[(symbol, side)] += qty or 0.0

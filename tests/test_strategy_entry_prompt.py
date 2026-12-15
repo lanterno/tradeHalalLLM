@@ -7,9 +7,15 @@ close on 2016-2024, and any entry without a reason loses its round trip.
 
 from __future__ import annotations
 
-from halal_trader.trading.strategy import SYSTEM_PROMPT
+from halal_trader.trading.strategy import SYSTEM_PROMPT, WHOLE_SHARES
 
-PROMPT = SYSTEM_PROMPT.format(max_position_pct=0.2, daily_loss_limit=0.02, max_positions=5)
+PROMPT = SYSTEM_PROMPT.format(
+    max_position_pct=0.2,
+    daily_loss_limit=0.02,
+    max_positions=5,
+    quantity_rule=WHOLE_SHARES[0],
+    quantity_type=WHOLE_SHARES[1],
+)
 
 
 def test_the_prompt_sets_no_entry_quota() -> None:

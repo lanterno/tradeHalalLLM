@@ -56,7 +56,7 @@ function Account({ a, label }: { a: HomeAccount; label: string }) {
             BADGE[a.status] ?? BADGE.disabled,
           )}
         >
-          {a.status === "active" ? "active" : "off"}
+          {a.status !== "active" ? "off" : a.paper ? "paper" : "real money"}
         </span>
       </div>
       <p className="mt-1.5 text-[22px] font-bold tabular-nums text-white">{formatUsd(a.equity)}</p>

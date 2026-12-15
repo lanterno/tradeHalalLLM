@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from halal_trader.compliance.purification import (
     DEFAULT_RATIO,
     accrue_book,
-    accrue_paper,
+    accrue_day_trader,
     report,
 )
 
@@ -60,10 +60,10 @@ async def test_the_paper_account_purifies_what_it_held_at_the_ex_date(engine: As
     await _dividend(engine, "d1", "MSFT", date(2026, 8, 20), 0.91)
     await _dividend(engine, "d2", "AAPL", date(2026, 8, 10), 0.26)
 
-    (a,) = await accrue_paper(engine, through=date(2026, 10, 1))
+    (a,) = await accrue_day_trader(engine, through=date(2026, 10, 1))
     assert (a.symbol, a.shares) == ("MSFT", 24.0)
     assert a.amount == pytest.approx(24 * 0.91 * 0.02)
-    assert await accrue_paper(engine, through=date(2026, 10, 1)) == []  # written once
+    assert await accrue_day_trader(engine, through=date(2026, 10, 1)) == []  # written once
 
     (line,) = await report(engine, "paper", 2026)
     assert line.amount == pytest.approx(24 * 0.91 * 0.02) and line.assumed == 0
@@ -73,7 +73,7 @@ async def test_an_unknown_ratio_assumes_the_five_percent_ceiling(engine: AsyncEn
     await _fill(engine, 1, "XYZ", "buy", 100, "2026-07-01 15:00:00-04:00")
     await _screen(engine, "XYZ", date(2026, 6, 30), None)
     await _dividend(engine, "d1", "XYZ", date(2026, 8, 3), 1.0)
-    (a,) = await accrue_paper(engine, through=date(2026, 10, 1))
+    (a,) = await accrue_day_trader(engine, through=date(2026, 10, 1))
     assert a.ratio == DEFAULT_RATIO and a.amount == pytest.approx(5.0)
     (line,) = await report(engine, "paper", 2026)
     assert line.assumed == 1
@@ -127,7 +127,7 @@ async def test_a_donation_settles_the_ledger_and_the_compliance_summary_sees_bot
     await _fill(engine, 1, "MSFT", "buy", 24, "2026-07-20 15:00:00-04:00")
     await _screen(engine, "MSFT", date(2026, 6, 30), 0.02)
     await _dividend(engine, "d1", "MSFT", date(2026, 8, 20), 0.91)
-    (a,) = await accrue_paper(engine, through=date(2026, 10, 1))
+    (a,) = await accrue_day_trader(engine, through=date(2026, 10, 1))
 
     since = dt(2026, 7, 1, tzinfo=UTC)
     async with AsyncSession(engine) as session:
@@ -151,15 +151,15 @@ async def test_unpaid_accruals_can_be_recomputed_and_paid_ones_never_change(
     await _screen(engine, "MSFT", date(2026, 6, 30), 0.0)
     await _dividend(engine, "d1", "MSFT", date(2026, 8, 20), 0.91)
     await _dividend(engine, "d2", "MSFT", date(2026, 9, 10), 0.91)
-    await accrue_paper(engine, through=date(2026, 8, 31))
+    await accrue_day_trader(engine, through=date(2026, 8, 31))
     await mark_paid(engine, "paper", through=date(2026, 8, 31), paid_to="x")  # d1 settled
-    await accrue_paper(engine, through=date(2026, 9, 30))
+    await accrue_day_trader(engine, through=date(2026, 9, 30))
     async with engine.begin() as conn:  # the screen is corrected after the fact
         await conn.execute(
             text("UPDATE halal_screen_results SET metrics = '{\"impure_income_ratio\": 0.013}'")
         )
     assert await clear_unpaid(engine) == 1
-    (redone,) = await accrue_paper(engine, through=date(2026, 9, 30))
+    (redone,) = await accrue_day_trader(engine, through=date(2026, 9, 30))
     assert redone.dividend_id == "d2" and redone.ratio == 0.013
 
 
@@ -171,7 +171,7 @@ async def test_an_unpaid_obligation_stays_outstanding_after_its_quarter(
     await _fill(engine, 1, "MSFT", "buy", 24, "2026-07-20 15:00:00-04:00")
     await _screen(engine, "MSFT", date(2026, 6, 30), 0.02)
     await _dividend(engine, "d1", "MSFT", date(2026, 8, 20), 0.91)  # paid in Q3
-    (a,) = await accrue_paper(engine, through=date(2026, 10, 1))
+    (a,) = await accrue_day_trader(engine, through=date(2026, 10, 1))
     summary = await compute_aaoifi_summary(engine)  # run in a later quarter
     assert summary.purification_outstanding_usd == pytest.approx(a.amount)
     # Paper accounts rehearse: the amount shows, but it is not money owed.
@@ -187,9 +187,11 @@ async def test_a_live_accounts_unpaid_purification_needs_attention(
     monkeypatch.setenv("ALPACA_PAPER_TRADE", "false")
     monkeypatch.setattr(config, "_settings", None)
     await _fill(engine, 1, "MSFT", "buy", 24, "2026-07-20 15:00:00-04:00")
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE broker_activities SET account = 'live'"))
     await _screen(engine, "MSFT", date(2026, 6, 30), 0.02)
     await _dividend(engine, "d1", "MSFT", date(2026, 8, 20), 0.91)
-    await accrue_paper(engine, through=date(2026, 10, 1))
+    await accrue_day_trader(engine, through=date(2026, 10, 1))
     assert (await compute_aaoifi_summary(engine)).status == "attention"
     config._settings = None
 

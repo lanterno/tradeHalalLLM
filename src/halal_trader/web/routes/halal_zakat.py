@@ -42,11 +42,12 @@ def register(app: FastAPI) -> None:
             return JSONResponse({"configured": False, "source": z.SOURCE})
         today = today_eastern()
         last_hawl, next_hawl = z.hawl_dates(z.parse_hawl(hawl_hijri), today)
-        from halal_trader.portfolio.core_account import DAY_TRADER, core_account
+        from halal_trader.portfolio.core_account import core_account, day_trader_account
 
         core_name = core_account(ctx.settings.core.paper)
         accounts = []
-        for account, label in ((core_name, "Core portfolio"), (DAY_TRADER, "Day-trader")):
+        day_trader = day_trader_account(ctx.settings.alpaca.paper_trade)
+        for account, label in ((core_name, "Core portfolio"), (day_trader, "Day-trader")):
             now = await z.assess(ctx.engine, account, period_start=last_hawl, hawl_date=today)
             async with ctx.engine.connect() as conn:
                 row = (
@@ -93,12 +94,12 @@ def register(app: FastAPI) -> None:
     ) -> JSONResponse:
         from halal_trader.compliance.purification import report
         from halal_trader.market_hours import today_eastern
-        from halal_trader.portfolio.core_account import CORE_ACCOUNTS, DAY_TRADER
+        from halal_trader.portfolio.core_account import CORE_ACCOUNTS, DAY_TRADERS
 
         y = year or today_eastern().year
         lines = [
             (account, line)
-            for account in (*CORE_ACCOUNTS, DAY_TRADER)
+            for account in (*CORE_ACCOUNTS, *DAY_TRADERS)
             for line in await report(ctx.engine, account, y)
         ]
         return JSONResponse(

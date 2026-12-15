@@ -109,7 +109,7 @@ export interface Holding {
 }
 
 export interface AccountPositions {
-  account: "core" | "paper" | string;
+  account: "core" | "paper" | "live" | string;
   label: string;
   status: "active" | "disabled" | string;
   /** "snapshot": the broker's marks, as of `as_of`; "ledger": fills at the last close. */

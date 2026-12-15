@@ -1,6 +1,7 @@
 """Order execution logic — translates LLM decisions into broker orders."""
 
 import logging
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,6 +27,12 @@ _FILL_POLL_INTERVAL = 2.0
 # (>= the fill price). 5% below entry — a sane generic stock stop that keeps
 # downside protection without the instant stop-out a bad level causes.
 _FALLBACK_STOP_PCT = 0.05
+
+
+# Alpaca's smallest order for a fraction of a share, and the decimals kept of
+# one (it accepts nine; six is finer than a cent of anything in the universe).
+_MIN_FRACTIONAL_USD = 1.0
+_QTY_STEPS = 1_000_000
 
 
 def _sanitize_long_risk_levels(
@@ -174,11 +181,15 @@ class TradeExecutor:
         reactor_entry_min_intraday_change_pct: float = 0.002,
         reactor_trailing_stop_distance_pct: float = 0.08,
         screener: ComplianceScreener | None = None,
+        fractional: bool = False,
     ) -> None:
         self._max_position_pct = max_position_pct
         self._max_simultaneous_positions = max_simultaneous_positions
         self._repo = repo
         self._broker = broker
+        # Buy fractions of a share (a small live account). Off, a buy is whole
+        # shares, as the paper record was made.
+        self._fractional = fractional
         # The halal gate at the order boundary. Every BUY -- LLM cycle and
         # news reactor alike -- passes _execute_buy, which refuses a symbol the
         # screener does not hold as halal, failing CLOSED when the screen can't
@@ -309,14 +320,14 @@ class TradeExecutor:
         target_notional = (
             account.portfolio_value * self._max_position_pct * self._reactor_entry_size_fraction
         )
-        shares = int(target_notional // price)
-        if shares < 1:
+        shares = self._buy_quantity(target_notional / price)
+        if shares <= 0 or (self._fractional and shares * price < _MIN_FRACTIONAL_USD):
             return {
                 "symbol": symbol,
                 "action": "buy",
                 "status": "skipped",
                 "reason": (
-                    f"reactor entry: sized below 1 share "
+                    f"reactor entry: sized below the smallest order "
                     f"(target ${target_notional:,.2f} / ${price:,.2f})"
                 ),
             }
@@ -336,7 +347,7 @@ class TradeExecutor:
             stop_loss=initial_stop,
         )
         logger.info(
-            "Reactor entry%s: %s x%d (~$%.2f, score=%.2f, intraday +%.2f%%)",
+            "Reactor entry%s: %s x%g (~$%.2f, score=%.2f, intraday +%.2f%%)",
             "" if place else " (shadow)",
             symbol,
             shares,
@@ -508,7 +519,16 @@ class TradeExecutor:
             msg = f"No usable price for {decision.symbol}: the position caps cannot be checked"
             logger.warning(msg)
             return {"symbol": decision.symbol, "action": "buy", "status": "rejected", "reason": msg}
+        decision.quantity = self._buy_quantity(decision.quantity)
         estimated_cost = estimated_price * decision.quantity
+        smallest = _MIN_FRACTIONAL_USD if self._fractional else estimated_price
+        if decision.quantity <= 0 or estimated_cost < smallest:
+            msg = (
+                f"Order for {decision.symbol} is below the smallest the account can place: "
+                f"${estimated_cost:,.2f} < ${smallest:,.2f}"
+            )
+            logger.warning(msg)
+            return {"symbol": decision.symbol, "action": "buy", "status": "rejected", "reason": msg}
 
         if estimated_cost > account.buying_power:
             msg = (
@@ -530,9 +550,9 @@ class TradeExecutor:
             msg = (
                 f"Position size for {decision.symbol} exceeds "
                 f"{self._max_position_pct:.0%} limit "
-                f"(held ${existing_value:,.0f} + new ${estimated_cost:,.0f} = "
+                f"(held ${existing_value:,.2f} + new ${estimated_cost:,.2f} = "
                 f"{projected_value / account.portfolio_value:.0%} of "
-                f"${account.portfolio_value:,.0f})"
+                f"${account.portfolio_value:,.2f})"
             )
             logger.warning(msg)
             return {"symbol": decision.symbol, "action": "buy", "status": "rejected", "reason": msg}
@@ -611,7 +631,7 @@ class TradeExecutor:
             fill = await self._confirm_fill(order_id, submitted_at)
 
             logger.info(
-                "BUY order placed: %s x%d — orderId=%s status=%s filled=%s",
+                "BUY order placed: %s x%g — orderId=%s status=%s filled=%s",
                 decision.symbol,
                 decision.quantity,
                 order_id,
@@ -680,6 +700,12 @@ class TradeExecutor:
                 "status": "error",
                 "reason": str(e),
             }
+
+    def _buy_quantity(self, quantity: float) -> float:
+        """``quantity`` as this account can buy it, never rounded up."""
+        if self._fractional:
+            return math.floor(quantity * _QTY_STEPS) / _QTY_STEPS
+        return float(math.floor(quantity))
 
     async def _execute_sell(self, decision: Any, **_kwargs: Any) -> dict[str, Any]:
         """Execute a sell order (close or reduce position)."""
@@ -812,7 +838,7 @@ class TradeExecutor:
                 fill = await self._confirm_fill(order_id, submitted_at)
 
             logger.info(
-                "SELL order placed: %s x%d — orderId=%s status=%s filled=%s",
+                "SELL order placed: %s x%g — orderId=%s status=%s filled=%s",
                 decision.symbol,
                 decision.quantity,
                 order_id,

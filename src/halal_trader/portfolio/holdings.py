@@ -21,7 +21,7 @@ from halal_trader.compliance.sectors import sector_of
 from halal_trader.core.num import money, ratio, rounded
 from halal_trader.data.store import last_closes
 from halal_trader.halal import strict
-from halal_trader.portfolio.core_account import DAY_TRADER
+from halal_trader.portfolio.core_account import DAY_TRADERS
 
 
 def broker_position(p: dict[str, Any]) -> dict[str, Any]:
@@ -54,7 +54,7 @@ async def ledger_positions(
     from halal_trader.compliance.purification import paper_positions
     from halal_trader.market_hours import today_eastern
 
-    if account == DAY_TRADER:
+    if account in DAY_TRADERS:
         qty: dict[str, float] = {}
         cost: dict[str, float] = {}
         for t in open_trades:

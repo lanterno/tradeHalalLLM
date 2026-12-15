@@ -101,7 +101,7 @@ function AccountCard({ a }: { a: AccountCompliance }) {
           </div>
         </details>
       )}
-      {a.account === "paper" && a.buys_this_quarter > 0 && (
+      {(a.account === "paper" || a.account === "live") && a.buys_this_quarter > 0 && (
         <p className="mt-3 text-[11px] text-muted">
           Judged by the in-house AAOIFI screen; the day-trader's own order gate used its older screener at the
           time, so a violation here is the two disagreeing. It buys nothing now.

@@ -10,7 +10,12 @@ adds a friction layer:
    ``"I-UNDERSTAND-REAL-MONEY-<today>"`` for today's date in UTC,
    otherwise startup raises ``LiveModeError`` with the exact token to
    set.
-2. ``LiveModeChecker.assert_safe(...)`` — called from every trading
+2. ``check_live_account(settings)`` — also at startup: the live account
+   must be unable to borrow or short (``cash_account_problems``), since
+   margin interest is riba. Alpaca gives every account under $2,000 a
+   multiplier of 1; ``max_margin_multiplier=1`` and ``no_shorting`` on the
+   account keep it so above that.
+3. ``LiveModeChecker.assert_safe(...)`` — called from every trading
    cycle in live mode. Checks (a) account balance ≤
    ``max_account_balance_usd``, (b) max single-order notional ≤
    ``max_single_order_usd``, (c) ``daily_loss_limit`` ≤
@@ -105,6 +110,7 @@ class LiveModeChecker:
         self,
         *,
         account_balance: float,
+        cash: float | None = None,
         engine: AsyncEngine | None = None,
         alerts: AlertSink | None = None,
     ) -> bool:
@@ -118,6 +124,9 @@ class LiveModeChecker:
             return not self._tripped
 
         violations: list[str] = []
+
+        if cash is not None and cash < 0:
+            violations.append(f"The account owes ${-cash:,.2f} (a margin debit).")
 
         if account_balance > self.settings.live_mode.max_account_balance_usd:
             violations.append(
@@ -242,6 +251,18 @@ def same_account_problem(core: Account, day_trader: Account | None) -> str | Non
         if mine and theirs and mine == theirs:
             return "the core's keys reach the day-trader's account: give the core its own"
     return None
+
+
+async def check_live_account(settings: Settings) -> bool:
+    """Is the day-trader on real money? Raises ``LiveModeError`` when it is and
+    the account could borrow or short, or cannot be read."""
+    if not is_live_mode(settings, market="stocks"):
+        return False
+    account = await day_trader_account(settings)
+    problems = ["no API keys"] if account is None else cash_account_problems(account)
+    if problems:
+        raise LiveModeError("Refusing to trade real money: " + "; ".join(problems))
+    return True
 
 
 async def day_trader_account(settings: Settings) -> Account | None:

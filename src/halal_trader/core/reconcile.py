@@ -424,12 +424,14 @@ async def fix_stocks_orphans(
     from sqlmodel import col, select
 
     from halal_trader.db.models import Trade
+    from halal_trader.portfolio.core_account import configured_day_trader
 
     report = OrphanFixReport()
     cutoff = datetime.now(UTC) - timedelta(minutes=min_age_minutes)
     async with AsyncSession(engine) as session:
         stmt = (
             select(Trade)
+            .where(Trade.account == configured_day_trader())
             .where(Trade.status == TradeStatus.PENDING.value)
             .where(col(Trade.closed_at).is_(None))
             .where(Trade.timestamp < cutoff)

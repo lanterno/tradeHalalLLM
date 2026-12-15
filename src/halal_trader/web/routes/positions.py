@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 
 from halal_trader.core.context import DashboardContext
 from halal_trader.core.num import money, ratio
-from halal_trader.portfolio.core_account import DAY_TRADER, core_account
+from halal_trader.portfolio.core_account import core_account, day_trader_account
 from halal_trader.portfolio.holdings import broker_position, ledger_positions
 from halal_trader.web.dependencies import get_ctx
 
@@ -48,12 +48,13 @@ def register(app: FastAPI) -> None:
         snaps = await read_snapshots(ctx.engine)
         open_trades = await ctx.repo.get_open_trades()
         core_name = core_account(ctx.settings.core.paper)
+        day_trader = day_trader_account(ctx.settings.alpaca.paper_trade)
         status = {
             core_name: "active" if await core_running(ctx.engine) else "disabled",
-            DAY_TRADER: "active",
+            day_trader: "active",
         }
         out = []
-        for account, label in ((core_name, "Core portfolio"), (DAY_TRADER, "Day-trader")):
+        for account, label in ((core_name, "Core portfolio"), (day_trader, "Day-trader")):
             snap = snaps.get(account)
             equity: float | None
             cash: float | None
@@ -66,13 +67,13 @@ def register(app: FastAPI) -> None:
                 age = round((now - snap.taken_at).total_seconds())
             else:
                 positions, as_of = await ledger_positions(
-                    ctx.engine, account, open_trades if account == DAY_TRADER else []
+                    ctx.engine, account, open_trades if account == day_trader else []
                 )
                 equity = cash = None
                 source, age = "ledger", None
                 if not positions:
                     continue
-            if account == DAY_TRADER:
+            if account == day_trader:
                 levels = _ledger_levels(open_trades)
                 for p in positions:
                     p.update(levels.get(p["symbol"], {}))

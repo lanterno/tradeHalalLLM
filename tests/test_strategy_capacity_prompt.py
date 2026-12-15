@@ -222,8 +222,8 @@ def test_symbol_headroom_shows_max_add():
     ]
     out = _format_symbol_headroom(positions, 100_000.0, 0.20)
     assert "20% of equity" in out
-    assert "ADBE: $18,040 held (18.0%) — max add ≈ $1,960" in out
-    assert "INTU: $9,900 held (9.9%) — max add ≈ $10,100" in out
+    assert "ADBE: $18,040.00 held (18.0%) — max add ≈ $1,960.00" in out
+    assert "INTU: $9,900.00 held (9.9%) — max add ≈ $10,100.00" in out
     assert "WILL BE REJECTED" in out
 
 
@@ -233,7 +233,7 @@ def test_symbol_headroom_flags_at_cap():
 
     positions = [Position(symbol="AAPL", qty=100, current_price=210.0)]  # $21k > 20% cap
     out = _format_symbol_headroom(positions, 100_000.0, 0.20)
-    assert "AAPL: $21,000 held (21.0%) — AT CAP, do not propose adds" in out
+    assert "AAPL: $21,000.00 held (21.0%) — AT CAP, do not propose adds" in out
 
 
 def test_symbol_headroom_empty_inputs_render_nothing():

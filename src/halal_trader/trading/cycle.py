@@ -158,6 +158,7 @@ class TradingCycleService(BaseCycleService):
         if self._live_mode_checker is not None and self._live_mode_checker.active:
             safe = await self._live_mode_checker.assert_safe(
                 account_balance=account.effective_equity,
+                cash=account.cash,
                 engine=self._engine,
                 alerts=self._alerts,
             )

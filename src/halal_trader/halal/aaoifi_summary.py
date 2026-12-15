@@ -33,7 +33,14 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from halal_trader.db.models import RoundTripPurificationRow
-from halal_trader.portfolio.core_account import CORE_ACCOUNTS, CORE_LIVE, CORE_PAPER, DAY_TRADER
+from halal_trader.portfolio.core_account import (
+    BROKER_ACCOUNTS,
+    CORE_LIVE,
+    CORE_PAPER,
+    DAY_TRADER,
+    DAY_TRADER_LIVE,
+    DAY_TRADERS,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -44,6 +51,7 @@ logger = logging.getLogger(__name__)
 ACCOUNTS = (
     (CORE_LIVE, "Core portfolio (live)"),
     (CORE_PAPER, "Core portfolio"),
+    (DAY_TRADER_LIVE, "Day-trader (live)"),
     (DAY_TRADER, "Day-trader"),
 )
 VERDICTS = ("halal", "doubtful", "not_halal", "unscreened")
@@ -179,12 +187,16 @@ async def compute_aaoifi_summary(
     quarter, month, today = periods(_as_day(now))
 
     from halal_trader.config import get_settings
-    from halal_trader.portfolio.core_account import core_account
+    from halal_trader.portfolio.core_account import core_account, day_trader_account
 
-    # The configured core and the day-trader always show; the other core
+    # The configured core and day-trader always show; each one's other
     # environment only once it has traded this quarter (the paper core's
     # history the quarter it went live, say).
-    shown = {core_account(get_settings().core.paper), "paper"}
+    settings = get_settings()
+    shown = {
+        core_account(settings.core.paper),
+        day_trader_account(settings.alpaca.paper_trade),
+    }
     accounts = tuple(
         a
         for a in [
@@ -218,11 +230,12 @@ def _account_trades_sql(account: str) -> tuple[str, dict[str, Any]]:
     """The account's trades this quarter as (symbol, side, day), and the SQL's
     parameters: the day-trader's ``trades`` rows, the core's ``core_orders``,
     each minus what never traded."""
-    if account == DAY_TRADER:
+    if account in DAY_TRADERS:
         return (
             "SELECT symbol, side, (timestamp AT TIME ZONE 'America/New_York')::date AS day "
-            "FROM trades WHERE status <> ALL(:not_traded) AND timestamp >= :since",
-            {"not_traded": list(_NOT_TRADED_DAY_TRADER)},
+            "FROM trades WHERE status <> ALL(:not_traded) AND account = :account "
+            "AND timestamp >= :since",
+            {"not_traded": list(_NOT_TRADED_DAY_TRADER), "account": account},
         )
     return (
         "SELECT symbol, side, (submitted_at AT TIME ZONE 'America/New_York')::date AS day "
@@ -342,7 +355,7 @@ def _live_accounts() -> list[str]:
     from halal_trader.config import get_settings
 
     settings = get_settings()
-    live = [] if settings.alpaca.paper_trade else [DAY_TRADER]
+    live = [] if settings.alpaca.paper_trade else [DAY_TRADER_LIVE]
     if not settings.core.paper:
         live.append(CORE_LIVE)
     return live
@@ -359,7 +372,7 @@ async def _accruals(
     payment date. Forward books are notional and stay out of the summary."""
     from halal_trader.db.models import PurificationAccrual
 
-    names = [DAY_TRADER, *CORE_ACCOUNTS] if accounts is None else accounts
+    names = list(BROKER_ACCOUNTS) if accounts is None else accounts
     if not names:
         return 0.0
     when = func.coalesce(PurificationAccrual.payable_date, PurificationAccrual.ex_date)
