@@ -13,8 +13,8 @@ not use the LLM. (Observe mode, ``enforce=False``, only alerts; the bot and
 the shadow always enforce, as decided 2026-10-04.)
 
 On top of the daily cap, each consumer belongs to a **monthly pool** with
-its own cap (operator decision 2026-10-02: $25 live for the bot and the
-shadow engine, $15 research, $10 of the $50 key limit as headroom). The
+its own cap (operator decision 2026-12-15, $100 a month in all: $75 live for
+the bot and the shadow engine, $15 research, $10 headroom). The
 pool alerts and refuses exactly like the daily cap, so
 research can never spend the live bot's budget, nor the reverse.
 
@@ -86,7 +86,7 @@ class SpendMeter:
 
         Pool-scoped like the monthly budget: research scoring must never
         use up the live bot's daily cap (on 2026-10-02 a research run took
-        the day's total past the live $3 cap; in enforce mode that would
+        the day's total past the live cap, then $3; in enforce mode that would
         have silenced the bot for the rest of the day).
         """
         async with self._engine.connect() as conn:

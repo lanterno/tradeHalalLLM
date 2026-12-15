@@ -175,9 +175,10 @@ class LLMSettings(_Group):
     classifier_model: str = "claude-haiku-5-5"
     # Spend caps, always enforced (core/llm/spend.py): a daily total over every
     # process on the key, and monthly pools: "live" (the bot and the shadow)
-    # and "research". They sit under whatever limit the key itself has.
-    daily_usd_cap: float = 3.0
-    monthly_live_usd: float = 25.0
+    # and "research". Together they leave $10 of the operator's $100 a month
+    # (2026-12-15) as headroom.
+    daily_usd_cap: float = 5.0
+    monthly_live_usd: float = 75.0
     monthly_research_usd: float = 15.0
     claude: ClaudeSettings = Field(default_factory=ClaudeSettings)
     glm: GLMSettings = Field(default_factory=GLMSettings)

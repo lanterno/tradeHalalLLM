@@ -80,8 +80,7 @@ churn kills this bot.
   stricter of AAOIFI and S&P Shariah on every axis (business activities,
   ratios), and treats an index Shariah board's exclusion as a veto. False
   exclusions are acceptable; false passes are not.
-- **LLM budget ($50/month OpenRouter key limit):** $25 live (day-trader,
-  reactor, shadow), $15 research, $10 headroom.
+- **LLM budget:** superseded on 2026-12-15 (see "LLM provider" below).
 - **News:** live news moves to Alpaca (Benzinga), the feed the research
   is backtested on; Finnhub stays as a fallback.
 
@@ -156,8 +155,7 @@ The operator asked the agent to take the open decisions itself and to
 automate as much as possible. Recorded here so they can be revisited:
 
 - **LLM budget enforced** (always, since 2026-10-08 a fixed setting): a week of observe mode
-  peaked at $0.58/day for the live pool against its $3 daily cap; pools are
-  $25 live / $15 research per month.
+  peaked at $0.58/day for the live pool against its daily cap, then $3.
 - **The LLM day-trader was retired** on 2026-10-04 (+2.5%/yr vs SPUS 18.6%);
   reversed on 2026-10-08, see above. The kill-switch stays for emergencies
   and stops every strategy. The core under
@@ -197,8 +195,10 @@ decision succeeded after 2026-11-13 while every container stayed healthy.
   function calling.)
 - **Cost:** a trading call is about 13-16k tokens in and a few hundred out,
   about 550 calls a month. Claude costs more than GLM for the trading decision
-  and less, on Haiku, for the small calls. The monthly pools
-  (`LLM_MONTHLY_LIVE_USD`, `LLM_MONTHLY_RESEARCH_USD`) still stop the calls.
+  and less, on Haiku, for the small calls. The operator's
+  budget is $100 a month in all: $75 live (day-trader, reactor, shadow; at most
+  $5 a day), $15 research, $10 headroom. The trading decision runs on Opus 5.5,
+  estimated at $33-50 a month. The caps stop the calls.
 - **Failure mode is silent no-action cycles**, not crashes: watch the first
   live cycle after any provider, model or key change.
 - **Out of credit** is a billing problem, not a rate limit. The strategy alerts
