@@ -468,14 +468,10 @@ Output tables are created by `halabot/platform/db.py:bootstrap_schema` (the `hb_
 
 ```python
 @dataclass(frozen=True, slots=True)
-class FeedProfile:
-    name: str
-    bar_lag: timedelta
-
-
-SIP_RT = FeedProfile("sip-rt", timedelta(seconds=5))  # H1
-SIP_DELAYED = FeedProfile("sip-delayed", timedelta(minutes=17))  # implementability trial
-HARNESS = FeedProfile("harness", timedelta(0))  # reactor gate only
+class FeedProfile: name: str; bar_lag: timedelta
+SIP_RT      = FeedProfile("sip-rt",      timedelta(seconds=5))     # H1
+SIP_DELAYED = FeedProfile("sip-delayed", timedelta(minutes=17))    # implementability trial
+HARNESS     = FeedProfile("harness",     timedelta(0))             # reactor gate only
 ORDER_LAG: Final = timedelta(seconds=3)
 GAP: Final = timedelta(minutes=5)
 PRE_OPEN: Final = time(9, 20)
@@ -653,68 +649,24 @@ async def run(engine: AsyncEngine, stories: Sequence[Story], make_playbook: Call
 ```python
 @dataclass(frozen=True, slots=True)
 class TradeRecord:
-    run_id: str
-    story_id: str
-    symbol: str
-    family_type: str
-    cell: str
-    variant: str
-    feed: str
-    session: date
-    exit_session: date
-    sessions_held: int
-    start_case: str
-    at_news: datetime
-    nsn_at: datetime
-    anchor_ts: datetime
-    entry_decided_at: datetime
-    entry_active_at: datetime
-    entry_bar_ts: datetime
-    exit_decided_at: datetime
-    exit_active_at: datetime
-    exit_bar_ts: datetime | None
-    p0: float
-    spy0: float
-    sigma: float
-    thr: float
-    low_star: float
-    target: float  # S units
-    entry_px: float
-    exit_px: float
-    adj_entry: float
-    adj_exit: float  # raw prices and A
-    spy_entry_px: float
-    spy_exit_px: float
-    spy_adj_entry: float
-    spy_adj_exit: float
-    cost_bps: float
-    rank: int
-    tech: bool
-    beta: float
-    r_gross: float
-    r_spy: float
-    r_net_abn: float
-    r_beta_adj: float
-    exit_reason: Literal["target", "stop", "abort", "compliance", "time_stop"]
-    mae: float
-    mfe: float
-    hold_minutes: int
-    participation: float
-    flags: tuple[str, ...]  # gap_fill, late_open, close_fallback, no_market, unresolved
-
-
+    run_id: str; story_id: str; symbol: str; family_type: str; cell: str; variant: str; feed: str
+    session: date; exit_session: date; sessions_held: int; start_case: str
+    at_news: datetime; nsn_at: datetime; anchor_ts: datetime
+    entry_decided_at: datetime; entry_active_at: datetime; entry_bar_ts: datetime
+    exit_decided_at: datetime; exit_active_at: datetime; exit_bar_ts: datetime | None
+    p0: float; spy0: float; sigma: float; thr: float; low_star: float; target: float   # S units
+    entry_px: float; exit_px: float; adj_entry: float; adj_exit: float                  # raw prices and A
+    spy_entry_px: float; spy_exit_px: float; spy_adj_entry: float; spy_adj_exit: float
+    cost_bps: float; rank: int; tech: bool; beta: float
+    r_gross: float; r_spy: float; r_net_abn: float; r_beta_adj: float
+    exit_reason: Literal["target","stop","abort","compliance","time_stop"]
+    mae: float; mfe: float; hold_minutes: int; participation: float
+    flags: tuple[str, ...]          # gap_fill, late_open, close_fallback, no_market, unresolved
 @dataclass(frozen=True, slots=True)
 class StoryOutcome:
-    story_id: str
-    symbol: str
-    session: date
-    terminal_state: str
-    reason: str
-    skip: str | None
-    triggered_at: datetime | None
-    armed_at: datetime | None
-    trade: TradeRecord | None
-    transitions: tuple[tuple[datetime, str, str, str], ...]
+    story_id: str; symbol: str; session: date; terminal_state: str; reason: str
+    skip: str | None; triggered_at: datetime | None; armed_at: datetime | None
+    trade: TradeRecord | None; transitions: tuple[tuple[datetime, str, str, str], ...]
 ```
 
 ### D.12 Daily book and daily legs (for the ledger and the Newey-West series)

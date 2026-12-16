@@ -98,43 +98,28 @@ Everything that enters or moves through the system is an immutable, append-only 
 # platform/events.py
 EventType = Literal[
     # perception
-    "observation.price",
-    "observation.bar",
-    "observation.news",
-    "observation.macro",
-    "observation.onchain",
-    "observation.sentiment",
+    "observation.price", "observation.bar", "observation.news",
+    "observation.macro", "observation.onchain", "observation.sentiment",
     # belief
-    "belief.updated",
-    "belief.thesis_refreshed",
-    "belief.invalidated",
+    "belief.updated", "belief.thesis_refreshed", "belief.invalidated",
     # conviction / policy
-    "conviction.scored",
-    "policy.target_changed",
-    "policy.trade_proposed",
+    "conviction.scored", "policy.target_changed", "policy.trade_proposed",
     # execution
-    "order.submitted",
-    "order.filled",
-    "order.rejected",
-    "position.reconciled",
+    "order.submitted", "order.filled", "order.rejected", "position.reconciled",
     # risk / ops
-    "risk.state",
-    "risk.halt",
-    "compliance.verdict",
-    "system.heartbeat",
+    "risk.state", "risk.halt", "compliance.verdict", "system.heartbeat",
 ]
-
 
 @dataclass(frozen=True)
 class Event:
     id: UUID
     type: EventType
-    asset: str | None  # None for portfolio-level
-    ts: datetime  # event time (UTC)
-    source: str  # producing component
-    payload: dict[str, Any]  # typed per EventType (see schemas/)
-    causation_id: UUID | None  # the event that caused this one
-    correlation_id: UUID  # groups a causal chain (e.g. a news → belief → trade flow)
+    asset: str | None              # None for portfolio-level
+    ts: datetime                   # event time (UTC)
+    source: str                    # producing component
+    payload: dict[str, Any]        # typed per EventType (see schemas/)
+    causation_id: UUID | None      # the event that caused this one
+    correlation_id: UUID           # groups a causal chain (e.g. a news → belief → trade flow)
     schema_version: int
 ```
 
@@ -144,9 +129,7 @@ class Event:
 class EventBus(Protocol):
     async def publish(self, event: Event) -> None: ...
     def subscribe(self, types: set[EventType], handler: Handler) -> Subscription: ...
-    async def replay(
-        self, *, since: datetime, types: set[EventType] | None = None
-    ) -> AsyncIterator[Event]: ...
+    async def replay(self, *, since: datetime, types: set[EventType] | None = None) -> AsyncIterator[Event]: ...
 ```
 
 - **Default impl:** in-process async fan-out **+** synchronous append to a Postgres `event_log` table before handlers run (durability first, then dispatch). This keeps the home-bot single-node simple while guaranteeing replay.
@@ -175,64 +158,47 @@ Retention: partition by month; keep raw `observation.price` 14 days, everything 
 ```python
 # belief/schema.py
 class Regime(StrEnum):
-    TRENDING_UP = "trending_up"
-    TRENDING_DOWN = "trending_down"
-    RANGING = "ranging"
-    VOLATILE = "volatile"
-    BREAKOUT = "breakout"
-
+    TRENDING_UP = "trending_up"; TRENDING_DOWN = "trending_down"
+    RANGING = "ranging"; VOLATILE = "volatile"; BREAKOUT = "breakout"
 
 class Direction(StrEnum):
-    LONG_BIAS = "long_bias"
-    NEUTRAL = "neutral"  # long-only universe (halal)
-
+    LONG_BIAS = "long_bias"; NEUTRAL = "neutral"   # long-only universe (halal)
 
 class Horizon(StrEnum):
-    INTRADAY = "intraday"
-    SWING = "swing"
-    POSITION = "position"
-
+    INTRADAY = "intraday"; SWING = "swing"; POSITION = "position"
 
 @dataclass
 class Levels:
-    support: float | None
-    resistance: float | None
-    stop: float | None
-    invalidation: float | None  # thesis dies if breached
-
+    support: float | None; resistance: float | None
+    stop: float | None; invalidation: float | None   # thesis dies if breached
 
 @dataclass
 class EvidenceItem:
-    source: str  # "regime" | "forecaster" | "news" | "macro" | "sentiment" | "rag" | "thesis"
-    direction: float  # signed contribution in [-1, +1]
-    weight: float  # 0..1 reliability/recency weight
-    detail: str  # human-readable
+    source: str                 # "regime" | "forecaster" | "news" | "macro" | "sentiment" | "rag" | "thesis"
+    direction: float            # signed contribution in [-1, +1]
+    weight: float               # 0..1 reliability/recency weight
+    detail: str                 # human-readable
     ts: datetime
-    event_id: UUID | None  # provenance into event_log
-
+    event_id: UUID | None       # provenance into event_log
 
 @dataclass
 class BeliefState:
     asset: str
     regime: Regime
-    regime_confidence: float  # 0..1
+    regime_confidence: float            # 0..1
     direction: Direction
-    conviction: float  # 0..1, CALIBRATED — used by policy sizing (see conviction/)
-    conviction_raw: (
-        float  # 0..1, PRE-calibration — used by material_shift's raw-vs-raw band test (fix R-11)
-    )
+    conviction: float                   # 0..1, CALIBRATED — used by policy sizing (see conviction/)
+    conviction_raw: float               # 0..1, PRE-calibration — used by material_shift's raw-vs-raw band test (fix R-11)
     horizon: Horizon
-    thesis: str  # LLM narrative; refreshed only on material shift
+    thesis: str                         # LLM narrative; refreshed only on material shift
     levels: Levels
-    catalysts_pending: list[Catalyst]  # earnings/FOMC/etc. with timing + expected impact
-    evidence: list[EvidenceItem]  # decaying window; the "why"
-    halal: ComplianceVerdict  # cached, transient-error-safe (INV-2); re-screened on holds (INV-7)
-    opened_trade_ids: list[int]  # provenance (INV-8)
+    catalysts_pending: list[Catalyst]   # earnings/FOMC/etc. with timing + expected impact
+    evidence: list[EvidenceItem]        # decaying window; the "why"
+    halal: ComplianceVerdict            # cached, transient-error-safe (INV-2); re-screened on holds (INV-7)
+    opened_trade_ids: list[int]         # provenance (INV-8)
     last_updated: datetime
-    last_thesis_refresh: (
-        datetime | None
-    )  # None until the first thesis is written (material_shift guards on this)
-    version: int  # bumped on every persisted mutation
+    last_thesis_refresh: datetime | None   # None until the first thesis is written (material_shift guards on this)
+    version: int                        # bumped on every persisted mutation
 ```
 
 **Lifecycle (state machine):**
@@ -304,11 +270,10 @@ Each layer is a package with a single responsibility, a Protocol-defined boundar
 **Key interfaces:**
 
 ```python
-class Clock(Protocol):  # injectable — tests use a fake (INV-6)
+class Clock(Protocol):          # injectable — tests use a fake (INV-6)
     def now(self) -> datetime: ...
 
-
-class Supervisor(Protocol):  # structured concurrency (reuse core/supervisor.py / anyio)
+class Supervisor(Protocol):     # structured concurrency (reuse core/supervisor.py / anyio)
     async def spawn(self, name: str, coro: Awaitable) -> None: ...
     async def shutdown(self) -> None: ...
 ```
@@ -335,9 +300,7 @@ class Supervisor(Protocol):  # structured concurrency (reuse core/supervisor.py 
 ```python
 class Source(Protocol):
     name: str
-
     async def run(self, emit: Callable[[Event], Awaitable[None]]) -> None: ...
-
     # long-lived; emits observation.* events; supervised; restart-safe
 ```
 
@@ -357,13 +320,8 @@ class Source(Protocol):
 
 ```python
 class NewsObservation(TypedDict):
-    asset: str
-    headline: str
-    summary: str
-    url: str
-    published_at: str
-    source: str
-    raw_sentiment: float | None  # lexicon score; LLM scoring is COGNITION, not here
+    asset: str; headline: str; summary: str; url: str; published_at: str
+    source: str; raw_sentiment: float | None  # lexicon score; LLM scoring is COGNITION, not here
 ```
 
 **Key design change vs today:** the news *reactor's LLM classification moves OUT of perception into cognition*. Perception just emits the raw headline; cognition decides what it means and how much it should move a belief. This decouples "we saw news" (cheap, always works) from "we understood it" (LLM, may be down — INV-1).
@@ -386,7 +344,7 @@ class NewsObservation(TypedDict):
 class BeliefStore(Protocol):
     async def get(self, asset: str) -> BeliefState | None: ...
     async def get_version(self, asset: str, version: int) -> BeliefState | None: ...
-    async def put(self, belief: BeliefState) -> int: ...  # writes a new version, returns it
+    async def put(self, belief: BeliefState) -> int: ...   # writes a new version, returns it
     async def all_active(self) -> list[BeliefState]: ...
 ```
 
@@ -467,7 +425,6 @@ async def apply_evidence(asset: str, items: list[EvidenceItem], now: datetime) -
 ```python
 class Interpreter(Protocol):
     consumes: set[EventType]
-
     async def interpret(self, obs: Event) -> list[EvidenceItem]: ...
 ```
 
@@ -505,20 +462,12 @@ class Calibrator(Protocol):
 
 ```python
 @dataclass
-class TargetWeight:
-    asset: str
-    weight: float
-    reason: str
-    belief_version: int
-
+class TargetWeight: asset: str; weight: float; reason: str; belief_version: int
 
 class Policy(Protocol):
-    async def targets(
-        self, beliefs: list[BeliefState], portfolio: PortfolioState, risk: RiskState
-    ) -> list[TargetWeight]: ...
-    async def deltas(
-        self, targets: list[TargetWeight], portfolio: PortfolioState
-    ) -> list[TradeProposal]: ...
+    async def targets(self, beliefs: list[BeliefState], portfolio: PortfolioState,
+                      risk: RiskState) -> list[TargetWeight]: ...
+    async def deltas(self, targets: list[TargetWeight], portfolio: PortfolioState) -> list[TradeProposal]: ...
 ```
 
 **Per-asset target weight** — there is exactly **one** definition (Appendix B.5), with hysteresis (entry band > exit band). The L5 view and B.5 are the same function; B.5 is canonical. Summary: `0` if not long-biased or below the hysteresis threshold (`exit_band` when already held, else `enter_band`), else `scale(conviction)` × correlation × volatility multipliers, capped at `max_weight_per_asset`. (Fix R-13: the earlier two-definition contradiction is resolved — B.5 only.)
@@ -527,8 +476,7 @@ class Policy(Protocol):
 
 ```python
 def targets(beliefs, portfolio, risk) -> list[TargetWeight]:
-    if risk.halted:
-        return [TargetWeight(b.asset, 0.0, f"risk halt: {risk.reason}", b.version) for b in beliefs]
+    if risk.halted: return [TargetWeight(b.asset, 0.0, f"risk halt: {risk.reason}", b.version) for b in beliefs]
     raw = {b.asset: target_weight(b, risk, held=portfolio.holds(b.asset)) for b in beliefs}  # B.5
     gross = sum(raw.values())
     # If convictions collectively want more than max_gross_exposure, scale the WHOLE vector
@@ -545,22 +493,14 @@ def deltas(targets, portfolio):
     for t in targets:
         # current_effective = filled weight + in-flight (open/partially-filled) order weight,
         # so a partial fill or a still-working order does NOT trigger a duplicate order (fix R-14).
-        cur = portfolio.effective_weight(t.asset)  # filled + pending notional / equity
+        cur = portfolio.effective_weight(t.asset)        # filled + pending notional / equity
         gap = t.weight - cur
-        if (
-            abs(gap) < cfg.target_rebalance_threshold
-        ):  # e.g. 0.25 of max_weight (and ≥ min hysteresis step)
-            continue  # ← NO TRADE: belief didn't move the target enough
+        if abs(gap) < cfg.target_rebalance_threshold:    # e.g. 0.25 of max_weight (and ≥ min hysteresis step)
+            continue                                      # ← NO TRADE: belief didn't move the target enough
         if portfolio.has_open_order(t.asset):
-            continue  # one working order per asset at a time; reconcile next tick
+            continue                                      # one working order per asset at a time; reconcile next tick
         side = "buy" if gap > 0 else "sell"
-        yield TradeProposal(
-            t.asset,
-            side,
-            notional=abs(gap) * equity,
-            reason=t.reason,
-            belief_version=t.belief_version,
-        )
+        yield TradeProposal(t.asset, side, notional=abs(gap)*equity, reason=t.reason, belief_version=t.belief_version)
 ```
 
 Consequences, by construction:
@@ -590,18 +530,15 @@ Consequences, by construction:
 **Purpose:** execute `TradeProposal`s against a venue, confirm fills, keep the DB reconciled to broker truth, and manage open positions (SL/TP/trailing/trend-break). Merges the two executors + two monitors into one.
 
 ```python
-class Venue(Protocol):  # ports already exist
+class Venue(Protocol):                      # ports already exist
     async def place(self, order: Order) -> OrderResult: ...
     async def positions(self) -> list[Position]: ...
     async def close(self, asset: str) -> OrderResult: ...
     async def snapshot(self, asset: str) -> Quote: ...
 
-
-class PositionManager:  # one impl, both asset classes
+class PositionManager:                       # one impl, both asset classes
     async def on_target_changed(self, proposal: TradeProposal) -> None: ...
-    async def monitor_loop(
-        self,
-    ) -> None: ...  # SL/TP/trailing/trend-break (reuse trading/monitor.py logic)
+    async def monitor_loop(self) -> None: ...     # SL/TP/trailing/trend-break (reuse trading/monitor.py logic)
 ```
 
 **Reuse:** `trading/executor.py` + `crypto/executor.py` → one `orders.py` (the BaseExecutor sells-first orchestration, fill confirmation `core/fills.py`, slippage recording survive). `mcp/client.py`, `crypto/exchange.py` become `venues/`. `trading/monitor.py` + `crypto/monitor.py` → one monitor (trailing + the trend-break exit we added). `core/reconcile.py` (the broker-truth + reverse-orphan import + `fix-drift` we built this session) becomes the continuous reconciler.
@@ -624,21 +561,15 @@ class PositionManager:  # one impl, both asset classes
 
 ```python
 class RiskEngine(Protocol):
-    async def evaluate(
-        self, portfolio: PortfolioState, beliefs: list[BeliefState]
-    ) -> RiskState: ...
-
+    async def evaluate(self, portfolio: PortfolioState, beliefs: list[BeliefState]) -> RiskState: ...
 
 @dataclass
 class RiskState:
-    portfolio_heat_pct: float  # unrealized loss on open positions
-    drawdown_pct: float  # peak-to-trough equity
-    realized_loss_today_pct: float  # realized intraday P&L floor (fix R-10)
-    gross_exposure: float  # Σ position weights (feeds the policy normalization, fix R-03)
-    correlation: dict[str, float]
-    halted: bool
-    reason: str | None
-
+    portfolio_heat_pct: float        # unrealized loss on open positions
+    drawdown_pct: float              # peak-to-trough equity
+    realized_loss_today_pct: float   # realized intraday P&L floor (fix R-10)
+    gross_exposure: float            # Σ position weights (feeds the policy normalization, fix R-03)
+    correlation: dict[str, float]; halted: bool; reason: str | None
     def correlation_multiplier(self, asset) -> float: ...
     def volatility_multiplier(self, asset) -> float: ...
 ```
@@ -783,130 +714,69 @@ All payloads are `TypedDict`s in `schemas/`, validated on `publish` (fail-closed
 ```python
 # schemas/observations.py
 class PriceObservation(TypedDict):
-    asset: str
-    price: float
-    bid: float | None
-    ask: float | None
-
+    asset: str; price: float; bid: float | None; ask: float | None
 
 class BarObservation(TypedDict):
-    asset: str
-    tf: str  # "1Min" | "1Hour" | "1Day"
-    o: float
-    h: float
-    l: float
-    c: float
-    v: float
-    bar_ts: str
-
+    asset: str; tf: str            # "1Min" | "1Hour" | "1Day"
+    o: float; h: float; l: float; c: float; v: float; bar_ts: str
 
 class NewsObservation(TypedDict):
-    asset: str
-    headline: str
-    summary: str
-    url: str
-    published_at: str
-    source: str
+    asset: str; headline: str; summary: str; url: str
+    published_at: str; source: str
     lexicon_polarity: float | None  # cheap pre-LLM score; None if lexicon abstained
 
-
 class MacroObservation(TypedDict):
-    kind: str  # "CPI" | "FOMC" | "NFP" | "GDP" | "earnings"
-    asset: str | None  # None = market-wide
-    scheduled_for: str
-    expected_impact: float  # 0..1
-    actual: float | None
-    consensus: float | None
-
+    kind: str                       # "CPI" | "FOMC" | "NFP" | "GDP" | "earnings"
+    asset: str | None               # None = market-wide
+    scheduled_for: str; expected_impact: float  # 0..1
+    actual: float | None; consensus: float | None
 
 class SentimentObservation(TypedDict):
-    asset: str
-    mention_velocity: float
-    novelty: float
-    net_polarity: float
-    window_min: int
-
+    asset: str; mention_velocity: float; novelty: float; net_polarity: float; window_min: int
 
 class OnchainObservation(TypedDict):
-    asset: str
-    signal: str  # "whale_inflow" | "whale_outflow" | "basis"
-    magnitude: float
-    detail: str
-
+    asset: str; signal: str         # "whale_inflow" | "whale_outflow" | "basis"
+    magnitude: float; detail: str
 
 # schemas/belief.py
 class BeliefUpdatedPayload(TypedDict):
-    version: int
-    regime: str
-    regime_confidence: float
-    direction: str
-    conviction: float
-    horizon: str
-    top_evidence: list[dict]  # [{source, direction, weight, detail}] (truncated)
-    invalidation: float | None
-    thesis_refreshed: bool
-
+    version: int; regime: str; regime_confidence: float
+    direction: str; conviction: float; horizon: str
+    top_evidence: list[dict]        # [{source, direction, weight, detail}] (truncated)
+    invalidation: float | None; thesis_refreshed: bool
 
 class BeliefInvalidatedPayload(TypedDict):
-    version: int
-    reason: str  # "price_break" | "conviction_decay" | "catalyst_flip"
-    invalidation_level: float | None
-    last_price: float
-
+    version: int; reason: str       # "price_break" | "conviction_decay" | "catalyst_flip"
+    invalidation_level: float | None; last_price: float
 
 # schemas/decision.py
 class ConvictionScoredPayload(TypedDict):
-    raw: float
-    calibrated: float
-    belief_version: int
-    features: dict
-
+    raw: float; calibrated: float; belief_version: int; features: dict
 
 class TargetChangedPayload(TypedDict):
-    target_weight: float
-    current_weight: float
-    belief_version: int
-    reason: str
-
+    target_weight: float; current_weight: float; belief_version: int; reason: str
 
 class TradeProposedPayload(TypedDict):
-    side: str
-    notional_usd: float
-    target_weight: float
-    current_weight: float
-    belief_version: int
-    reason: str
-
+    side: str; notional_usd: float; target_weight: float
+    current_weight: float; belief_version: int; reason: str
 
 # schemas/execution.py
 class OrderFilledPayload(TypedDict):
-    side: str
-    quantity: float
-    filled_price: float
-    filled_quantity: float
-    order_id: str
-    trade_id: int
-    belief_version: int
-    engine_owner: str  # "legacy" | "belief" — reconcile scoping during migration (fix R-02)
+    side: str; quantity: float; filled_price: float; filled_quantity: float
+    order_id: str; trade_id: int; belief_version: int
+    engine_owner: str               # "legacy" | "belief" — reconcile scoping during migration (fix R-02)
     slippage_pct: float | None
 
-
 class PositionReconciledPayload(TypedDict):
-    db_net: float
-    broker_qty: float
-    engine_owner: str
-    action: str  # "none" | "adjustment" | "import" | "skip_other_engine"
+    db_net: float; broker_qty: float; engine_owner: str
+    action: str                     # "none" | "adjustment" | "import" | "skip_other_engine"
     adjustment_qty: float
-
 
 # schemas/risk.py
 class RiskStatePayload(TypedDict):
-    portfolio_heat_pct: float
-    drawdown_pct: float
-    realized_loss_today_pct: float
-    gross_exposure: float  # fix R-10 / R-03
-    halted: bool
-    reason: str | None
+    portfolio_heat_pct: float; drawdown_pct: float
+    realized_loss_today_pct: float; gross_exposure: float   # fix R-10 / R-03
+    halted: bool; reason: str | None
 ```
 
 ## Appendix B — Core algorithms (concrete)
@@ -920,32 +790,26 @@ def decay(items: list[EvidenceItem], now: datetime, halflife_min: float) -> list
         # TRADING-TIME age, not wall-clock: minutes the market was OPEN between it.ts and now,
         # so an overnight/weekend gap doesn't annihilate evidence and force a Monday-open mass
         # exit (fix R-09). For 24/7 venues (crypto) trading_minutes == wall-clock minutes.
-        age = (
-            trading_minutes_between(it.ts, now)
-            if cfg.evidence_decay_trading_time
-            else (now - it.ts).total_seconds() / 60.0
-        )
-        factor = 0.5 ** (age / halflife_min)  # exponential half-life
-        if it.weight * factor < EPS_PRUNE:  # drop fully-decayed evidence
+        age = trading_minutes_between(it.ts, now) if cfg.evidence_decay_trading_time \
+              else (now - it.ts).total_seconds() / 60.0
+        factor = 0.5 ** (age / halflife_min)          # exponential half-life
+        if it.weight * factor < EPS_PRUNE:             # drop fully-decayed evidence
             continue
         out.append(replace(it, weight=it.weight * factor))
     return out
 
-
-def merge(
-    existing: list[EvidenceItem], fresh: list[EvidenceItem], cap_per_source: int = 3
-) -> list[EvidenceItem]:
+def merge(existing: list[EvidenceItem], fresh: list[EvidenceItem], cap_per_source: int = 3) -> list[EvidenceItem]:
     # Idempotency (INV-5): drop any fresh item whose event_id we already hold, so an
     # at-least-once redelivery / bootstrap-replay overlap can't double-count evidence (fix R, idempotency).
     seen = {it.event_id for it in existing if it.event_id is not None}
     fresh = [it for it in fresh if it.event_id is None or it.event_id not in seen]
     by_source: dict[str, list[EvidenceItem]] = defaultdict(list)
-    for it in existing + fresh:  # fresh appended last (newer)
+    for it in existing + fresh:                        # fresh appended last (newer)
         by_source[it.source].append(it)
     out = []
     for src, items in by_source.items():
-        items.sort(key=lambda x: x.ts, reverse=True)  # newest first
-        out.extend(items[:cap_per_source])  # bound memory per source
+        items.sort(key=lambda x: x.ts, reverse=True)   # newest first
+        out.extend(items[:cap_per_source])             # bound memory per source
     return out
 ```
 
@@ -954,27 +818,22 @@ def merge(
 ### B.2 Raw conviction (`conviction/raw.py`) — deterministic, LLM-free (INV-1)
 
 ```python
-def conviction_raw(
-    evidence: list[EvidenceItem], regime_conf: float, drift_flag: bool, anomaly_flag: bool
-) -> float:
+def conviction_raw(evidence: list[EvidenceItem], regime_conf: float,
+                   drift_flag: bool, anomaly_flag: bool) -> float:
     if not evidence:
         return 0.0
     w = sum(e.weight for e in evidence) or 1.0
-    signed = sum(e.direction * e.weight for e in evidence) / w  # ∈ [-1, +1]
-    if signed <= 0:  # long-only: no bullish net → no conviction
+    signed = sum(e.direction * e.weight for e in evidence) / w   # ∈ [-1, +1]
+    if signed <= 0:                                              # long-only: no bullish net → no conviction
         return 0.0
-    agreement = fraction_same_sign(evidence)  # 0..1, dispersion penalty
-    raw = signed * (0.5 + 0.5 * agreement) * regime_conf  # regime + agreement scaling
-    if drift_flag:
-        raw *= 0.7  # concept drift → widen uncertainty
-    if anomaly_flag:
-        raw *= 0.6  # anomalous tape → trust less
+    agreement = fraction_same_sign(evidence)                    # 0..1, dispersion penalty
+    raw = signed * (0.5 + 0.5 * agreement) * regime_conf        # regime + agreement scaling
+    if drift_flag:   raw *= 0.7                                  # concept drift → widen uncertainty
+    if anomaly_flag: raw *= 0.6                                  # anomalous tape → trust less
     return clamp(raw, 0.0, 1.0)
 
-
-def weighted_sum(evidence: list[EvidenceItem]) -> float:  # the SAME normalized `signed` used above
-    if not evidence:
-        return 0.0
+def weighted_sum(evidence: list[EvidenceItem]) -> float:        # the SAME normalized `signed` used above
+    if not evidence: return 0.0
     w = sum(e.weight for e in evidence) or 1.0
     return sum(e.direction * e.weight for e in evidence) / w
 ```
@@ -986,31 +845,20 @@ def weighted_sum(evidence: list[EvidenceItem]) -> float:  # the SAME normalized 
 ### B.3 `material_shift` (`belief/updater.py`) — governs LLM spend
 
 ```python
-def material_shift(
-    prev: BeliefState, new_raw: float, new_regime: Regime, now: datetime, has_open_position: bool
-) -> bool:
+def material_shift(prev: BeliefState, new_raw: float, new_regime: Regime, now: datetime,
+                   has_open_position: bool) -> bool:
     # `prev` is the PREVIOUS PERSISTED belief (snapshotted before mutation in apply_evidence) — NOT
     # the in-progress one, so these comparisons are real deltas, not a value against itself (fix R-11).
-    if prev.regime != new_regime:
-        return True  # regime flip
+    if prev.regime != new_regime:                                   return True   # regime flip
     # Compare RAW-to-RAW (prev.conviction_raw, not prev.conviction which is calibrated) so the
     # band-edge test is on one scale (fix R-11).
-    if band_index(prev.conviction_raw) != band_index(new_raw):
-        return True  # crossed a conviction band edge
-    if any(
-        c.is_imminent(now) and c.expected_impact >= cfg.catalyst_impact_threshold
-        for c in prev.catalysts_pending
-    ):
-        return True  # high-impact catalyst landing
-    if (
-        has_open_position
-        and prev.last_thesis_refresh is not None
-        and (now - prev.last_thesis_refresh) > MAX_THESIS_AGE
-    ):
-        return True  # stale narrative on a live position
-    if has_open_position and prev.last_thesis_refresh is None:
-        return True  # never written a thesis for a held position
-    return False  # else: cheap update only, no LLM
+    if band_index(prev.conviction_raw) != band_index(new_raw):      return True   # crossed a conviction band edge
+    if any(c.is_imminent(now) and c.expected_impact >= cfg.catalyst_impact_threshold
+           for c in prev.catalysts_pending):                        return True   # high-impact catalyst landing
+    if has_open_position and prev.last_thesis_refresh is not None \
+            and (now - prev.last_thesis_refresh) > MAX_THESIS_AGE:   return True   # stale narrative on a live position
+    if has_open_position and prev.last_thesis_refresh is None:       return True   # never written a thesis for a held position
+    return False                                                    # else: cheap update only, no LLM
 ```
 
 `band_index` buckets the **raw** score into e.g. `[0, .3, .55, .75, 1.0]` so small wiggles don't trigger LLM calls. (The `target_weight` bands operate on the *calibrated* conviction and are a separate, intentionally-different grid; `material_shift`'s job is throttling LLM spend on raw-signal moves, not sizing.)
@@ -1020,20 +868,16 @@ def material_shift(
 ```python
 def update_levels(asset: str, bars: list[Bar], atr: float, prev: Levels) -> Levels:
     highs, lows = swing_points(bars, lookback=cfg.swing_lookback)
-    support = nearest_below(last_price(bars), lows)
-    resistance = nearest_above(last_price(bars), highs)
+    support     = nearest_below(last_price(bars), lows)
+    resistance  = nearest_above(last_price(bars), highs)
     # invalidation = the structural level that, if lost, kills the long thesis:
     #   max(most-recent swing low, entry - k*ATR). Ratchets UP only (slow-out).
-    structural = lows[-1] if lows else None
+    structural  = lows[-1] if lows else None
     px = last_price(bars)
-    atr_floor = (
-        (px - cfg.atr_stop_mult * atr) if (px is not None and atr is not None and atr > 0) else None
-    )
-    candidates = [x for x in (structural, atr_floor, prev.invalidation) if x is not None]
-    invalidation = (
-        max(candidates) if candidates else None
-    )  # cold-start (no swings, no ATR yet) → None, not a crash (fix R, all-None max)
-    stop = invalidation  # monitor uses this as the hard stop (None ⇒ no hard stop yet; entry deferred until set)
+    atr_floor   = (px - cfg.atr_stop_mult * atr) if (px is not None and atr is not None and atr > 0) else None
+    candidates  = [x for x in (structural, atr_floor, prev.invalidation) if x is not None]
+    invalidation = max(candidates) if candidates else None   # cold-start (no swings, no ATR yet) → None, not a crash (fix R, all-None max)
+    stop = invalidation                                  # monitor uses this as the hard stop (None ⇒ no hard stop yet; entry deferred until set)
     return Levels(support, resistance, stop, invalidation)
 ```
 
@@ -1044,16 +888,12 @@ The ratchet-up-only invalidation is the structural "slow out": it tightens as pr
 ```python
 # THE single canonical target_weight (fix R-13: the earlier L5 variant is removed; this is it).
 def target_weight(b: BeliefState, risk: RiskState, held: bool) -> float:
-    if b.direction != Direction.LONG_BIAS:
-        return 0.0
+    if b.direction != Direction.LONG_BIAS:                       return 0.0
     enter_band, exit_band = cfg.conviction_entry_band, cfg.conviction_exit_band  # e.g. 0.60 / 0.45
-    assert 0.0 <= exit_band < enter_band < 1.0  # config invariant: guards the denominator below
-    threshold = exit_band if held else enter_band  # HYSTERESIS: easier to hold than to enter
-    if b.conviction < threshold:
-        return 0.0
-    scale = clamp(
-        (b.conviction - exit_band) / (1.0 - exit_band), 0.0, 1.0
-    )  # 1-exit_band > 0 by the assert
+    assert 0.0 <= exit_band < enter_band < 1.0                   # config invariant: guards the denominator below
+    threshold = exit_band if held else enter_band                # HYSTERESIS: easier to hold than to enter
+    if b.conviction < threshold:                                 return 0.0
+    scale = clamp((b.conviction - exit_band) / (1.0 - exit_band), 0.0, 1.0)  # 1-exit_band > 0 by the assert
     raw = scale * cfg.max_weight_per_asset
     raw *= risk.correlation_multiplier(b.asset)
     raw *= risk.volatility_multiplier(b.asset)
@@ -1069,20 +909,20 @@ def target_weight(b: BeliefState, risk: RiskState, held: bool) -> float:
 ### B.6 Gate ordering (`policy/gates.py`) — cheap, short-circuiting, ordered
 
 ```python
-GATES = [  # evaluated in order; first rejection wins; cheapest/most-decisive first
-    halt_gate,  # kill-switch (DB read)            — INV first-check
-    risk_halt_gate,  # heat / drawdown / DAILY-LOSS-LIMIT halt (all three, fix R-10)
-    direction_gate,  # belief not long → no buy
-    rebalance_threshold_gate,  # |target-effective| < threshold → no trade  (the churn killer)
-    open_order_gate,  # an order already working for this asset → wait (fix R-14, no duplicate)
+GATES = [                       # evaluated in order; first rejection wins; cheapest/most-decisive first
+    halt_gate,                  # kill-switch (DB read)            — INV first-check
+    risk_halt_gate,             # heat / drawdown / DAILY-LOSS-LIMIT halt (all three, fix R-10)
+    direction_gate,             # belief not long → no buy
+    rebalance_threshold_gate,   # |target-effective| < threshold → no trade  (the churn killer)
+    open_order_gate,            # an order already working for this asset → wait (fix R-14, no duplicate)
     market_close_lockout_gate,  # no new BUYs in last N min pre-close
     max_positions_gate,
     sector_cap_gate,
-    min_hold_gate,  # SELL side: belt-and-suspenders
-    recent_close_cooldown_gate,  # belt-and-suspenders
-    stop_loss_reentry_gate,  # belt-and-suspenders (belief usually already blocks this)
-    halal_gate,  # INV-7: fresh positive verdict + FK; LAST so it's only paid on otherwise-valid trades
-    venue_feasibility_gate,  # min-notional AND lot/step/min-qty/max-qty alignment (fix R, lot-size)
+    min_hold_gate,              # SELL side: belt-and-suspenders
+    recent_close_cooldown_gate, # belt-and-suspenders
+    stop_loss_reentry_gate,     # belt-and-suspenders (belief usually already blocks this)
+    halal_gate,                 # INV-7: fresh positive verdict + FK; LAST so it's only paid on otherwise-valid trades
+    venue_feasibility_gate,     # min-notional AND lot/step/min-qty/max-qty alignment (fix R, lot-size)
     buying_power_gate,
 ]
 # Enforced OUTSIDE this per-trade chain: LLM_daily_usd_cap (cumulative-spend halt of LLM calls, fix R-15)
@@ -1167,16 +1007,15 @@ class ComplianceVerdict:
     status: Literal["halal", "not_halal", "doubtful"]
     detail: str
     screened_at: datetime
-    screening_id: int  # FK target for the trade row
-    transient_error: bool = False  # True ⇒ this is a NO-VERDICT, never persisted
-
+    screening_id: int                 # FK target for the trade row
+    transient_error: bool = False     # True ⇒ this is a NO-VERDICT, never persisted
 
 class ComplianceGate:
-    async def verdict(self, asset: str) -> ComplianceVerdict: ...  # cache → screener
+    async def verdict(self, asset: str) -> ComplianceVerdict: ...   # cache → screener
     def is_tradeable(self, v: ComplianceVerdict, now: datetime) -> bool:
-        return (
-            v.status == "halal" and not v.transient_error and (now - v.screened_at) <= cfg.cache_ttl
-        )
+        return (v.status == "halal"
+                and not v.transient_error
+                and (now - v.screened_at) <= cfg.cache_ttl)
 ```
 
 **Cache write rule (the poisoning fix, generalized):** the screener returns `transient_error=True` on any API/transport failure; the cache layer **skips writing** transient errors, preserving the prior good verdict. A symbol is only ever cached as `not_halal`/`doubtful` from a *real* verdict, never from an outage. The gate treats `transient_error` and stale verdicts as "not tradeable" (fail-closed for trading) while leaving the belief intact (a screening outage must not flip a belief).
