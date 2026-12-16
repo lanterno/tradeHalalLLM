@@ -24,13 +24,16 @@ from halal_trader.logging import console
 @click.option("--once", is_flag=True, help="Run a single trading cycle then exit")
 def start(once: bool) -> None:
     """Start the stock trading bot."""
+    from halal_trader.config import get_settings
     from halal_trader.trading.scheduler import TradingBot
 
+    paper = get_settings().alpaca.paper_trade
+    funds = "Paper trading: simulated funds" if paper else "LIVE: real money"
     console.print(
         Panel(
             "[bold green]Halal Trader[/bold green]\n"
             "LLM-powered halal day-trading bot\n"
-            "[dim]Paper trading mode - simulated funds[/dim]",
+            f"[dim]{funds}[/dim]",
             title="Starting",
             border_style="green",
         )
