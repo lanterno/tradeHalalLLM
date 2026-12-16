@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.agent.act import MAX_WATCHES, Act
-from halal_trader.agent.look import Look, exhibits, quarterly, readable
+from halal_trader.agent.look import (
+    Look,
+    _passages,
+    exhibits,
+    quarterly,
+    readable,
+    unread_report,
+)
 from halal_trader.agent.toolbox import ToolError
 from halal_trader.db.repos.quant_trials import QuantTrialRepoImpl
 from tests.agent._support import FakeAlpaca, desk, market, new_session, order, panel
@@ -151,3 +159,19 @@ def test_quarters_are_read_as_first_filed_with_growth_on_the_year() -> None:
     newest, before = quarterly(facts)
     assert (newest["revenue"], newest["growth"], newest["filed"]) == (136, 36.0, "2026-10-30")
     assert (before["end"], before["growth"]) == ("2025-09-30", None)
+
+
+def test_results_filed_the_evening_before_are_not_called_a_newer_report() -> None:
+    assert not unread_report("2026-10-28", date(2026, 10, 29))
+    assert not unread_report("2026-11-05", date(2026, 10, 29))  # the 10-Q came after the release
+    assert unread_report("2026-10-28", date(2027, 2, 17))
+
+
+def test_words_that_are_not_a_phrase_still_find_their_place_in_a_filing() -> None:
+    body = (
+        "Dupixent. " + "x " * 2000 + "Net sales of EYLEA HD and Dupixent increased." + " y" * 2000
+    )
+    got = _passages(body, "EYLEA HD Dupixent net sales increased")
+    assert "EYLEA HD and Dupixent" in got and got.count("... ") == 1
+    assert _passages(body, "net sales").startswith("... ")
+    assert "does not appear" in _passages(body, "biosimilar competition")
