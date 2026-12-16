@@ -17,7 +17,7 @@ def agent() -> None:
 
 @agent.command("start")
 def agent_start() -> None:
-    """Run the agent and its twin (the trader-agent container's command)."""
+    """Run the agents and their twins (the trader-agent container's command)."""
 
     async def work(engine: Any, settings: Any) -> None:
         from halal_trader.agent.runner import serve
@@ -46,7 +46,7 @@ def agent_rehearse(twin: bool, equity: float) -> None:
 
 @agent.command("status")
 def agent_status() -> None:
-    """What both books hold, and how they compare."""
+    """What every book holds, and how they compare."""
 
     async def work(engine: Any, settings: Any) -> None:
         from sqlalchemy import text
@@ -87,6 +87,12 @@ def agent_status() -> None:
                 f"  {t.book}: {t.closed} closed ({t.won} won, mean {t.mean_pct}%), {t.open} open, "
                 f"{t.sessions} sessions ({t.failed_sessions} failed), ${t.cost_usd:.2f}"
             )
+        if s.pairs:
+            console.print(
+                f"  Agents less their twins since {s.pairs.since} ({s.pairs.days} sessions): "
+                f"{', '.join(f'{g:+.2f}' for g in s.pairs.gaps)} points; mean {s.pairs.mean:+.2f}, "
+                f"{s.pairs.ahead} of {len(s.pairs.gaps)} ahead"
+            )
         if not s.enough_days:
             console.print("  Too few sessions to say anything about skill.")
 
@@ -107,7 +113,7 @@ def agent_show(session_id: int | None) -> None:
 @agent.command("resume")
 @click.argument("book")
 def agent_resume(book: str) -> None:
-    """Reset a book's drawdown breaker (agent or agent-twin)."""
+    """Reset a book's drawdown breaker (agent, agent-twin, or a copy such as agent-2)."""
 
     async def work(engine: Any, settings: Any) -> None:
         from halal_trader.core import drawdown

@@ -104,12 +104,14 @@ its heartbeat.
 | Reins | `reins.py`, `desk.py` | market open, kill-switch, records match the broker, drawdown breaker, halal screen, then the size: the smallest of every limit in `AgentSettings` |
 | Session | `loop.py`, `briefing.py`, `prompts.py` | one conversation with Claude, capped in turns and dollars; every step stored in `agent_steps` |
 | Process | `runner.py` | a tick every 30 s (stops, watches, crash recovery), two sessions a day, up to two wakes |
-| Proof | `sim.py`, `score.py` | a twin with the same prompt, limits and orders but no tools, on simulated fills; both against SPUS, SPY and the core |
+| Proof | `sim.py`, `score.py` | a twin with the same prompt, limits and orders but no tools, on simulated fills; both against SPUS, SPY and the core. Four more pairs (`agent-2` with `agent-twin-2`, to 5), all simulated, so one lucky pick does not decide |
 
 The desk writes every order down before sending it, with its own id, and asks
 Alpaca what became of any order whose answer was lost before buying again. Each
 morning it restates holdings that split, and it alerts when Alpaca keeps
 refusing a resting stop.
+The first pair comes first: at most four sessions run at once before a copy
+waits, and the copies stop at 85% of the month's agent budget.
 `halal-trader agent status | show [id]` reads the books;
 `agent rehearse` runs one session with simulated fills, at any hour.
 

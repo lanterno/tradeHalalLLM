@@ -191,6 +191,9 @@ legs". Agreed order:
 4. **One tool at a time**, each measured against a twin without it, and
    removed if it doesn't change decisions for the better.
 
+From 2026-12-17 five pairs run instead of one, the four copies on simulated
+money: with a single pair, one lucky pick decides which of the two looks better.
+
 Why the twin: every test of ours on public information (HAL-7) found no edge,
 and a six-month record of two LLM trading fleets (arXiv 2609.05663, crypto)
 found none in either, while a stop and target attached at entry helped. A
@@ -243,8 +246,8 @@ decision succeeded after 2026-11-13 while every container stayed healthy.
 - **Cost:** a trading call is about 13-16k tokens in and a few hundred out,
   about 550 calls a month. Claude costs more than GLM for the trading decision
   and less, on Haiku, for the small calls. The operator's
-  budget is $100 a month in all: $50 live (day-trader, reactor, shadow; at most
-  $5 a day), $25 for the trading agent, $15 research, $10 headroom. The trading decision runs on Opus 5.5,
+  budget is $150 a month in all: $50 live (day-trader, reactor, shadow; at most
+  $5 a day), $75 for the trading agents, $15 research, $10 headroom. The trading decision runs on Opus 5.5,
   estimated at $33-50 a month. The caps stop the calls.
 - **Failure mode is silent no-action cycles**, not crashes: watch the first
   live cycle after any provider, model or key change.

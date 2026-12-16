@@ -22,7 +22,8 @@ to purify.
 
 The trading agent's books are ``agent`` (its own Alpaca paper account, the one
 the day-trader used until it went live) and ``agent-twin`` (no account: the
-same agent without the research tools, filled by agent/sim.py).
+same agent without the research tools, filled by agent/sim.py). Four more pairs
+of them run on simulated money alone: one pair's gap can be one lucky pick.
 """
 
 from __future__ import annotations
@@ -38,7 +39,12 @@ CORE_LIVE = "core-live"
 CORE_ACCOUNTS = (CORE_PAPER, CORE_LIVE)
 AGENT = "agent"
 AGENT_TWIN = "agent-twin"
-AGENT_BOOKS = (AGENT, AGENT_TWIN)
+# (with the tools, without them); the first pair is the one that matters most.
+AGENT_PAIRS = (
+    (AGENT, AGENT_TWIN),
+    *((f"{AGENT}-{n}", f"{AGENT_TWIN}-{n}") for n in range(2, 6)),
+)
+AGENT_BOOKS = tuple(book for pair in AGENT_PAIRS for book in pair)
 BROKER_ACCOUNTS = (*DAY_TRADERS, *CORE_ACCOUNTS, AGENT)
 
 

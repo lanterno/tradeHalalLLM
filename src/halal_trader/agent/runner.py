@@ -1,9 +1,10 @@
-"""The agent's process: it keeps two books through the trading day.
+"""The agent's process: it keeps the agents' and twins' books through the trading day.
 
 Every ``tick_seconds`` while the market is open, code settles orders, enforces
-stops and looks at the watches of both books. At the set times, or when a watch
+stops and looks at the watches of every book. At the set times, or when a watch
 comes true, the model sits down with each. A session runs beside the ticks, so
-stops are enforced while it thinks.
+stops are enforced while it thinks. The first pair goes first: the copies of it
+wait for a free place, and stop while the month still holds money for the first.
 
 What ran is read from ``agent_sessions``, not remembered: a restart repeats
 nothing and skips nothing. Without its own account's keys the process stays up
@@ -17,6 +18,8 @@ import contextlib
 import html
 import logging
 import signal
+import time as clock
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Any, Final
@@ -49,7 +52,7 @@ from halal_trader.market_hours import (
     now_eastern,
 )
 from halal_trader.notifications.telegram import AlertSink, TelegramNotifier
-from halal_trader.portfolio.core_account import AGENT, AGENT_TWIN
+from halal_trader.portfolio.core_account import AGENT, AGENT_PAIRS
 from halal_trader.trading.protective_stops import ProtectedBroker
 
 logger = logging.getLogger(__name__)
@@ -62,6 +65,10 @@ RETRY_AFTER: Final = timedelta(minutes=5)  # a slot whose session failed is trie
 WAKE_GAP: Final = timedelta(minutes=15)  # between a session's end and a wake
 TICKS_BEFORE_ALERT: Final = 4  # failures in a row
 REHEARSAL: Final = "agent-rehearsal"
+MAX_SITTING: Final = 4  # sessions at once, before a copy waits for its turn
+# The copies stop at this share of the month's money: the rest is the first pair's.
+COPIES_SHARE: Final = 0.85
+QUOTE_FRESH_S: Final = 3.0
 
 
 def own_keys_problem(settings: Settings) -> str | None:
@@ -112,6 +119,22 @@ class Panels:
                 await asyncio.to_thread(panel.warm)
                 self._panel = panel
             return self._panel
+
+
+class Quotes:
+    """Snapshots for the simulated books, asked once for the several readings of
+    one pass: nine books asking each time would near Alpaca's limit per minute."""
+
+    def __init__(self, source: Callable[[str], Awaitable[Any]]) -> None:
+        self._source = source
+        self._kept: dict[str, tuple[float, Any]] = {}
+
+    async def __call__(self, symbols: str) -> Any:
+        now = clock.monotonic()
+        self._kept = {k: v for k, v in self._kept.items() if now - v[0] < QUOTE_FRESH_S}
+        if symbols not in self._kept:
+            self._kept[symbols] = (now, await self._source(symbols))
+        return self._kept[symbols][1]
 
 
 async def sit(
@@ -196,17 +219,22 @@ class Runner:
             create_agent_llm(settings),
             AGENT_SYSTEM,
             AGENT_PROMPT.version_id,
-            Look(
-                engine,
-                self._panels,
-                snapshots=self._account.get_stock_snapshot,
-                news=self._market,
-                filings=self._sec,
-                book=AGENT,
-            ),
+            self._arms(AGENT),
         )
-        self._twin: Seat | None = None  # its money is the agent's on the first day
+        # The twin, then the copies of both: their money is the agent's on its first day.
+        self._simulated: list[Seat] = []
+        self._quotes = Quotes(self._account.get_stock_snapshot)
         self._stop = asyncio.Event()
+
+    def _arms(self, book: str) -> Look:
+        return Look(
+            self._engine,
+            self._panels,
+            snapshots=self._account.get_stock_snapshot,
+            news=self._market,
+            filings=self._sec,
+            book=book,
+        )
 
     # ── the process ───────────────────────────────────────────────
 
@@ -259,7 +287,7 @@ class Runner:
 
     @property
     def _seats(self) -> list[Seat]:
-        return [self._agent, *([self._twin] if self._twin else [])]
+        return [self._agent, *self._simulated]
 
     async def _close_interrupted(self) -> None:
         """Sessions a restart cut off. Their orders are the desk's to settle."""
@@ -279,16 +307,16 @@ class Runner:
             return
         close = datetime.combine(now.date(), effective_close_time(now.date()), now.tzinfo)
         if is_market_open_local():
-            await self._seat_twin()
+            await self._seat_the_simulated()
             for seat in self._seats:
                 await self._tick(seat)
                 await self._maybe_sit(seat, now, close)
         elif close < now < close + timedelta(hours=3) and not any(s.busy for s in self._seats):
             await self._end_day(now)
 
-    async def _seat_twin(self) -> None:
+    async def _seat_the_simulated(self) -> None:
         """Once the agent's book has opened its first day, with the same money."""
-        if self._twin is not None:
+        if self._simulated:
             return
         try:
             await self._agent.desk.state()  # opens the agent's day
@@ -303,22 +331,25 @@ class Runner:
                     )
                 ).scalar()
         except Exception as exc:  # noqa: BLE001 -- tried again next pass
-            logger.warning("the twin's book could not be opened yet: %r", exc)
+            logger.warning("the simulated books could not be opened yet: %r", exc)
             return
         if not start:
             return
-        broker = SimBroker(
-            self._engine,
-            AGENT_TWIN,
-            self._account.get_stock_snapshot,
-            start_equity=float(start),
-        )
-        self._twin = Seat(
-            Desk(self._engine, AGENT_TWIN, broker, self._limits, splits=self._market.splits),
+        self._simulated = [
+            self._simulated_seat(book, float(start), arms=book == with_tools)
+            for with_tools, without in AGENT_PAIRS
+            for book in (with_tools, without)
+            if book != AGENT
+        ]
+
+    def _simulated_seat(self, book: str, start_equity: float, *, arms: bool) -> Seat:
+        broker = SimBroker(self._engine, book, self._quotes, start_equity=start_equity)
+        return Seat(
+            Desk(self._engine, book, broker, self._limits, splits=self._market.splits),
             create_agent_llm(self._settings),
-            TWIN_SYSTEM,
-            TWIN_PROMPT.version_id,
-            None,
+            AGENT_SYSTEM if arms else TWIN_SYSTEM,
+            (AGENT_PROMPT if arms else TWIN_PROMPT).version_id,
+            self._arms(book) if arms else None,
         )
 
     async def _tick(self, seat: Seat) -> None:
@@ -344,6 +375,8 @@ class Runner:
             if due is None:
                 return
             await self._meter.check()
+            if seat.book not in AGENT_PAIRS[0] and not await self._copies_may_sit():
+                return
         except spend.BudgetExhausted:
             return  # the meter has alerted
         except Exception as exc:  # noqa: BLE001 -- tried again next pass
@@ -353,6 +386,12 @@ class Runner:
         seat.waiting.clear()
         logger.info("%s: sitting down (%s: %s)", seat.book, kind, trigger)
         seat.task = asyncio.create_task(self._sit(seat, kind, trigger))
+
+    async def _copies_may_sit(self) -> bool:
+        if sum(s.busy for s in self._seats) >= MAX_SITTING:
+            return False
+        spent = float(await self._meter.spent_this_month())
+        return spent < COPIES_SHARE * self._settings.llm.monthly_agent_usd
 
     async def _sit(self, seat: Seat, kind: str, trigger: str) -> None:
         row = await sit(
@@ -416,8 +455,9 @@ class Runner:
     # ── the end of the day, and what the operator is told ─────────
 
     async def _end_day(self, now: datetime) -> None:
-        await self._seat_twin()
+        await self._seat_the_simulated()
         lines = []
+        today: dict[str, float] = {}
         for seat in self._seats:
             try:
                 if await seat.desk.day_is_closed():
@@ -425,6 +465,9 @@ class Runner:
                 state = await seat.desk.state()  # opens a day this process slept through
                 await seat.desk.end_day()
                 held = ", ".join(h.symbol for h in state.held) or "nothing"
+                today[seat.book] = state.day_change
+                if seat.book not in AGENT_PAIRS[0]:
+                    continue
                 lines.append(
                     f"{seat.book}: ${state.equity:,.2f} ({100 * state.day_change:+.2f}% today), "
                     f"holds {held}"
@@ -432,6 +475,14 @@ class Runner:
             except Exception as exc:
                 logger.exception("%s: the day was not closed", seat.book)
                 await self._alerts.notify("agent.end_day_failed", f"{seat.book}: {exc!r}")
+        if copies := [p for p in AGENT_PAIRS[1:] if today.keys() >= set(p)]:
+            agents, twins = (
+                100 * sum(today[p[side]] for p in copies) / len(copies) for side in (0, 1)
+            )
+            lines.append(
+                f"{len(copies)} more pairs, on average today: agents {agents:+.2f}%, "
+                f"twins {twins:+.2f}%"
+            )
         if lines and await claim_once(self._engine, f"agent.day:{now.date().isoformat()}"):
             await self._notifier.send(
                 "<b>The agent's day</b> (paper)\n" + html.escape("\n".join(lines))

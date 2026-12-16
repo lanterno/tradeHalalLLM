@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -12,14 +12,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.agent import briefing, loop, runner
-from halal_trader.agent.runner import Runner, Seat, own_keys_problem
-from halal_trader.agent.score import score
+from halal_trader.agent.runner import Quotes, Runner, Seat, own_keys_problem
+from halal_trader.agent.score import compare, score
 from halal_trader.agent.sim import SimBroker
 from halal_trader.agent.toolbox import ToolError, define, string
 from halal_trader.config import AgentSettings, AlpacaSettings, CoreSettings, LLMSettings, Settings
 from halal_trader.core.heartbeat import AGENT_PROCESS, assess, read_beats
 from halal_trader.core.llm.base import CallUsage
 from halal_trader.market_hours import MARKET_TZ, today_eastern
+from halal_trader.portfolio.core_account import AGENT_BOOKS, AGENT_PAIRS
 from tests.agent._support import FakeAlpaca, desk, market, new_session, order, panel
 
 
@@ -192,7 +193,7 @@ async def test_wakes_are_few_and_stop_when_the_month_runs_ahead(engine: AsyncEng
         await conn.execute(
             text(
                 "INSERT INTO llm_spend (day, consumer, calls, spent_usd) "
-                "VALUES ((now() AT TIME ZONE 'utc')::date, 'agent', 1, 24.9)"
+                "VALUES ((now() AT TIME ZONE 'utc')::date, 'agent', 1, 74.9)"
             )
         )
     if today_eastern().day < 25:
@@ -315,4 +316,54 @@ async def test_the_scoreboard_compares_the_same_days(engine: AsyncEngine) -> Non
     assert (lines["agent"].return_pct, lines["agent"].worst_fall_pct) == (-1.0, -10.0)
     assert lines["agent-twin"].return_pct == 2.0
     assert lines["SPUS"].return_pct == 5.0  # from the close before the first day
-    assert not got.enough_days
+    assert not got.enough_days and got.pairs is None
+
+
+def test_every_agent_is_set_against_its_own_twin_over_the_days_all_have() -> None:
+    first, second = date(2026, 12, 17), date(2026, 12, 18)
+    books = {
+        "agent": {first: (100.0, 150.0), second: (150.0, 153.0)},  # the first day is its alone
+        "agent-twin": {first: (100.0, 100.0), second: (100.0, 101.0)},
+        "agent-2": {second: (100.0, 99.0)},
+        "agent-twin-2": {second: (100.0, 100.0)},
+    }
+    got = compare(books)
+    assert got is not None and (got.since, got.days) == (second, 1)
+    assert (got.gaps, got.mean, got.ahead) == ([1.0, -1.0], 0.0, 1)
+
+
+async def test_the_copies_open_with_the_agents_first_money_and_only_agents_have_tools(
+    engine: AsyncEngine,
+) -> None:
+    r = Runner(engine, _settings())
+    r._agent = _seat(r, engine)
+    await r._seat_the_simulated()
+    assert [s.book for s in r._seats] == list(AGENT_BOOKS) and len(r._seats) == 10
+    for with_tools, without in AGENT_PAIRS[1:]:
+        seats = {s.book: s for s in r._seats}
+        assert seats[with_tools].look is not None and seats[without].look is None
+        assert (await seats[with_tools].desk.broker.get_account_info()).equity == 100_000
+
+
+async def test_copies_wait_for_a_place_and_leave_the_first_pair_its_money(
+    engine: AsyncEngine,
+) -> None:
+    r = Runner(engine, _settings())
+    assert await r._copies_may_sit()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO llm_spend (day, consumer, calls, spent_usd) "
+                "VALUES ((now() AT TIME ZONE 'utc')::date, 'agent', 1, 64)"
+            )
+        )
+    assert not await r._copies_may_sit()
+    await r._meter.check()  # the first pair still sits
+
+
+async def test_one_pass_asks_for_the_same_prices_once() -> None:
+    source = AsyncMock(return_value={"AAA": 1})
+    quotes = Quotes(source)
+    assert await quotes("AAA") == await quotes("AAA") == {"AAA": 1}
+    await quotes("AAA,BBB")
+    assert source.await_count == 2

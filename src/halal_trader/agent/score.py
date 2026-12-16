@@ -6,6 +6,8 @@ gap between the two is what the tools are worth. Neither book is paid dividends
 by its (paper) broker, while the index funds' returns include theirs.
 
 A gap means little for months: ``enough_days`` says when to start reading it.
+``pairs`` sets every agent against its own twin over the same days. Five gaps of
+one sign say more than one pair can, but all ten books live through one market.
 """
 
 from __future__ import annotations
@@ -17,7 +19,13 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.portfolio.core_account import AGENT, AGENT_TWIN, CORE_PAPER
+from halal_trader.portfolio.core_account import (
+    AGENT,
+    AGENT_BOOKS,
+    AGENT_PAIRS,
+    AGENT_TWIN,
+    CORE_PAPER,
+)
 
 INDEXES: Final = ("SPUS", "SPY")
 ENOUGH_DAYS: Final = 120  # half a year of sessions
@@ -43,12 +51,30 @@ class Trades:
 
 
 @dataclass(frozen=True, slots=True)
+class Pairs:
+    """Each agent's return less its twin's, in points, over the days all of them have."""
+
+    since: date
+    days: int
+    gaps: list[float]
+
+    @property
+    def mean(self) -> float:
+        return round(sum(self.gaps) / len(self.gaps), 2)
+
+    @property
+    def ahead(self) -> int:
+        return sum(g > 0 for g in self.gaps)
+
+
+@dataclass(frozen=True, slots=True)
 class Score:
     since: date | None
     days: int
     lines: list[Line]
     trades: list[Trades]
     tools: dict[str, int]  # how often the agent used each
+    pairs: Pairs | None  # once there is more than one pair
 
     @property
     def enough_days(self) -> bool:
@@ -63,6 +89,21 @@ def line(name: str, values: list[float]) -> Line:
     return Line(name, round(100 * (values[-1] / values[0] - 1), 2), round(100 * worst, 2))
 
 
+def compare(books: dict[str, dict[date, tuple[float, float]]]) -> Pairs | None:
+    """``books``: each book's days, as (equity the day is measured from, at its close)."""
+    pairs = [(books[a], books[b]) for a, b in AGENT_PAIRS if a in books and b in books]
+    if len(pairs) < 2:
+        return None
+    common = sorted(set.intersection(*(set(book) for pair in pairs for book in pair)))
+    if not common:
+        return None
+
+    def gained(book: dict[date, tuple[float, float]]) -> float:
+        return 100 * (book[common[-1]][1] / book[common[0]][0] - 1)
+
+    return Pairs(common[0], len(common), [round(gained(a) - gained(b), 2) for a, b in pairs])
+
+
 async def score(engine: AsyncEngine) -> Score:
     async with engine.connect() as conn:
 
@@ -73,7 +114,7 @@ async def score(engine: AsyncEngine) -> Score:
         for r in await rows(
             "SELECT account, date::date AS day, starting_equity AS a, ending_equity AS z "
             "FROM daily_pnl WHERE account = ANY(:b) AND ending_equity IS NOT NULL ORDER BY date",
-            b=[AGENT, AGENT_TWIN, CORE_PAPER],
+            b=[*AGENT_BOOKS, CORE_PAPER],
         ):
             book_days.setdefault(r.account, {})[r.day] = (float(r.a), float(r.z))
         agent = book_days.get(AGENT, {})
@@ -110,7 +151,7 @@ async def score(engine: AsyncEngine) -> Score:
                     lines.append(line(symbol, [float(r.close) for r in closes]))
 
         trades = []
-        for book in (AGENT, AGENT_TWIN):
+        for book in AGENT_BOOKS:
             [p] = await rows(
                 "SELECT count(*) FILTER (WHERE closed_at IS NOT NULL) AS closed, "
                 "count(*) FILTER (WHERE exit_price > entry_price) AS won, "
@@ -145,4 +186,4 @@ async def score(engine: AsyncEngine) -> Score:
                 b=AGENT,
             )
         }
-    return Score(days[0] if days else None, len(days), lines, trades, tools)
+    return Score(days[0] if days else None, len(days), lines, trades, tools, compare(book_days))

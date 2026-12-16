@@ -565,7 +565,7 @@ def _config(settings: Any, *, core_enabled: bool) -> dict[str, Any]:
             ["Budget mode", "enforce: calls stop once a cap is spent; exits keep working"],
             ["Daily cap", f"${llm.daily_usd_cap:.2f} a day, live pool"],
             ["LLM_MONTHLY_LIVE_USD", f"${llm.monthly_live_usd:.2f} a month, stock bot + shadow"],
-            ["Agent's budget", f"${llm.monthly_agent_usd:.2f} a month, the agent and its twin"],
+            ["Agent's budget", f"${llm.monthly_agent_usd:.2f} a month, the agents and their twins"],
             ["LLM_MONTHLY_RESEARCH_USD", f"${llm.monthly_research_usd:.2f} a month, research"],
             [
                 "Watchdog",

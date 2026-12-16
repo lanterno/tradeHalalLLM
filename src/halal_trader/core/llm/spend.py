@@ -13,8 +13,8 @@ not use the LLM. (Observe mode, ``enforce=False``, only alerts; the bot and
 the shadow always enforce, as decided 2026-10-04.)
 
 On top of the daily cap, each consumer belongs to a **monthly pool** with
-its own cap (operator decision 2026-12-15, $100 a month in all: $50 live for
-the bot and the shadow engine, $25 for the agent, $15 research, $10 headroom).
+its own cap (operator decision 2026-12-16, $150 a month in all: $50 live for
+the bot and the shadow engine, $75 for the agents, $15 research, $10 headroom).
 The pool alerts and refuses exactly like the daily cap, so
 research can never spend the live bot's budget, nor the reverse.
 
