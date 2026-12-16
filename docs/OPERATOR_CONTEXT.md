@@ -162,8 +162,8 @@ day-trader has not beaten its benchmark, and scaling up still needs G1.
 - **At most $25 in the account** (`LiveModeSettings.max_account_balance_usd`)
   and $5 an order; more money than that halts the bot. A fixed setting, so
   raising it is a commit.
-- **Fractions of a share** on the live account only, at least $1 an order
-  (Alpaca's minimum). Paper keeps whole shares.
+- **Fractions of a share** on the live account only, at least $1.25 an order
+  (Alpaca takes none under $1, and the stop must still be sellable). Paper keeps whole shares.
 - **An account that could borrow or short is refused at start**
   (`check_live_account`). Alpaca has no cash accounts: under $2,000 the
   multiplier is 1, and `max_margin_multiplier=1` with `no_shorting` set on the

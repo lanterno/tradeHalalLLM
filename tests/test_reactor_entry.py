@@ -206,3 +206,19 @@ async def test_a_shadow_entry_is_sized_and_never_placed():
     assert out["intraday_change"] == pytest.approx(1 / 199)
     broker.place_order.assert_not_called()
     repo.record_trade.assert_not_called()
+
+
+async def test_a_shadow_entry_too_small_to_place_is_still_recorded():
+    """On a $10 account half a position is about $1: under the order minimum."""
+    broker = MagicMock()
+    broker.get_account_info = AsyncMock(return_value=_account(portfolio_value=10.0))
+    broker.get_stock_snapshot = AsyncMock(
+        return_value=_snapshot("NVDA", latest=200.0, prev_close=199.0)
+    )
+    executor = _executor(broker, MagicMock(), fractional=True)
+
+    async def entry(place: bool) -> str:
+        out = await executor.execute_reactor_entry("NVDA", score=0.9, reasoning="r", place=place)
+        return str(out["status"])
+
+    assert [await entry(False), await entry(True)] == ["shadow", "skipped"]

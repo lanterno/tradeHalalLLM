@@ -19,7 +19,7 @@ from halal_trader.db.repos.trades import TradeRepoImpl
 from halal_trader.domain.models import Account, TradeAction, TradeDecision
 from halal_trader.execution.ledger import reconcile_fills
 from halal_trader.portfolio.core_account import broker_accounts
-from halal_trader.trading.executor import TradeExecutor
+from halal_trader.trading.executor import MIN_FRACTIONAL_BUY_USD, TradeExecutor
 from halal_trader.trading.portfolio import PortfolioTracker
 from halal_trader.trading.strategy import TradingStrategy
 
@@ -167,6 +167,8 @@ async def test_the_prompt_asks_for_what_the_account_can_buy(fractional: bool) ->
     await strategy.analyze(Account(equity=10.0, portfolio_value=10.0), [], ["AAPL"], {}, {})
     system = strategy._run_llm_analysis.await_args.args[0]
     assert ("FRACTIONS of a share" in system) is fractional
+    # The bot is asked for what the executor accepts (they once disagreed).
+    assert (f"at least ${MIN_FRACTIONAL_BUY_USD:.2f}" in system) is fractional
     assert ('"quantity": <integer>' in system) is not fractional
 
 

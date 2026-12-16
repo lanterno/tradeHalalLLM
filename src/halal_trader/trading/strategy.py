@@ -12,6 +12,7 @@ from halal_trader.core.strategy import BaseStrategy
 from halal_trader.db.repos import LlmDecisionRepo
 from halal_trader.domain.models import Account, Position, TradingPlan
 from halal_trader.domain.ports import LLMBackend
+from halal_trader.trading.executor import MIN_FRACTIONAL_BUY_USD
 
 logger = logging.getLogger(__name__)
 
@@ -192,8 +193,9 @@ WHOLE_SHARES = (
 FRACTIONAL_SHARES = (
     "This is a small real-money account: buy FRACTIONS of a share. "
     "Quantity = (target_pct × portfolio_value) / current_price, rounded DOWN to 6 decimals. "
-    "An order must be worth at least $1.00 or it is refused, so size each buy between $1.00 "
-    "and the cap, even where that is more than the default percentage.",
+    f"An order must be worth at least ${MIN_FRACTIONAL_BUY_USD:.2f} or it is refused, so size "
+    f"each buy between ${MIN_FRACTIONAL_BUY_USD:.2f} and the cap, even where that is more than "
+    "the default percentage or a risk-adjusted limit shown below.",
     "number",
 )
 

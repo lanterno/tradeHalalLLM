@@ -32,15 +32,13 @@ _FILL_POLL_INTERVAL = 2.0
 _FALLBACK_STOP_PCT = 0.05
 
 
-# Alpaca's smallest order for a fraction of a share, and the decimals kept of
-# one (it accepts nine; six is finer than a cent of anything in the universe).
-_MIN_FRACTIONAL_USD = 1.0
-# The smallest fraction worth buying: it must still be above Alpaca's minimum
-# when its stop sells it, or the position could not be left.
-_MIN_FRACTIONAL_BUY_USD = 1.25
+# The smallest fraction worth buying. Alpaca refuses any order under $1, a sale
+# too, so a buy must still be worth more than that when its stop sells it.
+MIN_FRACTIONAL_BUY_USD = 1.25
 # An order whose reply was lost is looked for under our own id for this long.
 _LOOKUPS = 5
 _LOOKUP_EVERY_S = 2.0
+# The decimals kept of a share: Alpaca takes nine, six is finer than a cent.
 _QTY_STEPS = 1_000_000
 _SHARE_DUST = 1e-6  # less than this left is nothing left
 
@@ -335,7 +333,10 @@ class TradeExecutor:
             account.portfolio_value * self._max_position_pct * self._reactor_entry_size_fraction
         )
         shares = self._buy_quantity(target_notional / price)
-        if shares <= 0 or (self._fractional and shares * price < _MIN_FRACTIONAL_BUY_USD):
+        # A shadow entry places nothing, so the broker's minimum must not hide it
+        # from the reactor's record.
+        too_small = place and self._fractional and shares * price < MIN_FRACTIONAL_BUY_USD
+        if shares <= 0 or too_small:
             return {
                 "symbol": symbol,
                 "action": "buy",
@@ -542,7 +543,7 @@ class TradeExecutor:
             return {"symbol": decision.symbol, "action": "buy", "status": "rejected", "reason": msg}
         decision.quantity = self._buy_quantity(decision.quantity)
         estimated_cost = estimated_price * decision.quantity
-        smallest = _MIN_FRACTIONAL_BUY_USD if self._fractional else estimated_price
+        smallest = MIN_FRACTIONAL_BUY_USD if self._fractional else estimated_price
         if decision.quantity <= 0 or estimated_cost < smallest:
             msg = (
                 f"Order for {decision.symbol} is below the smallest the account can place: "
