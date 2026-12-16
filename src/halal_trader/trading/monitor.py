@@ -33,6 +33,7 @@ from halal_trader.domain.status import EntryType
 from halal_trader.market_hours import is_market_open_local
 from halal_trader.trading.bars import bars_to_klines
 from halal_trader.trading.bars import extract_last_price as _extract_last_price
+from halal_trader.trading.unsettled import settle_buys
 
 if TYPE_CHECKING:
     from halal_trader.core.post_close import CloseRecorders
@@ -129,9 +130,10 @@ class StockPositionMonitor:
                     await asyncio.sleep(60)
                     continue
 
-                open_trades, unprotected = await self._sync_stops(
-                    await self._repo.get_open_trades()
-                )
+                trades = await self._repo.get_open_trades()
+                if await settle_buys(self._mcp, self._repo, trades):
+                    trades = await self._repo.get_open_trades()
+                open_trades, unprotected = await self._sync_stops(trades)
                 failed = 0
                 for trade in open_trades:
                     if not trade.stop_loss and not trade.target_price:

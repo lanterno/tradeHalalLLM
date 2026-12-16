@@ -107,7 +107,9 @@ its heartbeat.
 | Proof | `sim.py`, `score.py` | a twin with the same prompt, limits and orders but no tools, on simulated fills; both against SPUS, SPY and the core |
 
 The desk writes every order down before sending it, with its own id, and asks
-Alpaca what became of any order whose answer was lost before buying again.
+Alpaca what became of any order whose answer was lost before buying again. Each
+morning it restates holdings that split, and it alerts when Alpaca keeps
+refusing a resting stop.
 `halal-trader agent status | show [id]` reads the books;
 `agent rehearse` runs one session with simulated fills, at any hour.
 

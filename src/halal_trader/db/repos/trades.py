@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Statuses of an order that never held a share, so is never a position.
 NEVER_FILLED = (TradeStatus.REJECTED.value, TradeStatus.CANCELED.value)
+_DUST = 1e-6  # of a share: less than this left is nothing left
 
 
 class TradeRepoImpl:
@@ -211,13 +212,55 @@ class TradeRepoImpl:
             session.add(trade)
             await session.commit()
 
+    async def settle_trade(
+        self,
+        trade_id: int,
+        *,
+        status: str,
+        order_id: str,
+        filled_at: datetime | None,
+        filled_price: float | None,
+        filled_quantity: float,
+        risk_levels: tuple[float | None, float | None] | None = None,
+        paper_slippage_pct: float | None = None,
+    ) -> None:
+        """Enter what became of a buy that was recorded before it was sent.
+
+        A trade the monitor has closed meanwhile stays closed: only its fill is
+        entered. ``risk_levels`` (stop, target) replace the recorded ones when given.
+        """
+        async with AsyncSession(self._engine) as session:
+            trade = await session.get(Trade, trade_id, with_for_update=True)
+            if trade is None:
+                return
+            trade.order_id = order_id or trade.order_id
+            trade.filled_at = filled_at
+            trade.filled_price = filled_price
+            trade.filled_quantity = filled_quantity
+            if filled_price:
+                trade.price = filled_price
+            if paper_slippage_pct is not None:
+                trade.paper_slippage_pct = paper_slippage_pct
+            if trade.closed_at is None:
+                trade.status = status
+                if risk_levels is not None:
+                    trade.stop_loss, trade.target_price = risk_levels
+            session.add(trade)
+            await session.commit()
+
     async def close_open_trades_for_symbol(
         self,
         symbol: str,
         exit_price: float,
         exit_reason: str,
+        quantity: float | None = None,
     ) -> int:
-        """Mark all open BUYs for ``symbol`` as closed.
+        """Mark open BUYs for ``symbol`` as closed: all, or the oldest ``quantity`` shares.
+
+        A buy that is only partly sold is split in two: the sold shares become a
+        closed row of their own, the rest stay open under the original id, which
+        its resting stop is named after. The two still add up to the order, so
+        the ledger's buys minus sells is unchanged.
 
         Called from the executor's ``_execute_sell`` so an LLM-initiated
         SELL doesn't just record a SELL row but also stamps ``closed_at``
@@ -234,13 +277,28 @@ class TradeRepoImpl:
                 .where(Trade.side == "buy")
                 .where(Trade.symbol == symbol)
                 .where(col(Trade.closed_at).is_(None))
-                .where(Trade.status != "rejected")
+                .where(col(Trade.status).not_in(NEVER_FILLED))
+                .order_by(col(Trade.id))
             )
             results = await session.exec(statement)
             trades = list(results.all())
             now = datetime.now(UTC)
             count = 0
+            left = quantity
             for trade in trades:
+                if left is not None:
+                    held = float(trade.filled_quantity or trade.quantity)
+                    if left <= _DUST:
+                        break
+                    if held - left > _DUST:
+                        sold = Trade(**trade.model_dump(exclude={"id"}))
+                        sold.quantity = sold.filled_quantity = left
+                        trade.quantity = trade.filled_quantity = round(held - left, 9)
+                        session.add(trade)
+                        trade = sold
+                        left = 0.0
+                    else:
+                        left -= held
                 trade.exit_price = exit_price
                 trade.exit_reason = exit_reason
                 trade.closed_at = now

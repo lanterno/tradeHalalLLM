@@ -83,6 +83,7 @@ def upgrade() -> None:
         sa.Column("invalidation", sa.String(), nullable=False),
         sa.Column("high_water", sa.Float(), nullable=False),
         sa.Column("screen_as_of", sa.Date(), nullable=True),
+        sa.Column("splits_through", sa.Date(), nullable=True),
         sa.Column("closed_at", _TZ, nullable=True),
         sa.Column(
             "closed_session", sa.Integer(), sa.ForeignKey("agent_sessions.id"), nullable=True

@@ -140,6 +140,9 @@ class SimBroker:
     async def cancel_order(self, symbol: str, order_id: str) -> dict[str, Any]:
         return {}
 
+    async def stop_sales(self, trade: Any) -> list[FilledStop]:
+        return []  # a simulated stop fills whole, and sync reports it
+
     async def sync(self, trades: Sequence[Any]) -> SyncResult:
         """The stops a broker would have filled: at the stop, or lower after a gap."""
         result = SyncResult()

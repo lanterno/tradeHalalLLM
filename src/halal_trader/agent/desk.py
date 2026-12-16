@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
@@ -35,15 +35,21 @@ from halal_trader.config import AgentSettings
 from halal_trader.core import drawdown
 from halal_trader.core.fills import FillResult, confirm_alpaca
 from halal_trader.core.halt import is_halted
+from halal_trader.data.alpaca_market import Split
 from halal_trader.db.models import AgentOrder, AgentPosition, AgentWatch
 from halal_trader.db.repos.stock_pnl import StockPnlRepoImpl
 from halal_trader.domain.models import Account, Position
 from halal_trader.halal import strict
 from halal_trader.halal.sector_limits import cap_sector
-from halal_trader.market_hours import is_market_open_local, today_eastern, trading_day_start_utc
+from halal_trader.market_hours import (
+    MARKET_TZ,
+    is_market_open_local,
+    today_eastern,
+    trading_day_start_utc,
+)
 from halal_trader.trading.bars import parse_snapshot
 from halal_trader.trading.executor import extract_order_id
-from halal_trader.trading.protective_stops import SyncResult
+from halal_trader.trading.protective_stops import FilledStop, SyncResult
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +58,10 @@ FILL_TIMEOUT_S = 30.0
 # A row still "intended" after this long was left by a crash, not by an order in flight.
 STUCK_AFTER = timedelta(minutes=2)
 QTY_TOLERANCE = 1e-4
+BARE_PASSES = 4  # without a resting stop before it is worth an alert
+# While today's splits are unknown, a price this far under a stop is not sold on:
+# it is as likely to be a split as a crash.
+SPLIT_LIKE = 0.7
 # Every target is watched for the agent; the watch ends with the position.
 TARGET_NOTE = "its target"
 TARGET_WATCHED_PAST_REVIEW = timedelta(days=60)
@@ -77,6 +87,7 @@ class AgentBroker(Protocol):
     async def get_order_by_client_id(self, client_order_id: str) -> dict[str, Any] | None: ...
     async def cancel_order(self, symbol: str, order_id: str) -> dict[str, Any]: ...
     async def sync(self, trades: Any) -> SyncResult: ...
+    async def stop_sales(self, trade: Any) -> list[FilledStop]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +114,15 @@ class _Protected:
     stop_loss: float
 
 
+class Splits(Protocol):
+    async def __call__(self, symbols: Iterable[str], *, start: date, end: date) -> list[Split]: ...
+
+
+def _priced_as_of(p: AgentPosition) -> date:
+    """The day whose share count and prices the position is kept in."""
+    return p.splits_through or p.opened_at.astimezone(MARKET_TZ).date()
+
+
 def _protected(p: AgentPosition) -> _Protected:
     assert p.id is not None
     return _Protected(
@@ -121,6 +141,7 @@ class Desk:
         tell: Tell | None = None,
         is_open: Callable[[], bool] = is_market_open_local,
         fill_timeout: float = FILL_TIMEOUT_S,
+        splits: Splits | None = None,
     ) -> None:
         self.engine = engine
         self.book = book
@@ -129,6 +150,9 @@ class Desk:
         self._tell = tell
         self._is_open = is_open
         self._fill_timeout = fill_timeout
+        self._splits = splits
+        self._splits_seen: date | None = None  # the day they were last looked up
+        self._bare: dict[str, int] = {}  # passes in a row without a resting stop
         self._pnl = StockPnlRepoImpl(engine, account=book)
         self._lock = asyncio.Lock()  # one order, or one tick, at a time
         self._screen_seen: date | None = None
@@ -313,22 +337,30 @@ class Desk:
         """One pass: settle what is unknown, then stops, then the halal screen."""
         async with self._lock:
             await self._recover()
+            await self._apply_splits()
             positions = await self.positions()
             result = await self.broker.sync([_protected(p) for p in positions])
             for p in positions:
                 if p.id in result.filled:
                     stop = result.filled[p.id]
                     await self._book_stop(p, stop.order_id, stop.price, stop.quantity)
-            if result.unprotected:
-                logger.warning("%s: no resting stop under %s", self.book, result.unprotected)
+            await self._report_bare(result.unprotected)
 
             at_broker = await self.broker.get_all_positions()
+            await self._book_partial_stops(at_broker)
             prices = {p.symbol: p.current_price for p in at_broker}
             for p in await self.positions():
                 price = prices.get(p.symbol)
                 if price is None:
                     continue
                 if price <= p.stop_loss:
+                    if self._splits_unknown() and price < SPLIT_LIKE * p.stop_loss:
+                        await self._say(
+                            "agent.split_unknown",
+                            f"{p.symbol} is at ${price:.2f}, far under its stop, and today's "
+                            "splits could not be read: not sold until they can be",
+                        )
+                        continue
                     await self._sell_by_rule(p, "stop", f"stop ${p.stop_loss:.2f} reached", price)
                 elif price > p.high_water:
                     p.high_water = price
@@ -338,6 +370,89 @@ class Desk:
             now = self._compare(await self.broker.get_all_positions(), await self.positions())
             if now and now != before:
                 await self._say("agent.drift", "holdings do not match: " + "; ".join(now))
+
+    async def _report_bare(self, symbols: list[str]) -> None:
+        self._bare = {s: self._bare.get(s, 0) + 1 for s in set(symbols)}
+        if stuck := sorted(s for s, n in self._bare.items() if n >= BARE_PASSES):
+            await self._say(
+                "agent.stop.unprotected", f"no stop rests at the broker under {', '.join(stuck)}"
+            )
+
+    async def _book_partial_stops(self, at_broker: list[Position]) -> None:
+        """Enter what a stop sold before it was cancelled half-way."""
+        held = {p.symbol: float(p.qty) for p in at_broker}
+        for p in await self.positions():
+            if p.quantity - held.get(p.symbol, 0.0) <= QTY_TOLERANCE:
+                continue
+            for sale in await self.broker.stop_sales(_protected(p)):
+                if p.closed_at is None and not await self._is_booked(sale.order_id):
+                    await self._book_stop(p, sale.order_id, sale.price, sale.quantity)
+
+    async def _is_booked(self, broker_order_id: str) -> bool:
+        async with AsyncSession(self.engine) as session:
+            found = await session.execute(
+                select(AgentOrder.id)
+                .where(AgentOrder.book == self.book)
+                .where(AgentOrder.broker_order_id == broker_order_id)
+            )
+            return found.first() is not None
+
+    def _splits_unknown(self) -> bool:
+        return self._splits is not None and self._splits_seen != today_eastern()
+
+    async def _apply_splits(self) -> None:
+        """Restate holdings that split: shares, prices, stops and watched levels.
+
+        Without it a 4:1 split reads as a 75% fall: the stop would sell a quarter
+        of the shares and leave the rest unrecorded.
+        """
+        if self._splits is None or not self._splits_unknown():
+            return
+        today = today_eastern()
+        # A name opened today was bought at today's prices.
+        held = {p.symbol: p for p in await self.positions() if _priced_as_of(p) < today}
+        if held:
+            since = min(map(_priced_as_of, held.values()))
+            try:
+                found = await self._splits(list(held), start=since + timedelta(days=1), end=today)
+            except Exception as exc:  # noqa: BLE001 -- asked again on the next pass
+                logger.warning("%s: today's splits could not be read: %r", self.book, exc)
+                return
+            for p in held.values():
+                ratio = 1.0
+                for split in found:
+                    if split.symbol == p.symbol and _priced_as_of(p) < split.ex_date <= today:
+                        ratio *= split.ratio
+                p.splits_through = today
+                await self._restate(p, ratio)
+        self._splits_seen = today
+
+    async def _restate(self, p: AgentPosition, ratio: float) -> None:
+        if ratio == 1.0:
+            await self._save(p)
+            return
+        p.quantity *= ratio
+        p.entry_price /= ratio
+        p.initial_stop = round(p.initial_stop / ratio, 2)
+        p.stop_loss = round(p.stop_loss / ratio, 2)
+        p.high_water /= ratio
+        if p.target_price:
+            p.target_price = round(p.target_price / ratio, 2)
+        async with AsyncSession(self.engine, expire_on_commit=False) as session:
+            session.add(p)
+            await session.execute(
+                text(
+                    "UPDATE agent_watches SET level = level / :r WHERE book = :b AND symbol = :s "
+                    "AND ended_at IS NULL AND level IS NOT NULL"
+                ),
+                {"r": ratio, "b": self.book, "s": p.symbol},
+            )
+            await session.commit()
+        await self._say(
+            "agent.split",
+            f"{p.symbol} split {ratio:g} for 1: now {p.quantity:g} shares, "
+            f"stop ${p.stop_loss:,.2f}",
+        )
 
     async def _sell_what_is_no_longer_halal(self) -> None:
         """Once per new screen. A stale or missing screen stops buys, not holdings."""
@@ -525,7 +640,10 @@ class Desk:
         order.status = UNRESOLVED if fill.status == "pending" else fill.status
         order.filled_quantity = fill.filled_quantity
         order.filled_price = fill.filled_price
-        await self._save(order)
+        if order.status == UNRESOLVED or not (fill.filled_quantity > 0 and fill.filled_price):
+            await self._save(order)
+        # A fill is saved by _book_buy or _book_sell, with the holding it changes:
+        # saved here first, a crash in between would leave shares without a record.
         return fill
 
     async def _settle(self, order: AgentOrder, timeout: float) -> FillResult:
@@ -609,7 +727,7 @@ class Desk:
         if left > QTY_TOLERANCE:
             # The rest stays held, under its stop. The sold part is in agent_orders.
             position.quantity = left
-            await self._save(position)
+            await self._save(position, order)
             return {"sold": position.symbol, "shares": fill.filled_quantity, "still_held": left}
         d = order.detail or {}
         position.closed_at = datetime.now(UTC)
@@ -617,7 +735,7 @@ class Desk:
         position.exit_price = fill.filled_price
         position.exit_kind = d.get("kind")
         position.exit_reason = d.get("reason")
-        await self._save(position)
+        await self._save(position, order)
         async with self.engine.begin() as conn:
             await conn.execute(
                 text(
@@ -657,7 +775,6 @@ class Desk:
         )
         order.status, order.broker_order_id = "filled", broker_id
         order.filled_quantity, order.filled_price = quantity, price
-        await self._save(order)
         now = datetime.now(UTC)
         fill = FillResult("filled", broker_id, quantity, price, now, now, {})
         await self._book_sell(position, order, fill)
@@ -688,16 +805,18 @@ class Desk:
                 continue  # final by the next tick
             order.status = fill.status
             order.filled_quantity, order.filled_price = fill.filled_quantity, fill.filled_price
-            await self._save(order)
             logger.warning(
                 "%s: recovered %s %s: %s", self.book, order.side, order.symbol, fill.status
             )
-            if order.side == "buy":
+            held = {p.id: p for p in await self.positions()}
+            if not (fill.filled_quantity > 0 and fill.filled_price):
+                await self._save(order)
+            elif order.side == "buy":
                 await self._book_buy(order, fill)
-            elif fill.filled_quantity > 0:
-                for p in await self.positions():
-                    if p.id == order.position_id:
-                        await self._book_sell(p, order, fill)
+            elif (p := held.get(order.position_id)) is not None:
+                await self._book_sell(p, order, fill)
+            else:
+                await self._save(order)
 
     async def _record_refusal(
         self, symbol: str, order: BuyOrder, session_id: int | None, why: str
@@ -717,9 +836,9 @@ class Desk:
             )
         )
 
-    async def _save(self, row: Any) -> None:
+    async def _save(self, *rows: Any) -> None:
         async with AsyncSession(self.engine, expire_on_commit=False) as session:
-            session.add(row)
+            session.add_all(rows)
             await session.commit()
 
     async def _say(self, kind: str, message: str) -> None:

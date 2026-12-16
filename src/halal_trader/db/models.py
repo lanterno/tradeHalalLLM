@@ -610,6 +610,8 @@ class AgentPosition(SQLModel, table=True):
     invalidation: str
     high_water: float
     screen_as_of: date | None = None
+    # Splits with an ex-date up to this day are in the numbers above.
+    splits_through: date | None = None
     closed_at: datetime | None = Field(default=None, sa_type=sa.DateTime(timezone=True))
     closed_session: int | None = Field(default=None, foreign_key="agent_sessions.id")
     exit_price: float | None = None

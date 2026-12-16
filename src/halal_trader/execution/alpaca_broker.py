@@ -21,6 +21,7 @@ portfolio and the side-by-side check `halal-trader broker compare`.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -45,6 +46,9 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 _GET_RETRIES = 3
+# Looking for an order that landed although its reply was lost.
+_LOOKUPS = 5
+_LOOKUP_EVERY_S = 1.0
 
 
 class BrokerError(RuntimeError):
@@ -282,6 +286,14 @@ class AlpacaRestBroker:
                 return await self._request("POST", self._trading("/v2/orders"), json=body)
             except BrokerError as refused:
                 if not 400 <= refused.status < 500:
+                    raise
+                if attempt and "client_order_id" in refused.body:
+                    # Our own id is taken: the attempt that timed out did land, and
+                    # the lookup between the two was too early to see it.
+                    for _ in range(_LOOKUPS):
+                        if landed := await self.get_order_by_client_id(client_order_id):
+                            return landed
+                        await asyncio.sleep(_LOOKUP_EVERY_S)
                     raise
                 return {"error": {"status": refused.status, "detail": _json_or_text(refused.body)}}
             except httpx.TransportError:

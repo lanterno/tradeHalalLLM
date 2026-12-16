@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from halal_trader.config import get_settings
 from halal_trader.core import events
+from halal_trader.core.halt import is_halted
 from halal_trader.core.heartbeat import (
     CORE_TRADE,
     DAILY_JOBS,
@@ -70,6 +71,8 @@ _RECOMMEND_RETRY_AFTER = timedelta(minutes=15)
 _CORE_CATCH_UP_CUTOFF = timedelta(minutes=5)
 # Daily jobs older than this are not caught up: their moment has passed.
 _CATCH_UP_HORIZON = timedelta(days=4)
+# Monitor passes (30 s each) without a resting stop before it is worth an alert.
+_BARE_PASSES = 4
 
 
 def plan_catch_up(
@@ -160,6 +163,7 @@ class TradingBot:
         self.settings = get_settings()
         self._running = False
         self._engine: AsyncEngine | None = None
+        self._bare: dict[str, int] = {}  # passes in a row without a resting stop
         self._repo: Repository | None = None
         self._bundle: RepoBundle | None = None
         self._broker_client = AlpacaMCPClient()
@@ -306,6 +310,7 @@ class TradingBot:
             ),
             screener=self.screener,
             fractional=live,
+            halted=self._is_halted,
         )
         self.portfolio = PortfolioTracker(
             self.broker,
@@ -343,7 +348,7 @@ class TradingBot:
             ),
             trend_break_ma_period=self.settings.stocks.trend_break_ma_period,
             trend_break_timeframe=self.settings.stocks.trend_break_timeframe,
-            on_tick=lambda detail: beat(self._engine, STOCK_MONITOR, detail),
+            on_tick=self._monitor_ticked,
             stops=self._stops,
             notifier=self._notifier,
         )
@@ -1316,6 +1321,26 @@ class TradingBot:
             logger.error("core start check: %s", "; ".join(problems))
             await self._alerts.notify("core.refused", "core at start: " + "; ".join(problems))
         return problems
+
+    async def _is_halted(self) -> bool:
+        assert self._engine is not None
+        return await is_halted(self._engine)
+
+    async def _monitor_ticked(self, detail: dict[str, Any]) -> None:
+        """The monitor's beat, and an alert for a position with no resting stop.
+
+        One pass without a stop is ordinary (a price already through it is sold on
+        that same pass); several in a row means Alpaca keeps refusing it.
+        """
+        await beat(self._engine, STOCK_MONITOR, detail)
+        bare = set(detail.get("unprotected") or ())
+        self._bare = {s: self._bare.get(s, 0) + 1 for s in bare}
+        if stuck := sorted(s for s, n in self._bare.items() if n >= _BARE_PASSES):
+            await self._alerts.notify(
+                "stock.stop.unprotected",
+                f"No stop rests at Alpaca under {', '.join(stuck)}. The monitor still "
+                "watches the price, but only while the bot runs.",
+            )
 
     async def end_of_day(self, *, scheduled: time | None = None) -> None:
         """End-of-day job: close all positions, record the day's P&L, review, report.

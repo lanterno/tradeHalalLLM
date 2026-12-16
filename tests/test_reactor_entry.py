@@ -121,6 +121,7 @@ async def test_reactor_entry_places_half_size_tagged_buy():
 
     repo = MagicMock()
     repo.record_trade = AsyncMock(return_value=42)
+    repo.settle_trade = AsyncMock()
 
     executor = _executor(broker, repo)
     # Neutralize the time-of-day + history gates so the test is deterministic.

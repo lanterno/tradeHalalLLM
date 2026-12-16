@@ -29,7 +29,7 @@ import asyncio
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -181,14 +181,22 @@ class ProtectedBroker:
 
     async def filled_stop(self, trade: Any) -> FilledStop | None:
         """The stop that sold this trade, if one did."""
+        return next(iter(await self._stop_sales(trade, {"filled"})), None)
+
+    async def stop_sales(self, trade: Any) -> list[FilledStop]:
+        """Every sale by this trade's stops, those cancelled half-way included."""
+        return await self._stop_sales(trade, _FINAL)
+
+    async def _stop_sales(self, trade: Any, statuses: Collection[str]) -> list[FilledStop]:
+        sales = []
         for order in await self._broker.list_orders(status="closed", symbols=[trade.symbol]):
-            if _trade_id(order) != trade.id or str(order.get("status")).lower() != "filled":
+            if _trade_id(order) != trade.id or str(order.get("status")).lower() not in statuses:
                 continue
             price = to_float(order.get("filled_avg_price"))
             quantity = to_float(order.get("filled_qty"))
             if price and quantity:
-                return FilledStop(trade.id, str(order["id"]), price, quantity)
-        return None
+                sales.append(FilledStop(trade.id, str(order["id"]), price, quantity))
+        return sales
 
     async def sync(self, trades: Sequence[Any]) -> SyncResult:
         """Make the resting stops match ``trades``; report those that filled."""

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.agent.desk import Desk
 from halal_trader.agent.reins import Refused
 from halal_trader.core.halt import set_halt
+from halal_trader.data.alpaca_market import Split
 from halal_trader.market_hours import today_eastern
 from tests.agent._support import FakeAlpaca, desk, market, order, orders
 
@@ -226,3 +230,102 @@ async def test_nothing_is_traded_while_the_market_is_closed(engine: AsyncEngine)
         await d.buy(order("BBB"), session_id=None)
     with pytest.raises(Refused, match="closed"):
         await d.close("AAA", kind="risk", reason="r", session_id=None)
+
+
+async def test_a_stop_cancelled_half_way_is_booked_for_what_it_sold(engine: AsyncEngine) -> None:
+    await market(engine)
+    alpaca = FakeAlpaca()
+    d = desk(engine, alpaca)
+    await d.buy(order(), session_id=None)
+    await d.tick()
+    [stop] = alpaca.resting()
+    alpaca._fill(stop, 60.0, 92.0)  # still working when the agent sells
+
+    await d.close("AAA", kind="thesis_broken", reason="it fell", session_id=None)
+    await d.tick()
+    await d.tick()
+
+    assert await d.positions() == [] and d.drift == [] and alpaca.held["AAA"] == 0
+    sales = [o for o in await orders(engine) if o.side == "sell"]
+    assert sorted(s.filled_quantity for s in sales) == [40.0, 60.0]
+
+
+async def test_a_crash_between_the_fill_and_the_record_loses_no_shares(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await market(engine)
+    alpaca = FakeAlpaca()
+    d = desk(engine, alpaca)
+    monkeypatch.setattr(d, "_book_buy", AsyncMock(side_effect=RuntimeError("killed")))
+    with pytest.raises(RuntimeError):
+        await d.buy(order(), session_id=None)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE agent_orders SET submitted_at = submitted_at - interval '5 minutes'")
+        )
+
+    restarted = desk(engine, alpaca)
+    await restarted.tick()
+
+    assert [p.quantity for p in await restarted.positions()] == [alpaca.held["AAA"]]
+    assert restarted.drift == []
+
+
+async def _held_since_yesterday(engine: AsyncEngine, alpaca: FakeAlpaca, splits: Any) -> Desk:
+    d = desk(engine, alpaca)
+    await d.buy(order(target_price=120.0), session_id=None)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE agent_positions SET opened_at = opened_at - interval '2 days'")
+        )
+    d._splits = splits
+    return d
+
+
+async def test_a_split_restates_the_holding_instead_of_selling_it(engine: AsyncEngine) -> None:
+    await market(engine)
+    alpaca = FakeAlpaca()
+    splits = AsyncMock(return_value=[Split("AAA", today_eastern(), 4.0)])
+    d = await _held_since_yesterday(engine, alpaca, splits)
+    alpaca.held["AAA"] *= 4
+    alpaca.prices["AAA"] = 25.0
+
+    await d.tick()
+    d._splits_seen = None  # a restart asks again
+    await d.tick()
+
+    [p] = await d.positions()
+    assert (p.quantity, p.entry_price, p.stop_loss) == (400.0, 25.0, 23.0)
+    assert d.drift == []
+    assert [o["stop_price"] for o in alpaca.resting()] == ["23.0"]
+    async with engine.connect() as conn:
+        assert (await conn.execute(text("SELECT level FROM agent_watches"))).scalar() == 30.0
+
+
+async def test_a_split_like_fall_is_not_sold_while_splits_are_unknown(
+    engine: AsyncEngine,
+) -> None:
+    await market(engine)
+    alpaca = FakeAlpaca()
+    d = await _held_since_yesterday(engine, alpaca, AsyncMock(side_effect=OSError("down")))
+    alpaca.prices["AAA"] = 25.0
+    await d.tick()
+    assert len(await d.positions()) == 1
+    alpaca.prices["AAA"] = 90.0  # an ordinary fall through the stop is still sold
+    await d.tick()
+    assert await d.positions() == []
+
+
+async def test_a_stop_the_broker_keeps_refusing_is_reported(engine: AsyncEngine) -> None:
+    await market(engine)
+    alpaca = FakeAlpaca()
+    alpaca.place_stop_order = AsyncMock(return_value={"error": "no"})  # type: ignore[method-assign]
+    told = AsyncMock()
+    d = desk(engine, alpaca)
+    await d.buy(order(), session_id=None)
+    d._tell = told
+    for _ in range(3):
+        await d.tick()
+    told.assert_not_awaited()
+    await d.tick()
+    assert told.await_args.args[0] == "agent.stop.unprotected"

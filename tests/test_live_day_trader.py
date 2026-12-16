@@ -101,6 +101,7 @@ def _executor(*, fractional: bool, equity: float, price: float) -> tuple[TradeEx
     )
     repo = MagicMock()
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
     repo.get_recently_closed = AsyncMock(return_value=[])
     repo.get_recent_sells = AsyncMock(return_value=[])
     return (

@@ -428,6 +428,8 @@ class AlpacaMCPClient:
         quantity: float,
         order_type: str = "market",
         time_in_force: str = "day",
+        *,
+        client_order_id: str | None = None,
     ) -> Any:
         # Upstream Alpaca MCP changes this round:
         # * ``quantity`` → ``qty`` (matches Alpaca's REST naming)
@@ -441,16 +443,16 @@ class AlpacaMCPClient:
             qty_str = str(int(quantity))
         else:
             qty_str = repr(float(quantity))
-        return await self.call_tool(
-            "place_stock_order",
-            {
-                "symbol": symbol,
-                "side": side,
-                "qty": qty_str,
-                "type": order_type,
-                "time_in_force": time_in_force,
-            },
-        )
+        order = {
+            "symbol": symbol,
+            "side": side,
+            "qty": qty_str,
+            "type": order_type,
+            "time_in_force": time_in_force,
+        }
+        if client_order_id is not None:
+            order["client_order_id"] = client_order_id
+        return await self.call_tool("place_stock_order", order)
 
     async def place_stop_order(
         self, symbol: str, quantity: float, stop_price: float, *, client_order_id: str
@@ -494,6 +496,26 @@ class AlpacaMCPClient:
         if isinstance(result, dict):
             return result
         return {}
+
+    async def get_order_by_client_id(self, client_order_id: str) -> dict[str, Any] | None:
+        """The order sent under our own id; None when Alpaca never got it.
+
+        Any other failure raises: read as "never got it", it would drop an order
+        that was placed.
+        """
+        try:
+            found = await self.call_tool(
+                "get_order_by_client_id",
+                {"client_order_id": client_order_id},
+                raise_on_error=True,
+            )
+        except MCPToolError as exc:
+            if "HTTP error 404" in str(exc):
+                return None
+            raise
+        if isinstance(found, dict) and found.get("id"):
+            return found
+        raise MCPToolError(f"get_order_by_client_id: unexpected answer {str(found)[:200]}")
 
     async def cancel_order(self, symbol: str, order_id: str) -> dict[str, Any]:
         """Cancel a single open order by id.

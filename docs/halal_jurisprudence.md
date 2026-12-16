@@ -127,10 +127,10 @@ accounts receivable separately at most 49% (Section 6).
 stricter of AAOIFI and S&P Shariah on every axis (Section 6):
 
 ```python
-DEBT_LIMIT = 0.30           # interest-bearing debt / market cap
-CASH_LIMIT = 0.30           # cash + interest-bearing securities / market cap
+DEBT_LIMIT = 0.30  # interest-bearing debt / market cap
+CASH_LIMIT = 0.30  # cash + interest-bearing securities / market cap
 IMPURE_INCOME_LIMIT = 0.05  # impermissible income / revenue
-RECEIVABLES_LIMIT = 0.49    # accounts receivable / market cap (S&P)
+RECEIVABLES_LIMIT = 0.49  # accounts receivable / market cap (S&P)
 ```
 
 Anything that cannot be computed makes the verdict `doubtful`, which

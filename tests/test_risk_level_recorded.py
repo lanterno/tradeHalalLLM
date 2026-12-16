@@ -42,6 +42,7 @@ def _executor(place_order_return: object) -> tuple[TradeExecutor, MagicMock]:
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
     executor = TradeExecutor(
         broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
     )
@@ -56,7 +57,10 @@ def _buy() -> TradeDecision:
 
 @pytest.mark.parametrize(
     ("response", "status"),
-    [({"id": "ord-1", "status": "filled"}, "filled"), ("broker said no", "rejected")],
+    [
+        ({"id": "ord-1", "status": "filled"}, "filled"),
+        ({"error": {"http_status": 403, "message": "no"}}, "rejected"),
+    ],
 )
 async def test_a_buy_row_carries_the_level_filled_or_refused(response, status) -> None:
     executor, repo = _executor(response)
@@ -64,8 +68,8 @@ async def test_a_buy_row_carries_the_level_filled_or_refused(response, status) -
 
     await executor._execute_buy(_buy(), positions=[])
 
-    kwargs = repo.record_trade.await_args.kwargs
-    assert (kwargs["status"], kwargs["risk_level"]) == (status, 2)
+    assert repo.record_trade.await_args.kwargs["risk_level"] == 2
+    assert repo.settle_trade.await_args.kwargs["status"] == status
 
 
 async def test_a_buy_before_any_cycle_has_no_level() -> None:

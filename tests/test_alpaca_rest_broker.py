@@ -167,6 +167,25 @@ async def test_a_timed_out_order_that_never_landed_is_resubmitted_once_same_id()
     assert posts[0]["client_order_id"] == posts[1]["client_order_id"]
 
 
+async def test_a_duplicate_refused_after_a_timeout_is_the_first_one_landing_late() -> None:
+    """Returned as a refusal, it left bought shares without a record."""
+    posts: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posts.append(json.loads(request.content))
+            if len(posts) == 1:
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(422, json={"message": "client_order_id must be unique"})
+        if len(posts) == 1:
+            return httpx.Response(404, json={"message": "order not found"})
+        return httpx.Response(200, json=_order(posts[0]))
+
+    result = await _broker(handler).place_order("AMD", "buy", 8)
+
+    assert len(posts) == 2 and result["id"] == "o-1"
+
+
 async def test_an_order_refusal_comes_back_in_the_shape_the_monitor_reads() -> None:
     """Not retried, not raised: the monitor's wash-trade recovery parses it."""
     from halal_trader.trading.executor import extract_order_id

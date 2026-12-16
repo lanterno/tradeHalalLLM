@@ -55,6 +55,13 @@ class DailyBar:
 
 
 @dataclass(frozen=True, slots=True)
+class Split:
+    symbol: str
+    ex_date: date
+    ratio: float  # new shares for each old one: 4.0 for 4:1, 0.1 for a 1:10 reverse
+
+
+@dataclass(frozen=True, slots=True)
 class Asset:
     symbol: str
     name: str
@@ -269,6 +276,27 @@ class AlpacaMarketData:
                     break
                 params["page_token"] = token
         return out
+
+    async def splits(self, symbols: Iterable[str], *, start: date, end: date) -> list[Split]:
+        """Splits (ex-date in [start, end]): new shares for each old one."""
+        params: dict[str, Any] = {
+            "symbols": ",".join(sorted({s.upper() for s in symbols})),
+            "types": "forward_split,reverse_split",
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "limit": 1000,
+        }
+        payload = await self._get(f"{DATA_URL}/v1/corporate-actions", params)
+        found = payload.get("corporate_actions") or {}
+        return [
+            Split(
+                symbol=str(a["symbol"]).upper(),
+                ex_date=date.fromisoformat(a["ex_date"]),
+                ratio=float(a["new_rate"]) / float(a["old_rate"]),
+            )
+            for kind in ("forward_splits", "reverse_splits")
+            for a in found.get(kind) or []
+        ]
 
     async def assets(self) -> list[Asset]:
         """Every active US equity Alpaca lists (stocks and ETFs)."""

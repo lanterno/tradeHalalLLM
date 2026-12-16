@@ -121,6 +121,9 @@ def _trade(id: int = 1, symbol: str = "NVDA", qty: float = 10.0, **kw: Any) -> A
         "timestamp": None,
         "llm_reasoning": "",
         "high_water_price": None,
+        "status": "filled",
+        "submitted_at": None,
+        "order_id": "b1",
     }
     return SimpleNamespace(**{**values, **kw})
 

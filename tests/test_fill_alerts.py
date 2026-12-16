@@ -40,6 +40,7 @@ async def test_a_filled_buy_reports_its_fill_price_and_order_id() -> None:
     )
     repo = MagicMock()
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
     executor = TradeExecutor(broker, repo, max_position_pct=1.0, max_simultaneous_positions=5)
     decision = TradeDecision(
         action=TradeAction.BUY, symbol="NVDA", quantity=10, confidence=0.8, reasoning="t"

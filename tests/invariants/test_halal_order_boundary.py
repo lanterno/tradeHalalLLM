@@ -78,6 +78,7 @@ def _broker() -> MagicMock:
 def _executor(broker: MagicMock, screener: FakeScreener) -> TradeExecutor:
     repo = MagicMock()
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
     return TradeExecutor(
         broker,
         repo,

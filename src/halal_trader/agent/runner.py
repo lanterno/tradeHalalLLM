@@ -191,6 +191,7 @@ class Runner:
                 ProtectedBroker(self._account),
                 self._limits,
                 tell=self._tell,
+                splits=self._market.splits,
             ),
             create_agent_llm(settings),
             AGENT_SYSTEM,
@@ -215,10 +216,12 @@ class Runner:
             with contextlib.suppress(NotImplementedError, RuntimeError):
                 running.add_signal_handler(sig, self._stop.set)
         lock = await _take_lock(self._engine)
-        beats = asyncio.create_task(self._beat())
+        beats: asyncio.Task[None] | None = None
         spend.install(self._meter)
         try:
             await self._account.connect()
+            # Only now: a process that dies here at every start must look dead.
+            beats = asyncio.create_task(self._beat())
             await self._close_interrupted()
             while not self._stop.is_set():
                 if not await _holds_lock(lock):
@@ -226,11 +229,17 @@ class Runner:
                 await self.step()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._stop.wait(), self._limits.tick_seconds)
+        except Exception as exc:
+            # The alert cooldown dies with the process; the claim is in the database.
+            with contextlib.suppress(Exception):
+                if await claim_once(self._engine, f"agent.crashed:{now_eastern().date()}"):
+                    await self._alerts.notify("agent.crashed", f"the agent stopped: {exc!r}")
+            raise
         finally:
-            tasks = [s.task for s in self._seats if s.task is not None]
-            for task in (beats, *tasks):
+            tasks = [t for t in (beats, *(s.task for s in self._seats)) if t is not None]
+            for task in tasks:
                 task.cancel()
-            await asyncio.gather(beats, *tasks, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
             for closing in (
                 self._account.disconnect(),
                 self._market.aclose(),
@@ -305,7 +314,7 @@ class Runner:
             start_equity=float(start),
         )
         self._twin = Seat(
-            Desk(self._engine, AGENT_TWIN, broker, self._limits),
+            Desk(self._engine, AGENT_TWIN, broker, self._limits, splits=self._market.splits),
             create_agent_llm(self._settings),
             TWIN_SYSTEM,
             TWIN_PROMPT.version_id,

@@ -1,5 +1,5 @@
 """Executor must persist `status='rejected'` when the broker returns a
-malformed response (no order id).
+refusal (no order id), and leave an unclear answer open to be settled.
 
 Yesterday's outage: the Alpaca MCP server returned a Pydantic
 validation error STRING as the response payload. The old code's
@@ -8,12 +8,13 @@ extraction gave an empty string, then ``_confirm_fill`` returned
 ``status='pending'``, then ``record_trade`` persisted a phantom
 ``pending`` row with quantity=380. That row then re-appeared as 100%
 drift on every subsequent reconcile pass until the operator dug it
-out by hand. This test pins the fix: a malformed broker response now
-produces a ``rejected`` row.
+out by hand. A buy is now written as ``pending`` before it is sent and settled
+once its outcome is known (``trading/unsettled.py``).
 """
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -37,6 +38,7 @@ def _mid_session_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
     pinned = datetime(2026, 9, 30, 10, 30, tzinfo=market_hours.MARKET_TZ)
     monkeypatch.setattr(market_hours, "now_eastern", lambda: pinned)
+    monkeypatch.setattr("halal_trader.trading.executor._LOOKUP_EVERY_S", 0.0)
 
 
 def _account() -> Account:
@@ -60,6 +62,7 @@ def _broker(*, place_order_return: object) -> MagicMock:
     b.get_account_info = AsyncMock(return_value=_account())
     b.get_stock_snapshot = AsyncMock(return_value={"latest_trade": {"price": 200.0}})
     b.place_order = AsyncMock(return_value=place_order_return)
+    b.get_order_by_client_id = AsyncMock(return_value=None)
     return b
 
 
@@ -140,6 +143,7 @@ async def test_close_position_no_order_id_records_filled_when_position_gone():
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
     repo.record_trade = AsyncMock(return_value=200)
+    repo.settle_trade = AsyncMock()
 
     executor = TradeExecutor(
         broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
@@ -169,6 +173,7 @@ async def test_close_position_no_change_records_rejected():
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
     repo.record_trade = AsyncMock(return_value=201)
+    repo.settle_trade = AsyncMock()
 
     executor = TradeExecutor(
         broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
@@ -228,6 +233,7 @@ async def test_sell_fill_closes_open_buy_row():
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
     repo.record_trade = AsyncMock(return_value=300)
+    repo.settle_trade = AsyncMock()
     repo.close_open_trades_for_symbol = AsyncMock(return_value=1)
 
     executor = TradeExecutor(
@@ -281,6 +287,7 @@ async def test_close_all_records_synthetic_sell_for_each_symbol():
     )
     repo.close_open_trades_for_symbol = AsyncMock(return_value=2)
     repo.record_trade = AsyncMock(return_value=999)
+    repo.settle_trade = AsyncMock()
 
     executor = TradeExecutor(
         broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
@@ -410,6 +417,7 @@ async def test_close_all_skips_synthetic_sell_when_unpriceable():
     )
     repo.close_open_trades_for_symbol = AsyncMock(return_value=1)
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
 
     executor = TradeExecutor(
         broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
@@ -448,6 +456,7 @@ async def test_close_all_falls_back_to_entry_price_when_no_fill():
     )
     repo.close_open_trades_for_symbol = AsyncMock(return_value=1)
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
 
     executor = TradeExecutor(
         broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
@@ -503,6 +512,7 @@ async def test_close_all_holds_reactor_positions_overnight():
     )
     repo.close_open_trades_for_symbol = AsyncMock(return_value=1)
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
 
     executor = TradeExecutor(
         broker,
@@ -547,6 +557,7 @@ async def test_close_position_with_order_id_uses_confirm_fill_path():
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
     repo.record_trade = AsyncMock(return_value=202)
+    repo.settle_trade = AsyncMock()
 
     executor = TradeExecutor(
         broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
@@ -563,69 +574,97 @@ async def test_close_position_with_order_id_uses_confirm_fill_path():
 # ── integration: _execute_buy on malformed response ─────────────
 
 
-@pytest.mark.asyncio
-async def test_buy_with_string_response_records_rejected():
-    """The exact yesterday-bug shape: broker returns a non-dict string."""
-    broker = _broker(place_order_return="2 validation errors for place_stock_order …")
+def _buying(broker: MagicMock) -> tuple[TradeExecutor, MagicMock]:
     repo = MagicMock()
-    repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
+    repo.get_open_trades = AsyncMock(return_value=[])
     repo.record_trade = AsyncMock(return_value=99)
-
-    executor = TradeExecutor(
-        broker,
+    repo.settle_trade = AsyncMock()
+    return (
+        TradeExecutor(
+            broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
+        ),
         repo,
-        max_position_pct=1.0,
-        max_simultaneous_positions=10,
-        max_sector_pct=0,  # disable sector cap for this test
     )
+
+
+async def test_a_refused_buy_is_settled_as_rejected() -> None:
+    refusal = {"error": {"message": "API rejected the order", "http_status": 403}}
+    broker = _broker(place_order_return=refusal)
+    executor, repo = _buying(broker)
 
     result = await executor._execute_buy(_decision("AMZN", quantity=380), positions=[])
 
-    assert result["status"] == "rejected"
-    assert "validation" in result["reason"]
-    repo.record_trade.assert_awaited_once()
-    kwargs = repo.record_trade.await_args.kwargs
-    assert kwargs["status"] == "rejected"
-    assert kwargs["filled_quantity"] == 0.0
-    assert kwargs["order_id"] == ""
-    assert kwargs["symbol"] == "AMZN"
-    assert kwargs["quantity"] == 380
+    assert result["status"] == "rejected" and "403" in result["reason"]
+    row = repo.record_trade.await_args.kwargs
+    assert (row["status"], row["symbol"], row["quantity"]) == ("pending", "AMZN", 380)
+    assert repo.settle_trade.await_args.args == (99,)
+    assert repo.settle_trade.await_args.kwargs["status"] == "rejected"
+    broker.get_order_by_client_id.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_buy_with_dict_missing_id_records_rejected():
-    """Broker dict that lacks an `id` field → rejected, not pending."""
-    broker = _broker(place_order_return={"error": "rate limit", "code": 429})
-    repo = MagicMock()
-    repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
-    repo.record_trade = AsyncMock(return_value=100)
-
-    executor = TradeExecutor(
-        broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
-    )
-
-    result = await executor._execute_buy(_decision("NVDA", quantity=10), positions=[])
-    assert result["status"] == "rejected"
-    kwargs = repo.record_trade.await_args.kwargs
-    assert kwargs["status"] == "rejected"
-    assert kwargs["filled_quantity"] == 0.0
-
-
-@pytest.mark.asyncio
-async def test_buy_with_none_response_records_rejected():
-    """Broker returns None → still safe, recorded as rejected."""
-    broker = _broker(place_order_return=None)
-    repo = MagicMock()
-    repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
-    repo.record_trade = AsyncMock(return_value=101)
-
-    executor = TradeExecutor(
-        broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
-    )
+@pytest.mark.parametrize(
+    "answer",
+    ["2 validation errors for place_stock_order …", {"error": "rate limit", "code": 429}, None],
+)
+async def test_an_unclear_answer_leaves_the_buy_for_the_monitor_to_settle(answer: object) -> None:
+    """No order id and no refusal: the order may exist, so the row stays open."""
+    executor, repo = _buying(_broker(place_order_return=answer))
 
     result = await executor._execute_buy(_decision(), positions=[])
-    assert result["status"] == "rejected"
+
+    assert result["status"] == "pending"
     repo.record_trade.assert_awaited_once()
+    repo.settle_trade.assert_not_awaited()
+
+
+async def test_a_buy_that_landed_although_its_reply_was_lost_is_found() -> None:
+    timed_out = {"error": {"message": "The order MAY have been placed.", "timeout": True}}
+    broker = _broker(place_order_return=timed_out)
+    broker.get_order_by_client_id = AsyncMock(side_effect=[None, {"id": "ord-7"}])
+    broker.get_order_by_id = AsyncMock(
+        return_value={"status": "filled", "filled_qty": "10", "filled_avg_price": "200"}
+    )
+    executor, repo = _buying(broker)
+
+    result = await executor._execute_buy(_decision("NVDA", quantity=10), positions=[])
+
+    sent_as = broker.place_order.await_args.kwargs["client_order_id"]
+    assert sent_as.startswith("buy-99-")
+    broker.get_order_by_client_id.assert_awaited_with(sent_as)
+    assert (result["status"], result["order_id"]) == ("filled", "ord-7")
+    assert repo.settle_trade.await_args.kwargs["filled_quantity"] == 10.0
+
+
+async def test_the_buy_is_recorded_before_it_is_sent() -> None:
+    """A deploy during the fill poll used to leave shares with no record and no stop."""
+    broker = _broker(place_order_return={"id": "x"})
+    executor, repo = _buying(broker)
+
+    async def killed(**_: object) -> None:
+        assert repo.record_trade.await_args.kwargs["stop_loss"] == 190.0
+        raise asyncio.CancelledError
+
+    broker.place_order = AsyncMock(side_effect=killed)
+    decision = _decision("NVDA", quantity=10)
+    decision.stop_loss = 190.0
+    with pytest.raises(asyncio.CancelledError):
+        await executor._execute_buy(decision, positions=[])
+    repo.record_trade.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("halted", "why"),
+    [(AsyncMock(return_value=True), "is on"), (AsyncMock(side_effect=OSError), "not be read")],
+)
+async def test_the_kill_switch_is_read_again_at_each_buy(halted: AsyncMock, why: str) -> None:
+    broker = _broker(place_order_return={"id": "x"})
+    executor, repo = _buying(broker)
+    executor._halted = halted
+
+    result = await executor._execute_buy(_decision(), positions=[])
+
+    assert result["status"] == "rejected" and why in result["reason"]
+    broker.place_order.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -644,6 +683,7 @@ async def test_buy_with_valid_response_unchanged_path():
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
     repo.record_trade = AsyncMock(return_value=42)
+    repo.settle_trade = AsyncMock()
 
     executor = TradeExecutor(
         broker, repo, max_position_pct=1.0, max_simultaneous_positions=10, max_sector_pct=0
@@ -651,7 +691,7 @@ async def test_buy_with_valid_response_unchanged_path():
 
     result = await executor._execute_buy(_decision("NVDA", quantity=10), positions=[])
     assert result["status"] == "filled"
-    kwargs = repo.record_trade.await_args.kwargs
+    kwargs = repo.settle_trade.await_args.kwargs
     assert kwargs["status"] == "filled"
     assert kwargs["filled_quantity"] == 10.0
 
@@ -665,6 +705,7 @@ async def test_buy_without_a_usable_price_places_nothing(snapshot: object):
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
     executor = TradeExecutor(
         broker, repo, max_position_pct=0.20, max_simultaneous_positions=10, max_sector_pct=0
     )
@@ -707,6 +748,7 @@ async def test_position_cap_counts_existing_holding():
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
     executor = TradeExecutor(
         broker, repo, max_position_pct=0.20, max_simultaneous_positions=10, max_sector_pct=0
     )
@@ -723,12 +765,12 @@ async def test_position_cap_counts_existing_holding():
 @pytest.mark.asyncio
 async def test_position_cap_allows_when_cumulative_under_limit():
     """Held $12k + new $6k (30@200) = 18% < 20% → the cap does NOT block it
-    (it proceeds and is rejected later for the malformed response, proving
-    the cap check passed)."""
-    broker = _broker(place_order_return="2 validation errors for place_stock_order …")
+    (it proceeds and the broker refuses it, proving the cap check passed)."""
+    broker = _broker(place_order_return={"error": {"status": 403}})
     repo = MagicMock()
     repo.get_open_trades = AsyncMock(return_value=[])  # the sell-side hold lockout reads it
     repo.record_trade = AsyncMock(return_value=1)
+    repo.settle_trade = AsyncMock()
     executor = TradeExecutor(
         broker, repo, max_position_pct=0.20, max_simultaneous_positions=10, max_sector_pct=0
     )

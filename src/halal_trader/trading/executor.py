@@ -1,7 +1,9 @@
 """Order execution logic — translates LLM decisions into broker orders."""
 
+import asyncio
 import logging
 import math
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,6 +14,7 @@ from halal_trader.db.repos import TradeRepo
 from halal_trader.domain.models import TradeAction, TradeDecision, TradingPlan
 from halal_trader.domain.ports import Broker, ComplianceScreener
 from halal_trader.domain.status import EntryType, TradeStatus
+from halal_trader.trading.unsettled import buy_order_id, status_of
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +35,14 @@ _FALLBACK_STOP_PCT = 0.05
 # Alpaca's smallest order for a fraction of a share, and the decimals kept of
 # one (it accepts nine; six is finer than a cent of anything in the universe).
 _MIN_FRACTIONAL_USD = 1.0
+# The smallest fraction worth buying: it must still be above Alpaca's minimum
+# when its stop sells it, or the position could not be left.
+_MIN_FRACTIONAL_BUY_USD = 1.25
+# An order whose reply was lost is looked for under our own id for this long.
+_LOOKUPS = 5
+_LOOKUP_EVERY_S = 2.0
 _QTY_STEPS = 1_000_000
+_SHARE_DUST = 1e-6  # less than this left is nothing left
 
 
 def _sanitize_long_risk_levels(
@@ -182,6 +192,7 @@ class TradeExecutor:
         reactor_trailing_stop_distance_pct: float = 0.08,
         screener: ComplianceScreener | None = None,
         fractional: bool = False,
+        halted: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self._max_position_pct = max_position_pct
         self._max_simultaneous_positions = max_simultaneous_positions
@@ -190,6 +201,9 @@ class TradeExecutor:
         # Buy fractions of a share (a small live account). Off, a buy is whole
         # shares, as the paper record was made.
         self._fractional = fractional
+        # The kill-switch, read again at each buy: the cycle reads it once at its
+        # start, and a plan takes minutes to carry out. An unreadable one refuses.
+        self._halted = halted
         # The halal gate at the order boundary. Every BUY -- LLM cycle and
         # news reactor alike -- passes _execute_buy, which refuses a symbol the
         # screener does not hold as halal, failing CLOSED when the screen can't
@@ -321,7 +335,7 @@ class TradeExecutor:
             account.portfolio_value * self._max_position_pct * self._reactor_entry_size_fraction
         )
         shares = self._buy_quantity(target_notional / price)
-        if shares <= 0 or (self._fractional and shares * price < _MIN_FRACTIONAL_USD):
+        if shares <= 0 or (self._fractional and shares * price < _MIN_FRACTIONAL_BUY_USD):
             return {
                 "symbol": symbol,
                 "action": "buy",
@@ -474,6 +488,13 @@ class TradeExecutor:
         # news-reactor entry from a scheduled-cycle one. None for
         # ordinary cycle buys.
         entry_type = kwargs.get("entry_type")
+        if self._halted is not None and (why := await self._check_halted()):
+            return {
+                "symbol": decision.symbol,
+                "action": "buy",
+                "status": "rejected",
+                "reason": why,
+            }
         halal_reject = await self._check_halal(decision.symbol)
         if halal_reject is not None:
             return {
@@ -521,7 +542,7 @@ class TradeExecutor:
             return {"symbol": decision.symbol, "action": "buy", "status": "rejected", "reason": msg}
         decision.quantity = self._buy_quantity(decision.quantity)
         estimated_cost = estimated_price * decision.quantity
-        smallest = _MIN_FRACTIONAL_USD if self._fractional else estimated_price
+        smallest = _MIN_FRACTIONAL_BUY_USD if self._fractional else estimated_price
         if decision.quantity <= 0 or estimated_cost < smallest:
             msg = (
                 f"Order for {decision.symbol} is below the smallest the account can place: "
@@ -574,55 +595,67 @@ class TradeExecutor:
                 "reason": sector_reject,
             }
 
+        # Guard against nonsensical LLM risk levels (stop >= entry / target <=
+        # entry) that would instant-stop the position; checked again at the fill.
+        wanted_levels = (
+            getattr(decision, "stop_loss", None),
+            getattr(decision, "target_price", None),
+        )
+        safe_stop, safe_target = _sanitize_long_risk_levels(
+            decision.symbol, estimated_price, *wanted_levels
+        )
+        submitted_at = datetime.now(UTC)
         try:
-            submitted_at = datetime.now(UTC)
-            order_result = await self._broker.place_order(
+            # Written before it is sent: whatever happens next, the monitor has a
+            # row to protect and unsettled.py an order to ask about.
+            trade_id = await self._repo.record_trade(
                 symbol=decision.symbol,
                 side="buy",
                 quantity=decision.quantity,
-                order_type="market",
-                time_in_force="day",
+                price=estimated_price,
+                order_id="",
+                status=TradeStatus.PENDING.value,
+                llm_reasoning=decision.reasoning,
+                submitted_at=submitted_at,
+                entry_type=entry_type,
+                stop_loss=safe_stop,
+                target_price=safe_target,
+                risk_level=self.risk_level,
+            )
+            order_result, lost = await self._place_buy(
+                decision.symbol, decision.quantity, buy_order_id(trade_id, submitted_at)
             )
             order_id = extract_order_id(order_result)
-            # The broker call "succeeded" (no exception) but returned a
-            # malformed payload — almost certainly a validation error
-            # string from upstream. Persist as rejected with a synthetic
-            # reason so the reconciler ignores the row instead of
-            # carrying it as a phantom position.
             if not order_id:
+                status = TradeStatus.PENDING.value if lost else TradeStatus.REJECTED.value
                 broker_msg = str(order_result)[:300] if order_result is not None else "no response"
                 logger.error(
-                    "BUY order rejected by broker (no order id): %s — %s",
+                    "BUY order %s (no order id): %s — %s",
+                    "not confirmed" if lost else "rejected by broker",
                     decision.symbol,
                     broker_msg,
                     extra={
                         "event": events.TRADE_BUY_PLACED,
                         "symbol": decision.symbol,
                         "order_id": "",
-                        "status": TradeStatus.REJECTED.value,
+                        "status": status,
                         "filled_quantity": 0.0,
                         "filled_price": None,
                     },
                 )
-                trade_id = await self._repo.record_trade(
-                    symbol=decision.symbol,
-                    side="buy",
-                    quantity=decision.quantity,
-                    price=estimated_price,
-                    order_id="",
-                    status=TradeStatus.REJECTED.value,
-                    llm_reasoning=decision.reasoning,
-                    submitted_at=submitted_at,
-                    filled_at=None,
-                    filled_price=None,
-                    filled_quantity=0.0,
-                    entry_type=entry_type,
-                    risk_level=self.risk_level,
-                )
+                if not lost:
+                    await self._repo.settle_trade(
+                        trade_id,
+                        status=status,
+                        order_id="",
+                        filled_at=None,
+                        filled_price=None,
+                        filled_quantity=0.0,
+                    )
                 return {
                     "symbol": decision.symbol,
                     "action": "buy",
-                    "status": TradeStatus.REJECTED.value,
+                    "status": status,
                     "reason": broker_msg,
                     "order": order_result,
                     "trade_id": trade_id,
@@ -647,36 +680,21 @@ class TradeExecutor:
                 },
             )
 
-            # Guard against nonsensical LLM risk levels (stop >= entry /
-            # target <= entry) that would instant-stop the position.
-            safe_stop, safe_target = _sanitize_long_risk_levels(
-                decision.symbol,
-                fill.filled_price or estimated_price,
-                getattr(decision, "stop_loss", None),
-                getattr(decision, "target_price", None),
-            )
-
-            trade_id = await self._repo.record_trade(
-                symbol=decision.symbol,
-                side="buy",
-                quantity=decision.quantity,
-                price=fill.filled_price or estimated_price,
+            await self._repo.settle_trade(
+                trade_id,
+                status=status_of(fill),
                 order_id=order_id,
-                status=fill.status,
-                llm_reasoning=decision.reasoning,
-                submitted_at=fill.submitted_at,
                 filled_at=fill.filled_at,
                 filled_price=fill.filled_price,
                 filled_quantity=fill.filled_quantity,
+                risk_levels=_sanitize_long_risk_levels(
+                    decision.symbol, fill.filled_price or estimated_price, *wanted_levels
+                ),
                 paper_slippage_pct=_compute_slippage_pct(
                     side="buy",
                     estimated_price=estimated_price,
                     filled_price=fill.filled_price,
                 ),
-                entry_type=entry_type,
-                stop_loss=safe_stop,
-                target_price=safe_target,
-                risk_level=self.risk_level,
             )
 
             return {
@@ -700,6 +718,43 @@ class TradeExecutor:
                 "status": "error",
                 "reason": str(e),
             }
+
+    async def _check_halted(self) -> str | None:
+        assert self._halted is not None
+        try:
+            return "the kill-switch is on: no buys" if await self._halted() else None
+        except Exception as exc:  # noqa: BLE001 -- not known to be off: no buy
+            return f"the kill-switch could not be read: {exc!r}"
+
+    async def _place_buy(self, symbol: str, quantity: float, own_id: str) -> tuple[Any, bool]:
+        """Send the buy: the broker's answer, and whether the order may yet exist.
+
+        An answer without an order id is either a refusal or a lost reply. Only
+        the second is worth waiting for, and only Alpaca can tell them apart.
+        """
+        answer = await self._broker.place_order(
+            symbol=symbol,
+            side="buy",
+            quantity=quantity,
+            order_type="market",
+            time_in_force="day",
+            client_order_id=own_id,
+        )
+        if extract_order_id(answer):
+            return answer, False
+        error = answer.get("error") if isinstance(answer, dict) else None
+        if isinstance(error, dict) and (error.get("status") or error.get("http_status")):
+            return answer, False  # Alpaca itself refused it
+        for attempt in range(_LOOKUPS):
+            if attempt:
+                await asyncio.sleep(_LOOKUP_EVERY_S)
+            try:
+                if landed := await self._broker.get_order_by_client_id(own_id):
+                    logger.warning("BUY %s landed although its reply was lost", symbol)
+                    return landed, False
+            except Exception as exc:  # noqa: BLE001 -- asked again
+                logger.warning("BUY %s: could not ask what became of it: %r", symbol, exc)
+        return answer, True
 
     def _buy_quantity(self, quantity: float) -> float:
         """``quantity`` as this account can buy it, never rounded up."""
@@ -730,6 +785,7 @@ class TradeExecutor:
             # meaningful ``filled_quantity`` and the underlying BUY would
             # stay perpetually "open" in the DB → reconciler drift.
             pre_close_qty = 0.0
+            keeps = False  # a sized sell that leaves shares held
             if is_close_position:
                 pre_close_qty = await self._fetch_position_qty(decision.symbol)
                 if pre_close_qty <= 0:
@@ -776,6 +832,7 @@ class TradeExecutor:
                         held_qty,
                     )
                 decision.quantity = clamp.quantity
+                keeps = held_qty - clamp.quantity > _SHARE_DUST
                 result = await self._broker.place_order(
                     symbol=decision.symbol,
                     side="sell",
@@ -882,6 +939,10 @@ class TradeExecutor:
                             decision.symbol,
                             float(fill.filled_price),
                             "llm_sell" if not is_close_position else "llm_close_position",
+                            # What stays held keeps its open trade, and so its stop.
+                            float(fill.filled_quantity)
+                            if keeps or fill.status == "partially_filled"
+                            else None,
                         )
                         if closed_n:
                             logger.info(

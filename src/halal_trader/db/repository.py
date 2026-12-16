@@ -122,10 +122,35 @@ class Repository:
     async def close_trade(self, trade_id: int, exit_price: float, exit_reason: str) -> None:
         await self._trades.close_trade(trade_id, exit_price, exit_reason)
 
+    async def settle_trade(
+        self,
+        trade_id: int,
+        *,
+        status: str,
+        order_id: str,
+        filled_at: datetime | None,
+        filled_price: float | None,
+        filled_quantity: float,
+        risk_levels: tuple[float | None, float | None] | None = None,
+        paper_slippage_pct: float | None = None,
+    ) -> None:
+        await self._trades.settle_trade(
+            trade_id,
+            status=status,
+            order_id=order_id,
+            filled_at=filled_at,
+            filled_price=filled_price,
+            filled_quantity=filled_quantity,
+            risk_levels=risk_levels,
+            paper_slippage_pct=paper_slippage_pct,
+        )
+
     async def close_open_trades_for_symbol(
-        self, symbol: str, exit_price: float, exit_reason: str
+        self, symbol: str, exit_price: float, exit_reason: str, quantity: float | None = None
     ) -> int:
-        return await self._trades.close_open_trades_for_symbol(symbol, exit_price, exit_reason)
+        return await self._trades.close_open_trades_for_symbol(
+            symbol, exit_price, exit_reason, quantity
+        )
 
     async def update_stock_trade_stop_loss(
         self, trade_id: int, new_stop_loss: float, high_water: float | None = None
