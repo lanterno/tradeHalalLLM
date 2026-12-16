@@ -174,11 +174,13 @@ class LLMSettings(_Group):
     # The many small calls: headline scores and the shadow engine's theses.
     classifier_model: str = "claude-haiku-5-5"
     # Spend caps, always enforced (core/llm/spend.py): a daily total over every
-    # process on the key, and monthly pools: "live" (the bot and the shadow)
-    # and "research". Together they leave $10 of the operator's $100 a month
-    # (2026-12-15) as headroom.
+    # process on the key, and monthly pools: "live" (the bot and the shadow),
+    # "agent" and "research". Together they leave $10 of the operator's $100 a month
+    # (2026-12-15) as headroom. The agent's pool is its own, so a long session
+    # can never silence the day-trader.
     daily_usd_cap: float = 5.0
-    monthly_live_usd: float = 75.0
+    monthly_live_usd: float = 50.0
+    monthly_agent_usd: float = 25.0
     monthly_research_usd: float = 15.0
     claude: ClaudeSettings = Field(default_factory=ClaudeSettings)
     glm: GLMSettings = Field(default_factory=GLMSettings)
@@ -213,6 +215,49 @@ class CoreSettings(_Group):
     @property
     def enabled(self) -> bool:
         """The core trades whenever its own account's keys are set."""
+        return bool(self.alpaca_api_key and self.alpaca_secret_key)
+
+
+class AgentSettings(_Group):
+    """The trading agent (agent/): it looks with tools, and holds for days.
+
+    On its own Alpaca *paper* account. There is no live switch here: real money
+    comes after two weeks without faults, as its own change.
+    """
+
+    model_config = SettingsConfigDict(**_BASE_CONFIG, env_prefix="AGENT_")
+    ENV = frozenset({"alpaca_api_key", "alpaca_secret_key"})
+
+    alpaca_api_key: str = ""
+    alpaca_secret_key: str = ""
+
+    # When it sits down (US/Eastern): after the opening auction's noise, and
+    # with time left to act before the close. Plus what wakes it.
+    session_times: tuple[str, ...] = ("10:20", "14:50")
+    max_wakes_per_day: int = 2
+    effort: Literal["low", "medium", "high"] = "high"
+    max_turns: int = 30
+    session_usd_cap: float = 0.75
+    reply_timeout_seconds: int = 300
+    tick_seconds: float = 30.0
+
+    # The reins (agent/reins.py), as fractions of equity unless said otherwise.
+    max_position_pct: float = 0.15
+    risk_per_trade_pct: float = 0.01  # lost if the stop is hit
+    max_heat_pct: float = 0.05  # the same, over every open position
+    max_sector_pct: float = 0.45
+    max_positions: int = 8
+    max_buys_per_day: int = 3
+    min_stop_distance: float = 0.02  # of the price
+    max_stop_distance: float = 0.15
+    min_price: float = 5.0
+    min_dollar_volume: float = 10_000_000.0  # a day, 20-day average
+    daily_loss_limit: float = 0.02
+    max_drawdown_pct: float = 0.08
+    cash_buffer: float = 0.01
+
+    @property
+    def enabled(self) -> bool:
         return bool(self.alpaca_api_key and self.alpaca_secret_key)
 
 
@@ -343,6 +388,7 @@ class Settings(_Group):
     zakat: ZakatSettings = Field(default_factory=ZakatSettings)
     core: CoreSettings = Field(default_factory=CoreSettings)
     stocks: StockSettings = Field(default_factory=StockSettings)
+    agent: AgentSettings = Field(default_factory=AgentSettings)
     telegram: TelegramSettings = Field(default_factory=TelegramSettings)
     live_mode: LiveModeSettings = Field(default_factory=LiveModeSettings)
     log: LogSettings = Field(default_factory=LogSettings)

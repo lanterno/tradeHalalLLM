@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.config import LLMSettings
 from halal_trader.core.llm import spend
 from halal_trader.core.llm.spend import BudgetExhausted, SpendMeter
 
@@ -154,11 +155,17 @@ async def test_monthly_pools_keep_research_and_live_apart(engine: AsyncEngine) -
 
 
 def test_each_consumer_gets_its_pools_budget() -> None:
-    caps = {"live_usd": 25.0, "research_usd": 15.0}
-    assert spend.monthly_cap_for("stock", **caps) == 25.0
-    assert spend.monthly_cap_for("shadow", **caps) == 25.0
-    assert spend.monthly_cap_for("research", **caps) == 15.0
-    assert spend.monthly_cap_for("other", **caps) == 0.0
+    llm = LLMSettings(monthly_live_usd=50.0, monthly_agent_usd=25.0, monthly_research_usd=15.0)
+    assert spend.monthly_cap_for("stock", llm) == 50.0
+    assert spend.monthly_cap_for("shadow", llm) == 50.0
+    assert spend.monthly_cap_for("agent", llm) == 25.0
+    assert spend.monthly_cap_for("research", llm) == 15.0
+    assert spend.monthly_cap_for("other", llm) == 0.0
+
+
+def test_the_pools_fit_inside_the_operators_hundred_dollars() -> None:
+    llm = LLMSettings()
+    assert llm.monthly_live_usd + llm.monthly_agent_usd + llm.monthly_research_usd <= 100.0
 
 
 async def test_a_metered_block_charges_its_own_pool_and_leaves_the_process_meter(

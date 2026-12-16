@@ -13,7 +13,9 @@ from halal_trader.notifications.digest import build
 async def test_the_digest_covers_each_section_even_with_no_history(engine: AsyncEngine) -> None:
     settings = SimpleNamespace(
         zakat=SimpleNamespace(hawl_hijri="09-01"),
-        llm=SimpleNamespace(monthly_live_usd=25.0, monthly_research_usd=15.0),
+        llm=SimpleNamespace(
+            monthly_live_usd=25.0, monthly_agent_usd=25.0, monthly_research_usd=15.0
+        ),
         core=SimpleNamespace(paper=True),
     )
     message = await build(engine, settings, today=date(2026, 10, 9))
@@ -51,7 +53,9 @@ async def test_the_digest_says_how_each_exit_did(engine: AsyncEngine) -> None:
             )
     settings = SimpleNamespace(
         zakat=SimpleNamespace(hawl_hijri=""),
-        llm=SimpleNamespace(monthly_live_usd=25.0, monthly_research_usd=15.0),
+        llm=SimpleNamespace(
+            monthly_live_usd=25.0, monthly_agent_usd=25.0, monthly_research_usd=15.0
+        ),
         core=SimpleNamespace(paper=True),
     )
     message = await build(engine, settings, today=date(2026, 10, 9))
@@ -76,7 +80,9 @@ async def test_the_digest_says_how_the_day_trader_did_against_spy(engine: AsyncE
     )
     settings = SimpleNamespace(
         zakat=SimpleNamespace(hawl_hijri=""),
-        llm=SimpleNamespace(monthly_live_usd=25.0, monthly_research_usd=15.0),
+        llm=SimpleNamespace(
+            monthly_live_usd=25.0, monthly_agent_usd=25.0, monthly_research_usd=15.0
+        ),
         core=SimpleNamespace(paper=True),
     )
     message = await build(engine, settings, today=date(2026, 10, 16))
@@ -112,7 +118,9 @@ async def test_the_digest_says_how_many_buys_kept_the_plan(engine: AsyncEngine) 
     )
     settings = SimpleNamespace(
         zakat=SimpleNamespace(hawl_hijri=""),
-        llm=SimpleNamespace(monthly_live_usd=25.0, monthly_research_usd=15.0),
+        llm=SimpleNamespace(
+            monthly_live_usd=25.0, monthly_agent_usd=25.0, monthly_research_usd=15.0
+        ),
         core=SimpleNamespace(paper=True),
     )
     message = await build(engine, settings, today=date(2026, 10, 22))

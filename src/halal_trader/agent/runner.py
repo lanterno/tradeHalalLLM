@@ -1,0 +1,545 @@
+"""The agent's process: it keeps two books through the trading day.
+
+Every ``tick_seconds`` while the market is open, code settles orders, enforces
+stops and looks at the watches of both books. At the set times, or when a watch
+comes true, the model sits down with each. A session runs beside the ticks, so
+stops are enforced while it thinks.
+
+What ran is read from ``agent_sessions``, not remembered: a restart repeats
+nothing and skips nothing. Without its own account's keys the process stays up
+and does nothing, and says so in its heartbeat.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import html
+import logging
+import signal
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, time, timedelta
+from typing import Any, Final
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
+from sqlmodel import col, select
+
+from halal_trader.agent import briefing, loop
+from halal_trader.agent.act import Act
+from halal_trader.agent.desk import Desk
+from halal_trader.agent.look import Look
+from halal_trader.agent.panel import Panel, load_panel, newest_bar_day
+from halal_trader.agent.prompts import AGENT_PROMPT, AGENT_SYSTEM, TWIN_PROMPT, TWIN_SYSTEM
+from halal_trader.agent.sim import SimBroker
+from halal_trader.agent.toolbox import AgentTool
+from halal_trader.compliance.sec import SecClient
+from halal_trader.config import Settings
+from halal_trader.core.heartbeat import AGENT_PROCESS, beat, claim_once
+from halal_trader.core.llm import spend
+from halal_trader.core.llm.claude import ClaudeLLM
+from halal_trader.core.llm.factory import create_agent_llm
+from halal_trader.data.alpaca_market import AlpacaMarketData
+from halal_trader.db.models import AgentSession, AgentWatch
+from halal_trader.execution.alpaca_broker import AlpacaRestBroker
+from halal_trader.market_hours import (
+    effective_close_time,
+    is_market_open_local,
+    is_trading_day,
+    now_eastern,
+)
+from halal_trader.notifications.telegram import AlertSink, TelegramNotifier
+from halal_trader.portfolio.core_account import AGENT, AGENT_TWIN
+from halal_trader.trading.protective_stops import ProtectedBroker
+
+logger = logging.getLogger(__name__)
+
+# pg advisory-lock key for "one agent per database" (ASCII 'HALALAGT').
+_LOCK_KEY: Final = 0x48414C414C414754
+BEAT_EVERY_S: Final = 60.0
+LAST_START: Final = timedelta(minutes=10)  # before the close; later, a session cannot act
+RETRY_AFTER: Final = timedelta(minutes=5)  # a slot whose session failed is tried once more
+WAKE_GAP: Final = timedelta(minutes=15)  # between a session's end and a wake
+TICKS_BEFORE_ALERT: Final = 4  # failures in a row
+REHEARSAL: Final = "agent-rehearsal"
+
+
+def own_keys_problem(settings: Settings) -> str | None:
+    """Why the agent may not run, or None. It must never share another's account."""
+    agent = settings.agent
+    if not agent.enabled:
+        return "its Alpaca keys are not set"
+    if agent.alpaca_api_key in (settings.alpaca.api_key, settings.core.alpaca_api_key):
+        return "its Alpaca key is another strategy's"
+    return None
+
+
+@dataclass
+class Seat:
+    """One book and the model that sits at it."""
+
+    desk: Desk
+    llm: ClaudeLLM
+    system: str
+    prompt_version: str
+    look: Look | None  # None: the twin, which is given a page instead
+    waiting: list[str] = field(default_factory=list)  # came true since it last sat
+    task: asyncio.Task[Any] | None = None
+    failures: int = 0
+
+    @property
+    def book(self) -> str:
+        return self.desk.book
+
+    @property
+    def busy(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+
+class Panels:
+    """The newest panel, read again once a new day of bars is stored."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+        self._panel: Panel | None = None
+        self._lock = asyncio.Lock()
+
+    async def __call__(self) -> Panel:
+        async with self._lock:
+            if self._panel is None or self._panel.as_of != await newest_bar_day(self._engine):
+                self._panel = None  # two would not be needed, and each is 200 MB
+                panel = await load_panel(self._engine)
+                await asyncio.to_thread(panel.warm)
+                self._panel = panel
+            return self._panel
+
+
+async def sit(
+    engine: AsyncEngine, seat: Seat, panels: Panels, settings: Settings, *, kind: str, trigger: str
+) -> AgentSession:
+    """One session from its page to its end; a failure is the row's status."""
+    row = await loop.open_session(
+        engine,
+        book=seat.book,
+        kind=kind,
+        trigger=trigger,
+        model=seat.llm.model,
+        prompt_version=seat.prompt_version,
+    )
+    assert row.id is not None
+    try:
+        panel = await panels()
+        row.equity = (await seat.desk.state()).equity
+        page = await briefing.write(seat.desk, panel, why=_why(kind, trigger))
+        if seat.look is None:
+            held = {p.symbol for p in await seat.desk.positions()}
+            page += "\n\n" + briefing.page(panel, held)
+    except Exception as exc:  # noqa: BLE001 -- recorded as the session's failure
+        return await loop.fail(engine, row, exc)
+    tools: list[AgentTool] = [
+        *(seat.look.tools() if seat.look else []),
+        *Act(seat.desk, row.id).tools(),
+    ]
+    return await loop.run(
+        engine,
+        seat.llm,
+        row,
+        system=seat.system,
+        briefing=page,
+        tools=tools,
+        max_turns=settings.agent.max_turns,
+        usd_cap=settings.agent.session_usd_cap,
+    )
+
+
+def _why(kind: str, trigger: str) -> str:
+    if kind == "wake":
+        return f"something you asked to be woken for happened: {trigger}"
+    return f"it is your {trigger} session"
+
+
+def _came_true(w: AgentWatch) -> str:
+    level = f" ${w.level:,.2f}" if w.level is not None else ""
+    return f"{w.symbol} {w.kind}{level} ({w.note})"
+
+
+class Runner:
+    def __init__(self, engine: AsyncEngine, settings: Settings) -> None:
+        self._engine = engine
+        self._settings = settings
+        self._limits = settings.agent
+        self._notifier = TelegramNotifier(settings.telegram.bot_token, settings.telegram.chat_id)
+        self._alerts = AlertSink(self._notifier)
+        self._meter = spend.SpendMeter(
+            engine,
+            consumer="agent",
+            cap_usd=0.0,  # each session has its own cap; the month's holds them all
+            enforce=True,
+            alert=self._alerts.notify,
+            monthly_cap_usd=spend.monthly_cap_for("agent", settings.llm),
+        )
+        keys = (self._limits.alpaca_api_key, self._limits.alpaca_secret_key)
+        self._account = AlpacaRestBroker(*keys, paper=True)
+        self._market = AlpacaMarketData(*keys, paper=True)
+        user_agent = settings.edgar.user_agent
+        self._sec = SecClient(user_agent) if "@" in user_agent else None
+        self._panels = Panels(engine)
+        self._agent = Seat(
+            Desk(
+                engine,
+                AGENT,
+                ProtectedBroker(self._account),
+                self._limits,
+                tell=self._tell,
+            ),
+            create_agent_llm(settings),
+            AGENT_SYSTEM,
+            AGENT_PROMPT.version_id,
+            Look(
+                engine,
+                self._panels,
+                snapshots=self._account.get_stock_snapshot,
+                news=self._market,
+                filings=self._sec,
+                book=AGENT,
+            ),
+        )
+        self._twin: Seat | None = None  # its money is the agent's on the first day
+        self._stop = asyncio.Event()
+
+    # ── the process ───────────────────────────────────────────────
+
+    async def run(self) -> None:
+        running = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                running.add_signal_handler(sig, self._stop.set)
+        lock = await _take_lock(self._engine)
+        beats = asyncio.create_task(self._beat())
+        spend.install(self._meter)
+        try:
+            await self._account.connect()
+            await self._close_interrupted()
+            while not self._stop.is_set():
+                if not await _holds_lock(lock):
+                    raise RuntimeError("the agent's database lock was lost; docker restarts it")
+                await self.step()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stop.wait(), self._limits.tick_seconds)
+        finally:
+            tasks = [s.task for s in self._seats if s.task is not None]
+            for task in (beats, *tasks):
+                task.cancel()
+            await asyncio.gather(beats, *tasks, return_exceptions=True)
+            for closing in (
+                self._account.disconnect(),
+                self._market.aclose(),
+                self._notifier.close(),
+                *([self._sec.aclose()] if self._sec else []),
+            ):
+                with contextlib.suppress(Exception):
+                    await closing
+            with contextlib.suppress(Exception):
+                await lock.invalidate()  # ends the database session, and the lock with it
+
+    async def _beat(self) -> None:
+        while True:
+            busy = [s.book for s in self._seats if s.busy]
+            await beat(self._engine, AGENT_PROCESS, {"enabled": True, "in_session": busy})
+            await asyncio.sleep(BEAT_EVERY_S)
+
+    @property
+    def _seats(self) -> list[Seat]:
+        return [self._agent, *([self._twin] if self._twin else [])]
+
+    async def _close_interrupted(self) -> None:
+        """Sessions a restart cut off. Their orders are the desk's to settle."""
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE agent_sessions SET status = 'failed', finished_at = now(), "
+                    "error = 'interrupted by a restart' WHERE status = 'running'"
+                )
+            )
+
+    # ── one pass ──────────────────────────────────────────────────
+
+    async def step(self) -> None:
+        now = now_eastern()
+        if not is_trading_day(now.date()):
+            return
+        close = datetime.combine(now.date(), effective_close_time(now.date()), now.tzinfo)
+        if is_market_open_local():
+            await self._seat_twin()
+            for seat in self._seats:
+                await self._tick(seat)
+                await self._maybe_sit(seat, now, close)
+        elif close < now < close + timedelta(hours=3) and not any(s.busy for s in self._seats):
+            await self._end_day(now)
+
+    async def _seat_twin(self) -> None:
+        """Once the agent's book has opened its first day, with the same money."""
+        if self._twin is not None:
+            return
+        try:
+            await self._agent.desk.state()  # opens the agent's day
+            async with self._engine.connect() as conn:
+                start = (
+                    await conn.execute(
+                        text(
+                            "SELECT starting_equity FROM daily_pnl WHERE account = :a "
+                            "ORDER BY date LIMIT 1"
+                        ),
+                        {"a": AGENT},
+                    )
+                ).scalar()
+        except Exception as exc:  # noqa: BLE001 -- tried again next pass
+            logger.warning("the twin's book could not be opened yet: %r", exc)
+            return
+        if not start:
+            return
+        broker = SimBroker(
+            self._engine,
+            AGENT_TWIN,
+            self._account.get_stock_snapshot,
+            start_equity=float(start),
+        )
+        self._twin = Seat(
+            Desk(self._engine, AGENT_TWIN, broker, self._limits),
+            create_agent_llm(self._settings),
+            TWIN_SYSTEM,
+            TWIN_PROMPT.version_id,
+            None,
+        )
+
+    async def _tick(self, seat: Seat) -> None:
+        try:
+            await seat.desk.tick()
+            seat.waiting += [_came_true(w) for w in await seat.desk.due_watches()]
+            seat.failures = 0
+        except Exception as exc:
+            seat.failures += 1
+            logger.exception("%s: tick failed (%d in a row)", seat.book, seat.failures)
+            if seat.failures >= TICKS_BEFORE_ALERT:
+                await self._alerts.notify(
+                    "agent.tick_failed",
+                    f"{seat.book}: {seat.failures} passes in a row failed ({exc!r}). Stops "
+                    "already resting at Alpaca still hold.",
+                )
+
+    async def _maybe_sit(self, seat: Seat, now: datetime, close: datetime) -> None:
+        if seat.busy or now >= close - LAST_START:
+            return
+        try:
+            due = await self._due(seat, now)
+            if due is None:
+                return
+            await self._meter.check()
+        except spend.BudgetExhausted:
+            return  # the meter has alerted
+        except Exception as exc:  # noqa: BLE001 -- tried again next pass
+            logger.warning("%s: could not tell what is due: %r", seat.book, exc)
+            return
+        kind, trigger = due
+        seat.waiting.clear()
+        logger.info("%s: sitting down (%s: %s)", seat.book, kind, trigger)
+        seat.task = asyncio.create_task(self._sit(seat, kind, trigger))
+
+    async def _sit(self, seat: Seat, kind: str, trigger: str) -> None:
+        row = await sit(
+            self._engine, seat, self._panels, self._settings, kind=kind, trigger=trigger
+        )
+        logger.info(
+            "%s: session %s %s after %d turns, $%.2f",
+            seat.book,
+            row.id,
+            row.status,
+            row.turns,
+            row.cost_usd,
+        )
+        if row.status == "failed":
+            await self._alerts.notify(
+                "agent.session_failed", f"{seat.book} session {row.id} ({trigger}): {row.error}"
+            )
+
+    async def _due(self, seat: Seat, now: datetime) -> tuple[str, str] | None:
+        async with AsyncSession(self._engine) as session:
+            today = list(
+                (
+                    await session.execute(
+                        select(AgentSession)
+                        .where(AgentSession.book == seat.book)
+                        .where(AgentSession.day == now.date())
+                        .order_by(col(AgentSession.started_at))
+                    )
+                ).scalars()
+            )
+        # Only the latest slot: after a late start, one session covers both.
+        slots = [s for s in self._limits.session_times if time.fromisoformat(s) <= now.time()]
+        if slots:
+            tries = [r for r in today if r.kind == "scheduled" and r.trigger == max(slots)]
+            again = (
+                len(tries) == 1
+                and tries[0].status == "failed"
+                and now - tries[0].started_at >= RETRY_AFTER
+            )
+            if not tries or again:
+                return "scheduled", max(slots)
+        if not seat.waiting:
+            return None
+        ended = [r.finished_at for r in today if r.finished_at]
+        if ended and now - max(ended) < WAKE_GAP:
+            return None
+        woken = sum(r.kind == "wake" for r in today)
+        if woken >= self._limits.max_wakes_per_day or not await self._can_afford_a_wake(now):
+            seat.waiting.clear()  # the next session's page says it happened
+            return None
+        return "wake", "; ".join(seat.waiting)[:500]
+
+    async def _can_afford_a_wake(self, now: datetime) -> bool:
+        """Wakes must not eat the month's scheduled sessions: only while on pace."""
+        day = now.astimezone(UTC)
+        days = (day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        pace = self._settings.llm.monthly_agent_usd * day.day / days.day
+        spent = float(await self._meter.spent_this_month())
+        return spent <= pace + 2 * self._limits.session_usd_cap
+
+    # ── the end of the day, and what the operator is told ─────────
+
+    async def _end_day(self, now: datetime) -> None:
+        await self._seat_twin()
+        lines = []
+        for seat in self._seats:
+            try:
+                if await seat.desk.day_is_closed():
+                    continue
+                state = await seat.desk.state()  # opens a day this process slept through
+                await seat.desk.end_day()
+                held = ", ".join(h.symbol for h in state.held) or "nothing"
+                lines.append(
+                    f"{seat.book}: ${state.equity:,.2f} ({100 * state.day_change:+.2f}% today), "
+                    f"holds {held}"
+                )
+            except Exception as exc:
+                logger.exception("%s: the day was not closed", seat.book)
+                await self._alerts.notify("agent.end_day_failed", f"{seat.book}: {exc!r}")
+        if lines and await claim_once(self._engine, f"agent.day:{now.date().isoformat()}"):
+            await self._notifier.send(
+                "<b>The agent's day</b> (paper)\n" + html.escape("\n".join(lines))
+            )
+
+    async def _tell(self, kind: str, message: str) -> None:
+        if kind in ("agent.buy", "agent.sell"):  # never held back by the alert cooldown
+            await self._notifier.send(f"<b>Agent</b> (paper): {html.escape(message[:900])}")
+        else:
+            await self._alerts.notify(kind, message)
+
+
+# ── one agent per database ────────────────────────────────────────
+
+
+async def _take_lock(engine: AsyncEngine) -> AsyncConnection:
+    """A session-level advisory lock for the life of the process (AUTOCOMMIT: an
+    open transaction would hold back vacuum; see TradingBot._acquire_trading_lock)."""
+    conn = await (await engine.connect()).execution_options(isolation_level="AUTOCOMMIT")
+    got = (await conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _LOCK_KEY})).scalar()
+    if not got:
+        await conn.close()
+        raise RuntimeError("another agent holds the lock on this database")
+    return conn
+
+
+async def _holds_lock(conn: AsyncConnection) -> bool:
+    try:
+        return bool(
+            (
+                await conn.execute(
+                    text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
+                        "AND granted AND pid = pg_backend_pid() "
+                        "AND ((classid::bigint << 32) | objid::bigint) = :k)"
+                    ),
+                    {"k": _LOCK_KEY},
+                )
+            ).scalar()
+        )
+    except Exception as exc:  # noqa: BLE001 -- any failure means not proven held
+        logger.warning("agent lock check failed: %r", exc)
+        return False
+
+
+# ── entry points ──────────────────────────────────────────────────
+
+
+async def serve(engine: AsyncEngine, settings: Settings) -> None:
+    """The container's command."""
+    if problem := own_keys_problem(settings):
+        logger.warning("the agent is off: %s", problem)
+        stop = asyncio.Event()
+        running = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                running.add_signal_handler(sig, stop.set)
+        while not stop.is_set():
+            await beat(engine, AGENT_PROCESS, {"enabled": False, "why": problem})
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), BEAT_EVERY_S)
+        return
+    await Runner(engine, settings).run()
+
+
+async def rehearse(
+    engine: AsyncEngine, settings: Settings, *, twin: bool = False, equity: float = 100_000.0
+) -> AgentSession:
+    """One session on a book of its own with simulated fills, at any hour. It
+    calls the model and spends from the agent's monthly pool; it sends no order."""
+    meter = spend.SpendMeter(
+        engine,
+        consumer="agent",
+        cap_usd=0.0,
+        enforce=True,
+        monthly_cap_usd=spend.monthly_cap_for("agent", settings.llm),
+    )
+    keys = settings.agent if settings.agent.enabled else None
+    key, secret = (
+        (keys.alpaca_api_key, keys.alpaca_secret_key)
+        if keys
+        else (settings.alpaca.api_key, settings.alpaca.secret_key)
+    )
+    quotes = AlpacaRestBroker(key, secret)
+    market = AlpacaMarketData(key, secret)
+    user_agent = settings.edgar.user_agent
+    sec = SecClient(user_agent) if "@" in user_agent else None
+    panels = Panels(engine)
+    broker = SimBroker(engine, REHEARSAL, quotes.get_stock_snapshot, start_equity=equity)
+    seat = Seat(
+        Desk(engine, REHEARSAL, broker, settings.agent, is_open=lambda: True),
+        create_agent_llm(settings),
+        TWIN_SYSTEM if twin else AGENT_SYSTEM,
+        (TWIN_PROMPT if twin else AGENT_PROMPT).version_id,
+        None
+        if twin
+        else Look(
+            engine,
+            panels,
+            snapshots=quotes.get_stock_snapshot,
+            news=market,
+            filings=sec,
+            book=REHEARSAL,
+        ),
+    )
+    try:
+        with spend.metered(meter):
+            return await sit(
+                engine,
+                seat,
+                panels,
+                settings,
+                kind="manual",  # the model is not told: it would act differently
+                trigger=settings.agent.session_times[0],
+            )
+    finally:
+        await quotes.disconnect()
+        await market.aclose()
+        if sec is not None:
+            await sec.aclose()

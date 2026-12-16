@@ -45,6 +45,7 @@ PROCESSES: tuple[tuple[str, str, str], ...] = (
     (hb.STOCK_CYCLE, "Trading cycle", "every 15 min, 10:00 to the close"),
     (hb.MARKET_SNAPSHOT, "Market snapshot", "every minute, 09:00-17:00 ET on trading days"),
     (hb.SHADOW_PROCESS, "Shadow engine", "beats every 60 s · proposals only, never trades"),
+    (hb.AGENT_PROCESS, "Trading agent", "beats every 60 s · two sessions a day, paper"),
     (hb.WATCHDOG, "Watchdog", "every 5 min · alerts on Telegram"),
 )
 
@@ -248,6 +249,7 @@ async def _llm(engine: AsyncEngine, settings: Any, now: datetime) -> dict[str, A
     llm = settings.llm
     caps = {
         "live": (llm.daily_usd_cap, llm.monthly_live_usd),
+        "agent": (0.0, llm.monthly_agent_usd),
         "research": (0.0, llm.monthly_research_usd),
     }
     yesterday = today - timedelta(days=1)
@@ -563,6 +565,7 @@ def _config(settings: Any, *, core_enabled: bool) -> dict[str, Any]:
             ["Budget mode", "enforce: calls stop once a cap is spent; exits keep working"],
             ["Daily cap", f"${llm.daily_usd_cap:.2f} a day, live pool"],
             ["LLM_MONTHLY_LIVE_USD", f"${llm.monthly_live_usd:.2f} a month, stock bot + shadow"],
+            ["Agent's budget", f"${llm.monthly_agent_usd:.2f} a month, the agent and its twin"],
             ["LLM_MONTHLY_RESEARCH_USD", f"${llm.monthly_research_usd:.2f} a month, research"],
             [
                 "Watchdog",

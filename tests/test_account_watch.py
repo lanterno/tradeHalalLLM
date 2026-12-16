@@ -21,6 +21,7 @@ def _bot(core_keys: bool) -> TradingBot:
             paper=True,
             enabled=core_keys,
         ),
+        agent=SimpleNamespace(enabled=False),
     )
     bot._alerts = SimpleNamespace(notify=AsyncMock())
     return bot

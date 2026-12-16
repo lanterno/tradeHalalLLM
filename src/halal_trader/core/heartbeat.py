@@ -42,6 +42,7 @@ RESEARCH = "research.daily"  # the evening run: bars, weekly screen, forward boo
 CORE_TRADE = "core.trade"  # the core portfolio's 15:40 run finished (traded, held or refused)
 WEEKLY_DIGEST = "digest.weekly"  # Friday's Telegram summary went out
 SHADOW_PROCESS = "shadow.process"  # the halabot shadow engine's event loop is turning
+AGENT_PROCESS = "agent.process"  # the trading agent's run loop is turning (agent/runner.py)
 WATCHDOG = "web.watchdog"  # the web's watchdog ran; its detail is what it has alerted
 CORE_READINESS = "core.readiness"  # the evening's live-money gate verdict, in its detail
 # Written by the host's scripts (infra/server/backup.sh), not by a process here.
@@ -56,6 +57,7 @@ ALERT_MARKS = "alerts.sent"
 STALE_AFTER: dict[str, timedelta] = {
     STOCK_PROCESS: timedelta(minutes=3),  # beats every 60 s
     SHADOW_PROCESS: timedelta(minutes=3),  # beats every 60 s
+    AGENT_PROCESS: timedelta(minutes=5),  # beats every 60 s; loading its data may delay one
     STOCK_MONITOR: timedelta(minutes=5),  # ticks every 30 s
     STOCK_CYCLE: timedelta(minutes=45),  # every 15 min, market hours only
     MARKET_SNAPSHOT: timedelta(minutes=5),  # every minute, session hours only
@@ -339,6 +341,14 @@ def assess(
             )
         else:
             out[component] = Status("ok")
+
+    agent = beats.get(AGENT_PROCESS)
+    if agent is None:
+        out[AGENT_PROCESS] = Status("disabled", "the agent has never run here")
+    elif not (agent.detail or {}).get("enabled", True):
+        out[AGENT_PROCESS] = Status("disabled", str((agent.detail or {}).get("why") or "off"))
+    else:
+        out[AGENT_PROCESS] = _by_age(agent, AGENT_PROCESS, now, missing="missing")
 
     for name, b in beats.items():
         if name not in out and name != ALERT_MARKS:

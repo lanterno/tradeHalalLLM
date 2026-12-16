@@ -78,6 +78,7 @@ def test_the_live_account_has_its_own_name() -> None:
     settings = SimpleNamespace(
         alpaca=SimpleNamespace(api_key="k", secret_key="s", paper_trade=False),
         core=SimpleNamespace(enabled=False),
+        agent=SimpleNamespace(enabled=False),
     )
     (account,) = broker_accounts(settings)
     assert (account.name, account.paper) == ("live", False)

@@ -22,6 +22,7 @@ from typing import Any, Protocol
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.core.heartbeat import (
+    AGENT_PROCESS,
     CONTINUOUS,
     DAILY_JOBS,
     MARKET_SNAPSHOT,
@@ -37,11 +38,18 @@ from halal_trader.core.heartbeat import (
 
 logger = logging.getLogger(__name__)
 
-WATCHED: tuple[str, ...] = (*CONTINUOUS, STOCK_CYCLE, MARKET_SNAPSHOT, *DAILY_JOBS)
+WATCHED: tuple[str, ...] = (
+    *CONTINUOUS,
+    AGENT_PROCESS,
+    STOCK_CYCLE,
+    MARKET_SNAPSHOT,
+    *DAILY_JOBS,
+)
 
 _WHAT = {
     "stock.process": "The stock bot",
     "shadow.process": "The shadow engine",
+    "agent.process": "The trading agent",
     "stock.monitor": "The stop-loss / take-profit monitor",
     "stock.cycle": "The day-trader's cycle",
     "market.snapshot": "The per-minute market snapshot",

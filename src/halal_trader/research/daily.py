@@ -20,7 +20,7 @@ from halal_trader.config import Settings
 from halal_trader.data.alpaca_market import AlpacaMarketData
 from halal_trader.data.store import BENCHMARKS, stored_symbols
 from halal_trader.halal import strict
-from halal_trader.portfolio.core_account import CORE_PAPER, core_account, day_trader_account
+from halal_trader.portfolio.core_account import AGENT, CORE_PAPER, core_account, day_trader_account
 
 logger = logging.getLogger(__name__)
 
@@ -226,10 +226,12 @@ async def run_research(engine: AsyncEngine, settings: Settings, *, today: date) 
     return run
 
 
-def _core_ledgers(settings: Settings) -> list[str]:
-    """The core's accounts to purify and assess: paper always (its history
-    stays), live as well once the keys are live's (portfolio/core_account.py)."""
-    return list(dict.fromkeys([CORE_PAPER, core_account(settings.core.paper)]))
+def _other_ledgers(settings: Settings) -> list[str]:
+    """The accounts to purify and assess besides the day trader's: the core's
+    paper always (its history stays), its live one as well once the keys are
+    live's, and the agent's once it has one (portfolio/core_account.py)."""
+    agent = [AGENT] if settings.agent.enabled else []
+    return list(dict.fromkeys([CORE_PAPER, core_account(settings.core.paper), *agent]))
 
 
 async def _zakat(engine: AsyncEngine, settings: Settings, today: date) -> dict[str, float]:
@@ -258,7 +260,7 @@ async def _zakat(engine: AsyncEngine, settings: Settings, today: date) -> dict[s
     out: dict[str, float] = {}
     for account in [
         day_trader_account(settings.alpaca.paper_trade),
-        *_core_ledgers(settings),
+        *_other_ledgers(settings),
         *(f"book:{b}" for b in await book_names(engine)),
     ]:
         if account in done:
@@ -290,7 +292,7 @@ async def _purify(engine: AsyncEngine, settings: Settings, today: date) -> dict[
         await market.aclose()
     day_trader = day_trader_account(settings.alpaca.paper_trade)
     out = {day_trader: len(await accrue_day_trader(engine, through=today))}
-    for account in _core_ledgers(settings):
+    for account in _other_ledgers(settings):
         out[account] = len(await accrue_account(engine, account, through=today))
     for book in await book_names(engine):
         out[f"book:{book}"] = len(await accrue_book(engine, book, through=today))

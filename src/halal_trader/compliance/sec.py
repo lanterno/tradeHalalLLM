@@ -49,6 +49,7 @@ _MAX_WAIT_S = 120.0  # the longest single wait, whatever Retry-After says
 # wraps the SGML header in an HTML comment; the escaped form is matched too.
 _ACCEPTED = re.compile(r"(?:<|&lt;)ACCEPTANCE-DATETIME(?:>|&gt;)\s*(\d{14})")
 _ACCESSION = re.compile(r"(\d{10})-?(\d{2})-?(\d{6})")
+_DOCUMENT = re.compile(r"[\w-][\w.-]*\.(?:htm|html|txt)")
 
 
 class SecUnavailable(RuntimeError):
@@ -209,6 +210,27 @@ class SecClient:
     async def submissions(self, cik: int) -> dict[str, Any] | None:
         payload = await self._get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
         return payload if isinstance(payload, dict) else None
+
+    async def company_facts(self, cik: int) -> dict[str, Any]:
+        """Every XBRL value a company has reported, by taxonomy and concept ({} if none)."""
+        payload = await self._get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json")
+        return dict((payload or {}).get("facts") or {})
+
+    async def filing_documents(self, cik: int, accession: str) -> list[str]:
+        """The file names in a filing's archive folder ([] when it has none)."""
+        folder = accession_dashed(accession).replace("-", "")
+        payload = await self._get(
+            f"https://www.sec.gov/Archives/edgar/data/{cik}/{folder}/index.json"
+        )
+        items = ((payload or {}).get("directory") or {}).get("item") or []
+        return [str(i["name"]) for i in items if i.get("name")]
+
+    async def filing_document(self, cik: int, accession: str, name: str) -> str | None:
+        """One document of a filing, as HTML or text."""
+        if not _DOCUMENT.fullmatch(name):
+            raise ValueError(f"not a filing document name: {name!r}")
+        folder = accession_dashed(accession).replace("-", "")
+        return await self.text(f"https://www.sec.gov/Archives/edgar/data/{cik}/{folder}/{name}")
 
     async def companies(self) -> dict[str, Company]:
         """Ticker -> company, for every SEC registrant with a listed ticker.

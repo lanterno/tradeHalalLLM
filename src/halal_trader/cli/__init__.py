@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import click
 
+from halal_trader.cli import agent as agent_cmd
 from halal_trader.cli import books as books_cmd
 from halal_trader.cli import broker as broker_cmd
 from halal_trader.cli import compliance as compliance_cmd
@@ -77,6 +78,9 @@ events_cmd.events.add_command(events_h1_cmd.h1)  # `events h1`: the pre-register
 
 # ── The strict-halal core portfolio's own account ─────────────────
 cli.add_command(core_cmd.core)
+
+# ── The trading agent, on its own paper account ───────────────────
+cli.add_command(agent_cmd.agent)
 
 # ── Purification of impermissible income, and zakat ─────────────
 cli.add_command(purify_cmd.purify)

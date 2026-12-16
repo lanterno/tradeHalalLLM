@@ -22,7 +22,7 @@ just typecheck          # mypy strict over all of src/
 just precommit          # every pre-commit hook over every tracked file
 
 # The deployed fleet (the Hetzner server `halabot`; docs/DEPLOY.md)
-just up                 # postgres + migrate + stocks + shadow + web, in docker
+just up                 # postgres + migrate + stocks + shadow + agent + web, in docker
 just down / build / rebuild / health / backup <dir> / docker-status
 just docker-logs [svc]  # follow one service (default trader-stocks)
 
@@ -32,6 +32,7 @@ halal-trader resume / halt-status   # resume also resets the day trader's drawdo
 halal-trader risk status | set N --reason "..."   # the day trader's risk meter (records only, until HAL-14)
 halal-trader db migrate | current | stamp head | revision -m "..."
 halal-trader recommend [--show|--scorecard]   # advisory daily pick, never trades
+halal-trader agent status | show [id] | rehearse | resume <book>   # the trading agent (paper)
 halabot backtest ... / halabot ab-report      # shadow engine research tools
 ```
 
@@ -45,7 +46,9 @@ Dashboard frontend: `cd dashboard && npm install && npm run build` (served from 
 
 Authoritative diagrams: `docs/ARCHITECTURE.md` (where it and the code differ, trust the code).
 
-**One live bot, one shadow engine, one dashboard; three containers, one database.** `trading/scheduler.py:TradingBot` (APScheduler cron, 15-min cycles in market hours) drives `TradingCycleService` → `TradingStrategy` (one LLM tool call) → `TradeExecutor` (Alpaca via the MCP stdio subprocess). Between cycles, `StockPositionMonitor` enforces SL/TP and trailing stops every 30 s, and `StockNewsEventReactor` scores news for half-size "fast in" momentum entries, **in shadow since 2026-10-09** (`stocks.reactor_places_orders = False`: every gate runs, nothing is placed, each decision lands in `reactor_decisions`) until a rebuilt version passes its pre-registered test. `src/halabot` runs alongside as `halabot shadow` and only logs proposals. The web (`web/app.py`) is a separate process: **the database is the only contract between them**. In-process state (`RuntimeView`, `EventBus`) does not reach the web.
+**One live bot, one trading agent on paper, one shadow engine, one dashboard; four containers, one database.** `trading/scheduler.py:TradingBot` (APScheduler cron, 15-min cycles in market hours) drives `TradingCycleService` → `TradingStrategy` (one LLM tool call) → `TradeExecutor` (Alpaca via the MCP stdio subprocess). Between cycles, `StockPositionMonitor` enforces SL/TP and trailing stops every 30 s, and `StockNewsEventReactor` scores news for half-size "fast in" momentum entries, **in shadow since 2026-10-09** (`stocks.reactor_places_orders = False`: every gate runs, nothing is placed, each decision lands in `reactor_decisions`) until a rebuilt version passes its pre-registered test. `src/halabot` runs alongside as `halabot shadow` and only logs proposals. The web (`web/app.py`) is a separate process: **the database is the only contract between them**. In-process state (`RuntimeView`, `EventBus`) does not reach the web.
+
+**The trading agent** (`agent/`, its own container and paper account) sits down twice a day with research tools and holds for days. Everything it buys goes through `agent/desk.py`, the only path to its broker: the model proposes a weight and a stop, and `agent/reins.py` sets the size. A new tool for looking goes in `look.py` and never touches the desk. Its twin has the same prompt, limits and orders without the tools: keep them equal in everything else, or the comparison says nothing.
 
 **Hex-ish layering.** `domain/ports.py` holds the Protocols (`Broker`, `ComplianceScreener`, `LLMBackend`, …); adapters live in `mcp/` (Alpaca), `halal/` (the strict screen's gate + cache), `core/llm/` (Claude, GLM). Shared maths lives in `signals/` (indicators, multi-timeframe) and `portfolio/` (risk engine, performance analytics).
 
@@ -59,6 +62,7 @@ Authoritative diagrams: `docs/ARCHITECTURE.md` (where it and the code differ, tr
 - **A stop rests at Alpaca under every open trade** (`trading/protective_stops.py`). The day-trader's broker is a `ProtectedBroker`: the monitor's tick syncs the stops, and every order for a symbol lifts its stop first, then measures a sell again against what is held, so a stop that fills in between can't turn the sell into a short. Never give a day-trader component the bare client.
 - **The drawdown breaker is stored** (`core/drawdown.py`, per account): 8% below the highest end-of-day equity of the last 20 trading days stops new buys until `halal-trader resume`. It stops the day-trader only, not the core. The self-review sets no limit.
 - **Reactor entries obey the cycle's gates**: daily loss limit, the risk engine's last halt, max simultaneous positions. All fail closed.
+- **The agent's orders obey `agent/desk.py`** (`tests/agent/`): written down before they are sent, halal-checked at that moment, sized by code, never on another strategy's account, and no buy while an earlier order's outcome is unknown.
 - **Daily loss limit is anchored to the day's first equity** (`daily_pnl`), not to whatever equity a restarted process sees.
 - **halabot execution stays dormant** (`tests/halabot/execution/test_dormant.py`; keep `ENGINE_LIVE` unset).
 - **The stock process never loads `binance`** (`tests/test_no_crypto_imports.py`).

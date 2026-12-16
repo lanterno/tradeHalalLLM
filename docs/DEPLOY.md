@@ -137,7 +137,7 @@ Outside US market hours (before 09:00 or after 16:00 ET):
 sudo -iu halabot
 cd /opt/halabot
 just build          # ~10 min the first time
-just up             # postgres → migrate (to head, on the empty DB) → bot, shadow, web
+just up             # postgres → migrate (to head, on the empty DB) → bot, shadow, agent, web
 just health         # exit 0: every container runs and the bot's heartbeat is fresh
 just docker-logs    # the bot; `just docker-logs trader-shadow` etc.
 ```

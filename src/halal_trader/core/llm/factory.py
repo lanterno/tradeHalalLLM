@@ -126,3 +126,19 @@ def create_classifier_llm(settings: Settings | None = None) -> BaseLLM:
     if is_claude_model(model):
         return _build_claude(settings, model, settings.llm.claude.classifier_effort)
     return _build_glm_chain(settings, model, temperature=_CLASSIFIER_TEMPERATURE, thinking=False)
+
+
+def create_agent_llm(settings: Settings) -> ClaudeLLM:
+    """The trading agent's model (``LLM_MODEL``): Claude only, since its loop
+    replays Claude's own message blocks."""
+    model, c = settings.llm.model, settings.llm.claude
+    if not is_claude_model(model):
+        raise ValueError(f"the agent runs on a claude- model, not {model}")
+    if not c.api_key:
+        raise ValueError("ANTHROPIC_API_KEY is not set: the agent cannot run without it")
+    return ClaudeLLM(
+        model,
+        c.api_key,
+        effort=settings.agent.effort,
+        timeout_seconds=settings.agent.reply_timeout_seconds,
+    )

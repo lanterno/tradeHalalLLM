@@ -167,7 +167,8 @@ async def build(engine: AsyncEngine, settings: Any, *, today: date) -> str:
         }
     live = spend.get("stock", 0.0) + spend.get("shadow", 0.0)
     lines.append(
-        f"LLM this month: live ${live:.2f} of ${settings.llm.monthly_live_usd:.0f}, research "
+        f"LLM this month: live ${live:.2f} of ${settings.llm.monthly_live_usd:.0f}, agent "
+        f"${spend.get('agent', 0.0):.2f} of ${settings.llm.monthly_agent_usd:.0f}, research "
         f"${spend.get('research', 0.0):.2f} of ${settings.llm.monthly_research_usd:.0f}"
     )
 

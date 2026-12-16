@@ -14,6 +14,7 @@
 #   * trader-migrate  — one-shot Alembic migrate (init container).
 #   * trader-stocks   — the market-hours stock bot.
 #   * trader-shadow   — the halabot shadow engine (never trades).
+#   * trader-agent    — the trading agent and its twin, on its own paper account.
 #   * trader-web      — the FastAPI dashboard + Prometheus /metrics.
 #
 # Every service shares the same Postgres instance.
@@ -37,6 +38,8 @@
 #                  TELEGRAM_* (a crashed loop's alert)
 #   trader-web     WEB_API_TOKEN, TELEGRAM_* (the watchdog), ALPACA_* and
 #                  ANTHROPIC_*, GLM_* (the dashboard's "generate recommendation" button)
+#   trader-agent   AGENT_ALPACA_*, ANTHROPIC_*, EDGAR, TELEGRAM_*, and the other
+#                  accounts' key *ids* (no secrets), to refuse to share one
 #   trader-migrate nothing but the database
 #
 # A new secret a process does not need goes into its blank list here.
@@ -59,6 +62,12 @@ x-core-keys: &no-core-keys
   CORE_ALPACA_API_KEY: ""
   CORE_ALPACA_SECRET_KEY: ""
   LIVE_MODE_CONFIRMATION: ""
+
+# The trading agent's paper account: trader-agent trades on it, trader-stocks
+# reads its ledger and snapshots.
+x-agent-keys: &no-agent-keys
+  AGENT_ALPACA_API_KEY: ""
+  AGENT_ALPACA_SECRET_KEY: ""
 
 name: halabot
 
@@ -98,7 +107,7 @@ services:
     env_file:
       - ../.env
     environment:
-      <<: [*database-url, *no-core-keys]
+      <<: [*database-url, *no-core-keys, *no-agent-keys]
       ALPACA_API_KEY: ""
       ALPACA_SECRET_KEY: ""
       ANTHROPIC_API_KEY: ""
@@ -156,7 +165,7 @@ services:
     env_file:
       - ../.env
     environment:
-      <<: [*database-url, *no-core-keys]
+      <<: [*database-url, *no-core-keys, *no-agent-keys]
       WEB_API_TOKEN: ""
     volumes:
       - trader-data:/app/data
@@ -179,6 +188,40 @@ services:
       trader-migrate:
         condition: service_completed_successfully
 
+  # The trading agent (agent/): twice a day it looks, decides and acts; between
+  # sessions code enforces its stops. Idle, and saying so, until its keys are set.
+  trader-agent:
+    image: halal-trader:latest
+    container_name: trader-agent
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      <<: *database-url
+      ALPACA_SECRET_KEY: ""
+      CORE_ALPACA_SECRET_KEY: ""
+      LIVE_MODE_CONFIRMATION: ""
+      CORE_LIVE_CONFIRMATION: ""
+      GLM_API_KEY: ""
+      GLM_FALLBACK_API_KEY: ""
+      FINNHUB_API_KEY: ""
+      FRED_API_KEY: ""
+      WEB_API_TOKEN: ""
+    volumes:
+      - trader-logs:/app/logs
+    command: ["halal-trader", "agent", "start"]
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-m", "halal_trader.core.healthcheck", "agent.process", "300"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    depends_on:
+      trader-migrate:
+        condition: service_completed_successfully
+
   trader-web:
     image: halal-trader:latest
     container_name: trader-web
@@ -186,7 +229,7 @@ services:
     env_file:
       - ../.env
     environment:
-      <<: [*database-url, *no-core-keys]
+      <<: [*database-url, *no-core-keys, *no-agent-keys]
       FINNHUB_API_KEY: ""
       FRED_API_KEY: ""
     ports:

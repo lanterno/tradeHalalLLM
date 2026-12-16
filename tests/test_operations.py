@@ -246,8 +246,9 @@ async def test_llm_spend_is_read_from_the_meter_by_pool(engine) -> None:
     assert llm["today"] == pytest.approx(0.32) and llm["calls_today"] == 911
     live = next(p for p in llm["pools"] if p["pool"] == "live")
     assert live["today"] == pytest.approx(0.29) and live["daily_cap"] == 5.0
-    assert live["month"] == pytest.approx(0.41) and live["monthly_cap"] == 75.0
+    assert live["month"] == pytest.approx(0.41) and live["monthly_cap"] == 50.0
     assert live["pace"] == pytest.approx(0.41 / 8 * 31, abs=1e-3)
+    assert [p["pool"] for p in llm["pools"]] == ["live", "agent", "research"]
     research = next(p for p in llm["pools"] if p["pool"] == "research")
     assert research["daily_cap"] is None and research["monthly_cap"] == 15.0
     stock = next(c for c in llm["consumers"] if c["consumer"] == "stock")

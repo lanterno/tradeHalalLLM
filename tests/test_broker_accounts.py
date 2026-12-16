@@ -11,7 +11,7 @@ from halal_trader.compliance.purification import unpaid
 from halal_trader.portfolio.core_account import DAY_TRADER, broker_accounts
 
 
-def _settings(*, core_keys: bool, core_paper: bool = True) -> SimpleNamespace:
+def _settings(*, core_keys: bool, core_paper: bool = True, agent_key: str = "") -> SimpleNamespace:
     return SimpleNamespace(
         alpaca=SimpleNamespace(api_key="dk", secret_key="ds", paper_trade=True),
         core=SimpleNamespace(
@@ -19,6 +19,9 @@ def _settings(*, core_keys: bool, core_paper: bool = True) -> SimpleNamespace:
             alpaca_secret_key="cs" if core_keys else "",
             paper=core_paper,
             enabled=core_keys,
+        ),
+        agent=SimpleNamespace(
+            alpaca_api_key=agent_key, alpaca_secret_key="as", enabled=bool(agent_key)
         ),
     )
 
@@ -32,6 +35,14 @@ def test_the_day_trader_always_and_the_core_once_its_keys_are_set() -> None:
     ]
     live = broker_accounts(_settings(core_keys=True, core_paper=False))
     assert (live[1].name, live[1].paper) == ("core-live", False)
+
+
+def test_the_agent_has_an_account_only_when_it_is_its_own() -> None:
+    own = broker_accounts(_settings(core_keys=True, agent_key="ak"))
+    assert (own[2].name, own[2].api_key, own[2].paper) == ("agent", "ak", True)
+    for shared in ("dk", "ck"):
+        names = [a.name for a in broker_accounts(_settings(core_keys=True, agent_key=shared))]
+        assert names == ["paper", "core"]
 
 
 async def test_unpaid_purification_counts_broker_accounts_not_books(engine: AsyncEngine) -> None:

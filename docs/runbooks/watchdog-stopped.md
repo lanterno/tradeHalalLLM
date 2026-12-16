@@ -33,7 +33,7 @@ A second message, "… is back", follows when the component beats again.
 just health                                        # which container is not running / 503
 docker ps --format '{{.Names}} {{.Status}}'        # "unhealthy" = alive but not beating
 curl -s http://127.0.0.1:8082/api/health | jq .bot # each component's status and reason
-just docker-logs trader-stocks                     # or trader-shadow
+just docker-logs trader-stocks                     # or trader-shadow, trader-agent
 ```
 
 ## Mitigate

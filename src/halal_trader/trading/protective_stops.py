@@ -116,7 +116,11 @@ class ProtectedBroker:
         quantity: float,
         order_type: str = "market",
         time_in_force: str = "day",
+        *,
+        client_order_id: str | None = None,
     ) -> Any:
+        # Only a broker that takes the caller's id is given one (the REST one does).
+        own_id = {} if client_order_id is None else {"client_order_id": client_order_id}
         async with self._lock:
             await self._lift(symbol)
             if side == "sell":
@@ -130,6 +134,7 @@ class ProtectedBroker:
                 quantity=quantity,
                 order_type=order_type,
                 time_in_force=time_in_force,
+                **own_id,
             )
 
     async def close_position(self, symbol: str) -> Any:

@@ -183,8 +183,9 @@ legs". Agreed order:
    and a stop rests at Alpaca under every open trade.
 2. **Arms, then legs:** an agent with tools (prices, filings, earnings, news,
    its own record, a test of an idea on stored history) that buys with a
-   written thesis, holds for days and asks to be woken. On the paper account
-   the day-trader left when it went live.
+   written thesis, holds for days and asks to be woken (`agent/`, built
+   2026-12-16). On the paper account the day-trader leaves when it goes live;
+   it idles until that account's keys are its own (`AGENT_ALPACA_*`).
 3. **Real money:** after two weeks without faults it takes over the small live
    account. That shows it is safe, not that it makes money.
 4. **One tool at a time**, each measured against a twin without it, and
@@ -242,8 +243,8 @@ decision succeeded after 2026-11-13 while every container stayed healthy.
 - **Cost:** a trading call is about 13-16k tokens in and a few hundred out,
   about 550 calls a month. Claude costs more than GLM for the trading decision
   and less, on Haiku, for the small calls. The operator's
-  budget is $100 a month in all: $75 live (day-trader, reactor, shadow; at most
-  $5 a day), $15 research, $10 headroom. The trading decision runs on Opus 5.5,
+  budget is $100 a month in all: $50 live (day-trader, reactor, shadow; at most
+  $5 a day), $25 for the trading agent, $15 research, $10 headroom. The trading decision runs on Opus 5.5,
   estimated at $33-50 a month. The caps stop the calls.
 - **Failure mode is silent no-action cycles**, not crashes: watch the first
   live cycle after any provider, model or key change.

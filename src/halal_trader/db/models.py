@@ -531,6 +531,140 @@ class DrawdownBreaker(SQLModel, table=True):
 # DDL itself. Apply migrations explicitly with `halal-trader db migrate`.
 
 
+class AgentSession(SQLModel, table=True):
+    """One sitting of the trading agent or its tool-less twin (agent/loop.py):
+    why it ran, what it cost, and what it said it did."""
+
+    __tablename__ = "agent_sessions"
+    __table_args__ = (sa.Index("ix_agent_sessions_book_started", "book", "started_at"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    book: str  # agent | agent-twin (portfolio/core_account.py)
+    kind: str  # scheduled | wake | manual
+    trigger: str  # the slot ("10:20") or what woke it
+    day: date  # the US/Eastern session day
+    started_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+    finished_at: datetime | None = Field(default=None, sa_type=sa.DateTime(timezone=True))
+    status: str = "running"  # running | done | out_of_turns | out_of_budget | failed
+    model: str
+    prompt_version: str
+    equity: float | None = None
+    turns: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: float = 0.0
+    summary: str | None = None
+    error: str | None = None
+
+
+class AgentStep(SQLModel, table=True):
+    """One tool call of a session, or one thing the model wrote, in order: the
+    record that says which tools change its decisions."""
+
+    __tablename__ = "agent_steps"
+    __table_args__ = (sa.Index("ix_agent_steps_session_seq", "session_id", "seq"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: int = Field(foreign_key="agent_sessions.id")
+    seq: int
+    at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+    tool: str | None = None  # None: text
+    args: dict[str, Any] | None = Field(
+        default=None, sa_column=sa.Column("args", JSONB, nullable=True)
+    )
+    output: str | None = None
+    is_error: bool = False
+    elapsed_ms: int = 0
+
+
+class AgentPosition(SQLModel, table=True):
+    """One holding of the agent or its twin, from the buy to the exit, with the
+    reason it was bought and what would prove that wrong (agent/desk.py)."""
+
+    __tablename__ = "agent_positions"
+    __table_args__ = (
+        sa.Index(
+            "uq_agent_positions_open",
+            "book",
+            "symbol",
+            unique=True,
+            postgresql_where=sa.text("closed_at IS NULL"),
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    book: str
+    symbol: str
+    sector: str | None = None
+    opened_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+    opened_session: int | None = Field(default=None, foreign_key="agent_sessions.id")
+    quantity: float
+    entry_price: float
+    initial_stop: float
+    stop_loss: float  # only ever raised
+    target_price: float | None = None
+    review_on: date
+    thesis: str
+    invalidation: str
+    high_water: float
+    screen_as_of: date | None = None
+    closed_at: datetime | None = Field(default=None, sa_type=sa.DateTime(timezone=True))
+    closed_session: int | None = Field(default=None, foreign_key="agent_sessions.id")
+    exit_price: float | None = None
+    exit_kind: str | None = None  # stop | not_halal | or the kind the agent gave
+    exit_reason: str | None = None
+
+
+class AgentOrder(SQLModel, table=True):
+    """One order of the agent or its twin. Written before it is sent, so a crash
+    in between leaves a row to resolve; a refusal keeps its reason."""
+
+    __tablename__ = "agent_orders"
+    __table_args__ = (
+        sa.Index("ix_agent_orders_book_submitted", "book", "submitted_at"),
+        sa.UniqueConstraint("client_order_id", name="uq_agent_orders_client_order_id"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    book: str
+    session_id: int | None = Field(default=None, foreign_key="agent_sessions.id")
+    position_id: int | None = Field(default=None, foreign_key="agent_positions.id")
+    client_order_id: str
+    submitted_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+    symbol: str
+    side: str
+    quantity: float
+    est_price: float
+    status: str  # intended | filled | partially_filled | refused | ...
+    broker_order_id: str | None = None
+    filled_quantity: float | None = None
+    filled_price: float | None = None
+    detail: dict[str, Any] | None = Field(
+        default=None, sa_column=sa.Column("detail", JSONB, nullable=True)
+    )
+
+
+class AgentWatch(SQLModel, table=True):
+    """Something the agent asked to be woken for: a price, a date, or news."""
+
+    __tablename__ = "agent_watches"
+    __table_args__ = (sa.Index("ix_agent_watches_book_created", "book", "created_at"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    book: str
+    session_id: int | None = Field(default=None, foreign_key="agent_sessions.id")
+    created_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+    symbol: str
+    kind: str  # price_above | price_below | on_date | filing
+    level: float | None = None
+    due: date
+    note: str
+    fired_at: datetime | None = Field(default=None, sa_type=sa.DateTime(timezone=True))
+    ended_at: datetime | None = Field(default=None, sa_type=sa.DateTime(timezone=True))
+
+
 class SchemaError(RuntimeError):
     """Raised when the DB schema is not at the expected Alembic revision."""
 

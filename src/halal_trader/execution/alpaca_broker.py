@@ -286,12 +286,7 @@ class AlpacaRestBroker:
                 return {"error": {"status": refused.status, "detail": _json_or_text(refused.body)}}
             except httpx.TransportError:
                 # Did the first attempt reach Alpaca? Ask before resubmitting.
-                existing = await self._request(
-                    "GET",
-                    self._trading("/v2/orders:by_client_order_id"),
-                    params={"client_order_id": client_order_id},
-                    allow_404=True,
-                )
+                existing = await self.get_order_by_client_id(client_order_id)
                 if existing:
                     logger.warning(
                         "order %s landed despite a timeout; not resubmitting", client_order_id
@@ -333,6 +328,16 @@ class AlpacaRestBroker:
     async def get_order_by_id(self, order_id: str) -> dict[str, Any]:
         raw = await self._request("GET", self._trading(f"/v2/orders/{order_id}"))
         return raw if isinstance(raw, dict) else {}
+
+    async def get_order_by_client_id(self, client_order_id: str) -> dict[str, Any] | None:
+        """The order sent under our own id; None when Alpaca never got it."""
+        raw = await self._request(
+            "GET",
+            self._trading("/v2/orders:by_client_order_id"),
+            params={"client_order_id": client_order_id},
+            allow_404=True,
+        )
+        return raw if isinstance(raw, dict) and raw else None
 
     async def cancel_order(self, symbol: str, order_id: str) -> dict[str, Any]:
         result = await self._request("DELETE", self._trading(f"/v2/orders/{order_id}"))

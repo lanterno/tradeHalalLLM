@@ -19,6 +19,10 @@ to purify.
 * ``core``: the paper account, as the core has always been recorded, so the
   existing paper history stays where it is;
 * ``core-live``: the live account, once ``CORE_PAPER=false``.
+
+The trading agent's books are ``agent`` (its own Alpaca paper account, the one
+the day-trader used until it went live) and ``agent-twin`` (no account: the
+same agent without the research tools, filled by agent/sim.py).
 """
 
 from __future__ import annotations
@@ -32,7 +36,10 @@ DAY_TRADERS = (DAY_TRADER, DAY_TRADER_LIVE)
 CORE_PAPER = "core"
 CORE_LIVE = "core-live"
 CORE_ACCOUNTS = (CORE_PAPER, CORE_LIVE)
-BROKER_ACCOUNTS = (*DAY_TRADERS, *CORE_ACCOUNTS)
+AGENT = "agent"
+AGENT_TWIN = "agent-twin"
+AGENT_BOOKS = (AGENT, AGENT_TWIN)
+BROKER_ACCOUNTS = (*DAY_TRADERS, *CORE_ACCOUNTS, AGENT)
 
 
 def day_trader_account(paper: bool) -> str:
@@ -62,8 +69,9 @@ class BrokerAccount:
 
 
 def broker_accounts(settings: Any) -> list[BrokerAccount]:
-    """The configured accounts: the day-trader's, then the core's once its keys are set."""
-    alpaca, core = settings.alpaca, settings.core
+    """The configured accounts: the day-trader's, then the core's and the agent's
+    once their keys are set."""
+    alpaca, core, agent = settings.alpaca, settings.core, settings.agent
     out = [
         BrokerAccount(
             day_trader_account(alpaca.paper_trade),
@@ -82,5 +90,9 @@ def broker_accounts(settings: Any) -> list[BrokerAccount]:
                 core.alpaca_secret_key,
                 core.paper,
             )
+        )
+    if agent.enabled and agent.alpaca_api_key not in {a.api_key for a in out}:
+        out.append(
+            BrokerAccount(AGENT, "agent", agent.alpaca_api_key, agent.alpaca_secret_key, True)
         )
     return out

@@ -289,6 +289,7 @@ def _bot(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, fake: FakeAlpaca 
     bot.settings = SimpleNamespace(
         alpaca=SimpleNamespace(api_key="k", secret_key="s", paper_trade=True),
         core=SimpleNamespace(alpaca_api_key="", alpaca_secret_key="", paper=True, enabled=False),
+        agent=SimpleNamespace(enabled=False),
     )
     bot._alerts = SimpleNamespace(notify=AsyncMock())
     return bot

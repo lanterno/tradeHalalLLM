@@ -89,11 +89,7 @@ async def _run_shadow(
             consumer="shadow",
             cap_usd=settings.llm.daily_usd_cap,
             enforce=True,
-            monthly_cap_usd=spend.monthly_cap_for(
-                "shadow",
-                live_usd=settings.llm.monthly_live_usd,
-                research_usd=settings.llm.monthly_research_usd,
-            ),
+            monthly_cap_usd=spend.monthly_cap_for("shadow", settings.llm),
         )
     )
     # Engine configs (cold-start bands, decay, risk) derive from HalabotSettings —

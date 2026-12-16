@@ -1,0 +1,318 @@
+"""The loop and the process: what ends a session, and what starts one."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from halal_trader.agent import briefing, loop, runner
+from halal_trader.agent.runner import Runner, Seat, own_keys_problem
+from halal_trader.agent.score import score
+from halal_trader.agent.sim import SimBroker
+from halal_trader.agent.toolbox import ToolError, define, string
+from halal_trader.config import AgentSettings, AlpacaSettings, CoreSettings, LLMSettings, Settings
+from halal_trader.core.heartbeat import AGENT_PROCESS, assess, read_beats
+from halal_trader.core.llm.base import CallUsage
+from halal_trader.market_hours import MARKET_TZ, today_eastern
+from tests.agent._support import FakeAlpaca, desk, market, new_session, order, panel
+
+
+def says(words: str) -> SimpleNamespace:
+    return SimpleNamespace(type="text", text=words)
+
+
+def calls(name: str, **args: Any) -> SimpleNamespace:
+    return SimpleNamespace(type="tool_use", id=f"id-{name}", name=name, input=args)
+
+
+class FakeClaude:
+    """Answers from a script; the last answer repeats."""
+
+    model = "claude-test"
+
+    def __init__(self, *replies: list[Any], cost: float = 0.01) -> None:
+        self.replies, self.cost = list(replies), cost
+        self.seen: list[list[dict[str, Any]]] = []
+        self.last_usage = CallUsage()
+
+    async def converse(self, messages: list[dict[str, Any]], **_: Any) -> Any:
+        self.seen.append([dict(m) for m in messages])
+        self.last_usage = CallUsage(input_tokens=10, output_tokens=5, cost_usd=self.cost)
+        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        return SimpleNamespace(content=reply)
+
+
+async def _finish(_: dict[str, Any]) -> str:
+    return "finished"
+
+
+async def _broken(_: dict[str, Any]) -> str:
+    raise RuntimeError("source down")
+
+
+async def _no(_: dict[str, Any]) -> str:
+    raise ToolError("not that")
+
+
+TOOLS = [
+    define("finish", "", _finish, summary=string("")),
+    define("broken", "", _broken),
+    define("no", "", _no),
+]
+
+
+async def _run(engine: AsyncEngine, llm: FakeClaude, **limits: Any) -> Any:
+    row = await loop.open_session(
+        engine, book="agent", kind="manual", trigger="t", model="m", prompt_version="p"
+    )
+    values = {"max_turns": 10, "usd_cap": 1.0} | limits
+    return await loop.run(
+        engine,
+        llm,  # type: ignore[arg-type]
+        row,
+        system="s",
+        briefing="b",
+        tools=TOOLS,
+        **values,
+    )
+
+
+async def test_a_session_ends_with_its_summary_and_every_step_is_kept(engine: AsyncEngine) -> None:
+    llm = FakeClaude(
+        [says("looking"), calls("broken"), calls("no")], [calls("finish", summary="S")]
+    )
+    row = await _run(engine, llm)
+    assert (row.status, row.summary, row.turns) == ("done", "S", 2)
+    assert row.cost_usd == pytest.approx(0.02)
+    results = llm.seen[1][-1]["content"]
+    assert [(r["is_error"], r["tool_use_id"]) for r in results] == [
+        (True, "id-broken"),
+        (True, "id-no"),
+    ]
+    assert "source down" not in results[0]["content"] and results[1]["content"] == "not that"
+    async with engine.connect() as conn:
+        steps = (
+            await conn.execute(text("SELECT tool, is_error FROM agent_steps ORDER BY seq"))
+        ).all()
+    assert [tuple(s) for s in steps] == [
+        (None, False),
+        ("broken", True),
+        ("no", True),
+        ("finish", False),
+    ]
+
+
+async def test_the_conversation_only_grows(engine: AsyncEngine) -> None:
+    """Claude refuses a replayed thinking block whose earlier messages changed."""
+    llm = FakeClaude([calls("no")], [calls("no")], [calls("finish", summary="S")])
+    await _run(engine, llm)
+    for before, after in zip(llm.seen, llm.seen[1:], strict=False):
+        assert after[: len(before)] == before
+
+
+async def test_money_and_turns_end_a_session_that_will_not_end_itself(engine: AsyncEngine) -> None:
+    dear = await _run(engine, FakeClaude([calls("no")], cost=0.3), usd_cap=0.75)
+    assert (dear.status, dear.turns) == ("out_of_budget", 3)
+    long = await _run(engine, FakeClaude([calls("no")]), max_turns=4)
+    assert (long.status, long.turns) == ("out_of_turns", 4)
+
+
+async def test_a_model_that_stops_talking_is_asked_once(engine: AsyncEngine) -> None:
+    row = await _run(engine, FakeClaude([says("nothing to do")]))
+    assert (row.status, row.turns, row.summary) == ("done", 2, "nothing to do")
+
+
+async def test_a_failed_call_is_the_sessions_status(engine: AsyncEngine) -> None:
+    llm = FakeClaude([])
+    llm.converse = AsyncMock(side_effect=RuntimeError("overloaded"))  # type: ignore[method-assign]
+    row = await _run(engine, llm)
+    assert row.status == "failed" and "overloaded" in row.error and row.finished_at
+
+
+# ── when it sits down ──────────────────────────────────────────────
+
+
+def _settings(**agent: Any) -> Settings:
+    return Settings(
+        agent=AgentSettings(alpaca_api_key="ak", alpaca_secret_key="as", **agent),
+        alpaca=AlpacaSettings(api_key="dk", secret_key="ds"),
+        llm=LLMSettings(model="claude-opus-5-5", claude={"api_key": "x"}),
+    )
+
+
+def _at(hour: int, minute: int) -> datetime:
+    return datetime.combine(today_eastern(), datetime.min.time(), MARKET_TZ).replace(
+        hour=hour, minute=minute
+    )
+
+
+def _seat(r: Runner, engine: AsyncEngine) -> Seat:
+    return Seat(desk(engine, FakeAlpaca()), FakeClaude([]), "s", "p", None)  # type: ignore[arg-type]
+
+
+async def test_each_slot_runs_once_and_a_late_start_runs_only_the_newest(
+    engine: AsyncEngine,
+) -> None:
+    r = Runner(engine, _settings())
+    seat = _seat(r, engine)
+    assert await r._due(seat, _at(10, 0)) is None
+    assert await r._due(seat, _at(10, 25)) == ("scheduled", "10:20")
+    assert await r._due(seat, _at(15, 0)) == ("scheduled", "14:50")
+    await new_session(engine, trigger="10:20")
+    assert await r._due(seat, _at(10, 30)) is None
+    assert await r._due(seat, _at(14, 55)) == ("scheduled", "14:50")
+
+
+async def test_a_failed_session_is_tried_once_more_after_a_while(engine: AsyncEngine) -> None:
+    r = Runner(engine, _settings())
+    seat = _seat(r, engine)
+    await new_session(engine, trigger="10:20", status="failed")
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE agent_sessions SET started_at = :t"), {"t": _at(10, 20)})
+    assert await r._due(seat, _at(10, 22)) is None
+    assert await r._due(seat, _at(10, 30)) == ("scheduled", "10:20")
+    await new_session(engine, trigger="10:20", status="failed")
+    assert await r._due(seat, _at(10, 50)) is None
+
+
+async def test_wakes_are_few_and_stop_when_the_month_runs_ahead(engine: AsyncEngine) -> None:
+    r = Runner(engine, _settings())
+    seat = _seat(r, engine)
+    await new_session(engine, trigger="10:20")
+    seat.waiting = ["AAA price_above $120.00 (n)"]
+    assert await r._due(seat, _at(12, 0)) == ("wake", seat.waiting[0])
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO llm_spend (day, consumer, calls, spent_usd) "
+                "VALUES ((now() AT TIME ZONE 'utc')::date, 'agent', 1, 24.9)"
+            )
+        )
+    if today_eastern().day < 25:
+        assert await r._due(seat, _at(12, 0)) is None and seat.waiting == []
+
+    async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM llm_spend"))
+    for _ in range(2):
+        await new_session(engine, kind="wake", trigger="w")
+    seat.waiting = ["again"]
+    assert await r._due(seat, _at(12, 0)) is None
+
+
+async def test_it_will_not_run_on_anothers_account(engine: AsyncEngine) -> None:
+    s = _settings()
+    assert own_keys_problem(s) is None
+    for shared in (
+        s.model_copy(update={"alpaca": AlpacaSettings(api_key="ak", secret_key="")}),
+        s.model_copy(update={"core": CoreSettings(alpaca_api_key="ak", alpaca_secret_key="")}),
+    ):
+        assert "another strategy" in (own_keys_problem(shared) or "")
+    assert "not set" in (own_keys_problem(Settings()) or "")
+
+
+async def test_without_keys_it_idles_and_says_so(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    task = asyncio.create_task(runner.serve(engine, Settings()))
+    for _ in range(100):
+        await asyncio.sleep(0.02)
+        if AGENT_PROCESS in (beats := await read_beats(engine)):
+            break
+    task.cancel()
+    now = beats[AGENT_PROCESS].beat_at + timedelta(days=3)
+    assert assess(beats, now=now, cycles_due=False)[AGENT_PROCESS].status == "disabled"
+
+
+async def test_only_one_agent_runs_on_a_database(engine: AsyncEngine) -> None:
+    first = await runner._take_lock(engine)
+    assert await runner._holds_lock(first)
+    with pytest.raises(RuntimeError, match="another agent"):
+        await runner._take_lock(engine)
+    await first.invalidate()
+    second = await runner._take_lock(engine)
+    await second.invalidate()
+
+
+# ── the twin, the page and the scoreboard ──────────────────────────
+
+
+async def test_the_twin_trades_real_prices_with_no_account_and_survives_a_restart(
+    engine: AsyncEngine,
+) -> None:
+    from halal_trader.agent.desk import Desk
+
+    await market(engine)
+    prices = FakeAlpaca()
+
+    def twin() -> Desk:
+        broker = SimBroker(engine, "agent-twin", prices.get_stock_snapshot, start_equity=100_000)
+        return Desk(engine, "agent-twin", broker, AgentSettings(), is_open=lambda: True)
+
+    await twin().buy(order(), session_id=None)
+    again = twin()
+    prices.prices["AAA"] = 91.0
+    await again.tick()
+    assert await again.positions() == [] and again.drift == []
+    equity = (await again.broker.get_account_info()).equity
+    assert 99_000 < equity < 99_110  # 9% of $10,000, and a little slippage
+    assert prices.orders == {}  # nothing reached the real account
+
+
+async def test_the_page_says_what_code_sold_and_what_the_agent_last_wrote(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await market(engine)
+    alpaca = FakeAlpaca()
+    d = desk(engine, alpaca)
+    sid = await new_session(engine, summary="waiting for results")
+    await d.buy(order(), session_id=sid)
+    await d.buy(order("BBB"), session_id=sid)
+    alpaca.prices["AAA"] = 90.0
+    await d.tick()
+    page = await briefing.write(d, panel(days=400), why="it is your 10:20 session")
+    assert "Sold by code since you last sat down: AAA" in page
+    assert "- BBB (" in page and "Wrong if: it falls" in page
+    assert "waiting for results" in page
+    assert len(briefing.page(panel(days=400), {"S01"}).splitlines()) >= 40
+
+
+async def test_the_scoreboard_compares_the_same_days(engine: AsyncEngine) -> None:
+    day = today_eastern()
+    async with engine.begin() as conn:
+        for account, start, ends in (("agent", 100, (110, 99)), ("agent-twin", 100, (101, 102))):
+            for k, end in enumerate(ends):
+                await conn.execute(
+                    text(
+                        "INSERT INTO daily_pnl (account, date, starting_equity, ending_equity, "
+                        "realized_pnl, return_pct, trades_count) VALUES (:a, :d, :s, :e, 0, 0, 0)"
+                    ),
+                    {
+                        "a": account,
+                        "d": (day - timedelta(days=2 - k)).isoformat(),
+                        "s": start,
+                        "e": end,
+                    },
+                )
+        for k, close in ((4, 50), (3, 100), (2, 104), (1, 105)):
+            await conn.execute(
+                text(
+                    "INSERT INTO daily_bars (symbol, day, adjustment, open, high, low, close, "
+                    "volume, fetched_at) VALUES ('SPUS', :d, 'all', 1, 1, 1, :c, 1, now())"
+                ),
+                {"d": day - timedelta(days=k), "c": close},
+            )
+    got = await score(engine)
+    lines = {x.name: x for x in got.lines}
+    assert (lines["agent"].return_pct, lines["agent"].worst_fall_pct) == (-1.0, -10.0)
+    assert lines["agent-twin"].return_pct == 2.0
+    assert lines["SPUS"].return_pct == 5.0  # from the close before the first day
+    assert not got.enough_days

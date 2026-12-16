@@ -6,7 +6,7 @@ only; US stocks; long-only; halal-screened.
 
 ## Processes
 
-Three long-running processes and one database. They share nothing in
+Four long-running processes and one database. They share nothing in
 memory: **the database is the only contract between them.**
 
 ```
@@ -21,6 +21,9 @@ memory: **the database is the only contract between them.**
                          │                           │
                          └──── Alpaca (paper) via the alpaca-mcp-server subprocess ────┘
 ```
+
+The fourth is `trader-agent` (`halal-trader agent start`), the trading agent
+below, which speaks to Alpaca over REST.
 
 `infra/docker-compose.yml` runs them, plus a one-shot `trader-migrate` that
 brings the schema to the Alembic head before anything starts.
@@ -86,6 +89,27 @@ with no subprocess: timeouts, strict parsing, and a `client_order_id` on
 every order so a timed-out submission is looked up before it is retried.
 The core portfolio trades through it, and `halal-trader broker compare`
 checks it against the MCP server the day-trader uses.
+
+## The trading agent (`agent/`)
+
+A second trader, on its own Alpaca paper account (`AGENT_ALPACA_*`): it looks
+with tools, holds for days, and runs in its own container, `trader-agent`
+(`halal-trader agent start`). Without keys of its own it idles and says so in
+its heartbeat.
+
+| Part | Files | What |
+|---|---|---|
+| Arms | `look.py`, `panel.py`, `ideas.py` | search every halal name, prices, company, news, SEC filings, test an idea on ten years of bars, its own record |
+| Legs | `act.py`, `desk.py` | buy with a thesis, a stop and what would prove it wrong; close; raise a stop; ask to be woken |
+| Reins | `reins.py`, `desk.py` | market open, kill-switch, records match the broker, drawdown breaker, halal screen, then the size: the smallest of every limit in `AgentSettings` |
+| Session | `loop.py`, `briefing.py`, `prompts.py` | one conversation with Claude, capped in turns and dollars; every step stored in `agent_steps` |
+| Process | `runner.py` | a tick every 30 s (stops, watches, crash recovery), two sessions a day, up to two wakes |
+| Proof | `sim.py`, `score.py` | a twin with the same prompt, limits and orders but no tools, on simulated fills; both against SPUS, SPY and the core |
+
+The desk writes every order down before sending it, with its own id, and asks
+Alpaca what became of any order whose answer was lost before buying again.
+`halal-trader agent status | show [id]` reads the books;
+`agent rehearse` runs one session with simulated fills, at any hour.
 
 ## Books, health, spend
 

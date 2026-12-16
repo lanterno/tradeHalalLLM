@@ -13,9 +13,9 @@ not use the LLM. (Observe mode, ``enforce=False``, only alerts; the bot and
 the shadow always enforce, as decided 2026-10-04.)
 
 On top of the daily cap, each consumer belongs to a **monthly pool** with
-its own cap (operator decision 2026-12-15, $100 a month in all: $75 live for
-the bot and the shadow engine, $15 research, $10 headroom). The
-pool alerts and refuses exactly like the daily cap, so
+its own cap (operator decision 2026-12-15, $100 a month in all: $50 live for
+the bot and the shadow engine, $25 for the agent, $15 research, $10 headroom).
+The pool alerts and refuses exactly like the daily cap, so
 research can never spend the live bot's budget, nor the reverse.
 
 Nothing here raises into a caller except :class:`BudgetExhausted`, which is
@@ -44,7 +44,12 @@ Alert = Callable[[str, str], Awaitable[object]]  # AlertSink.notify returns whet
 _WARN_FRACTION = Decimal("0.8")
 
 # consumer -> monthly pool. A consumer not listed is its own pool with no cap.
-POOLS: dict[str, str] = {"stock": "live", "shadow": "live", "research": "research"}
+POOLS: dict[str, str] = {
+    "stock": "live",
+    "shadow": "live",
+    "agent": "agent",
+    "research": "research",
+}
 
 
 def pool_members(pool: str) -> frozenset[str]:
@@ -240,17 +245,14 @@ def research_meter(engine: AsyncEngine, settings: Any) -> SpendMeter:
         consumer="research",
         cap_usd=0.0,
         enforce=True,
-        monthly_cap_usd=monthly_cap_for(
-            "research",
-            live_usd=settings.llm.monthly_live_usd,
-            research_usd=settings.llm.monthly_research_usd,
-        ),
+        monthly_cap_usd=monthly_cap_for("research", settings.llm),
     )
 
 
-def monthly_cap_for(consumer: str, *, live_usd: float, research_usd: float) -> float:
-    """The monthly budget of ``consumer``'s pool (0 = none)."""
-    return {"live": live_usd, "research": research_usd}.get(POOLS.get(consumer, ""), 0.0)
+def monthly_cap_for(consumer: str, llm: Any) -> float:
+    """The monthly budget of ``consumer``'s pool (0 = none): ``LLMSettings.monthly_<pool>_usd``."""
+    pool = POOLS.get(consumer)
+    return float(getattr(llm, f"monthly_{pool}_usd")) if pool else 0.0
 
 
 _meter: SpendMeter | None = None

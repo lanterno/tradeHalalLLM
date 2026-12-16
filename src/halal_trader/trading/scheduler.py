@@ -251,11 +251,7 @@ class TradingBot:
                 cap_usd=self.settings.llm.daily_usd_cap,
                 enforce=True,
                 alert=self._alerts.notify,
-                monthly_cap_usd=spend.monthly_cap_for(
-                    "stock",
-                    live_usd=self.settings.llm.monthly_live_usd,
-                    research_usd=self.settings.llm.monthly_research_usd,
-                ),
+                monthly_cap_usd=spend.monthly_cap_for("stock", self.settings.llm),
             )
             if self._engine is not None
             else None

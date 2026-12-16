@@ -161,7 +161,7 @@ db-restore file="halabot-db.dump":
 test-db-reset:
     docker exec halal-trader-pg psql -U trader -d postgres -c 'DROP DATABASE IF EXISTS halal_trader_test'
 
-# ── The fleet (postgres + migrate + stocks + shadow + web, in docker) ──
+# ── The fleet (postgres + migrate + stocks + shadow + agent + web, in docker) ──
 # What the server runs (docs/DEPLOY.md). All go through {{compose}}.
 
 # Build the bot image (multi-stage: deps + venv → slim runtime), then drop
@@ -171,7 +171,7 @@ build:
     {{compose}} build
     docker builder prune -f --filter until=72h
 
-# Start the fleet (postgres + migrate + stocks + shadow + web) in the background
+# Start the fleet (postgres + migrate + stocks + shadow + agent + web) in the background
 up:
     {{compose}} up -d
 
@@ -209,7 +209,7 @@ docker-status:
 # Exit 0 only if every long-running container is running AND the API answers
 health:
     #!/usr/bin/env sh
-    for c in halal-trader-pg trader-stocks trader-shadow trader-web; do
+    for c in halal-trader-pg trader-stocks trader-shadow trader-agent trader-web; do
         [ "$(docker inspect -f '{{{{.State.Status}}' "$c" 2>/dev/null)" = running ] \
             || { echo "$c not running"; exit 1; }
     done
@@ -302,7 +302,7 @@ restore-drill file:
     echo "restored in $(( $(date +%s) - start ))s"
     printf '%-22s %12s %12s\n' table restored live
     status=0
-    for t in alembic_version trades daily_pnl llm_decisions halal_cache broker_activities broker_equity heartbeats hb_outcome hb_belief_state core_orders core_runs purification_accruals zakat_assessments quant_trials forward_book_days halal_screen_results llm_spend; do
+    for t in alembic_version trades daily_pnl llm_decisions halal_cache broker_activities broker_equity heartbeats hb_outcome hb_belief_state core_orders core_runs purification_accruals zakat_assessments agent_sessions agent_steps agent_positions agent_orders agent_watches quant_trials forward_book_days halal_screen_results llm_spend; do
         r=$(pg -d restore_drill -c "SELECT count(*) FROM $t" 2>/dev/null || echo missing)
         l=$(pg -d halal_trader -c "SELECT count(*) FROM $t" 2>/dev/null || echo missing)
         printf '%-22s %12s %12s\n' "$t" "$r" "$l"

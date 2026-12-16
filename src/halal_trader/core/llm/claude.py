@@ -29,7 +29,7 @@ from halal_trader.core import events
 from halal_trader.core.llm import spend
 from halal_trader.core.llm.base import BaseLLM, CallUsage
 from halal_trader.core.llm.pricing import compute_cost_usd
-from halal_trader.core.llm.tools import ToolCall
+from halal_trader.core.llm.tools import Tool, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,27 @@ class ClaudeLLM(BaseLLM):
         return self._client
 
     async def _create(self, prompt: str, system: str | None, **kwargs: Any) -> Any:
+        return await self._send([{"role": "user", "content": prompt}], system, **kwargs)
+
+    async def converse(
+        self, messages: list[dict[str, Any]], *, system: str, tools: list[Tool]
+    ) -> Any:
+        """The next reply in a conversation with tools (agent/loop.py keeps it).
+
+        The caller appends ``response.content`` unchanged, thinking blocks
+        included, and never edits an earlier message: Claude checks that a
+        thinking block is replayed in the conversation that made it. The
+        prefix is cached, so each turn pays a twentieth for what came before.
+        """
+        return await self._send(
+            messages,
+            system,
+            tools=[t.for_anthropic() for t in tools],
+            tool_choice={"type": "auto"},
+            cache_control={"type": "ephemeral"},
+        )
+
+    async def _send(self, messages: list[dict[str, Any]], system: str | None, **kwargs: Any) -> Any:
         """One metered request. Raises when the reply was declined or cut short."""
         await spend.before_call()  # BudgetExhausted once an enforced cap is spent
         if system:
@@ -85,7 +106,7 @@ class ClaudeLLM(BaseLLM):
             self._get_client().messages.create(
                 model=self.model,
                 max_tokens=MAX_OUTPUT_TOKENS,
-                messages=[{"role": "user", "content": prompt}],
+                messages=messages,
                 output_config={"effort": self.effort},
                 **kwargs,
             ),

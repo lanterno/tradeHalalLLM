@@ -72,7 +72,7 @@ def test_the_fleet_stops_with_an_init_and_a_grace_period() -> None:
     compose = yaml.safe_load(
         (Path(__file__).resolve().parents[2] / "infra" / "docker-compose.yml").read_text()
     )
-    for name in ("trader-stocks", "trader-shadow"):
+    for name in ("trader-stocks", "trader-shadow", "trader-agent"):
         svc = compose["services"][name]
         assert svc.get("init") is True, f"{name}: init: true missing"
         assert svc.get("stop_grace_period"), f"{name}: stop_grace_period missing"
