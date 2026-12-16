@@ -345,3 +345,22 @@ def test_operations_lists_the_configuration_and_no_secret(client, monkeypatch):
     assert core["Trades at"].startswith("15:40 ET")
     assert dict(config["day_trader"])["Cycle"] == "every 15 min in market hours"
     assert "sk-secret-value" not in str(config) and "core-key" not in str(config)
+
+
+async def test_the_drawdown_breaker_shows_and_resumes(client, engine):
+    from halal_trader.core import drawdown
+
+    await drawdown.check(engine, "paper", equity=100.0, max_drawdown_pct=0.08)
+    body = client.get("/api/system/halt").json()
+    assert body["drawdown_breaker"]["tripped"] is False
+
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "INSERT INTO drawdown_breaker (account, tripped_at, reason) "
+            "VALUES ('paper', now(), 'down 9%')"
+        )
+    breaker = client.get("/api/system/halt").json()["drawdown_breaker"]
+    assert breaker["tripped"] and breaker["reason"] == "down 9%"
+
+    client.delete("/api/system/halt", headers={"X-Trader-Confirm": "true"})
+    assert client.get("/api/system/halt").json()["drawdown_breaker"]["tripped"] is False

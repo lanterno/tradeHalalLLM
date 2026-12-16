@@ -267,6 +267,8 @@ export interface HaltStatus {
   reason: string | null;
   set_by: string | null;
   set_at: string | null;
+  /** The day trader's drawdown breaker (core/drawdown.py); only the GET carries it. */
+  drawdown_breaker?: { account: string; tripped: boolean; reason: string | null; tripped_at: string | null };
 }
 
 /** What one risk meter level sets (core/risk_meter.py). Fractions of equity. */

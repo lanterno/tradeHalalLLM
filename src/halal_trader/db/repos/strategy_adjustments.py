@@ -1,9 +1,7 @@
-"""Strategy-adjustment repository — operator + LLM-driven knob changes.
+"""Strategy-adjustment repository: the self-review's observations.
 
-Records every change to tunable strategy parameters
-(``max_position_pct``, ``stop_loss_pct``, …) with the reasoning the
-self-improvement loop produced. The cycle reads the latest values on
-boot to apply persisted overrides. Matching ``StrategyAdjustmentRepo``
+Rows named after a setting (``max_position_pct``, ...) are history: until
+2026-12-16 the review could move those in the prompt. Matching ``StrategyAdjustmentRepo``
 Protocol in ``protocols.py``.
 """
 
@@ -43,20 +41,6 @@ class StrategyAdjustmentRepoImpl:
             await session.refresh(adj)
             assert adj.id is not None
             return adj.id
-
-    async def get_latest_strategy_adjustments(self) -> dict[str, float]:
-        async with AsyncSession(self._engine) as session:
-            statement = (
-                select(StrategyAdjustment)
-                .order_by(col(StrategyAdjustment.timestamp).desc())
-                .limit(100)
-            )
-            results = await session.exec(statement)
-            latest: dict[str, float] = {}
-            for row in results.all():
-                if row.parameter not in latest:
-                    latest[row.parameter] = row.new_value
-            return latest
 
     async def get_recent_adjustments(self, limit: int = 20) -> list[dict[str, Any]]:
         async with AsyncSession(self._engine) as session:

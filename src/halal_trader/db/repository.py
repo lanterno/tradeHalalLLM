@@ -281,8 +281,5 @@ class Repository:
             parameter, old_value, new_value, reasoning=reasoning
         )
 
-    async def get_latest_strategy_adjustments(self) -> dict[str, float]:
-        return await self._strategy_adjustments.get_latest_strategy_adjustments()
-
     async def get_recent_adjustments(self, limit: int = 20) -> list[dict[str, Any]]:
         return await self._strategy_adjustments.get_recent_adjustments(limit)

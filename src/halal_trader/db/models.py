@@ -508,6 +508,22 @@ class RiskMeter(SQLModel, table=True):
     set_at: datetime | None = Field(default=None, sa_type=sa.DateTime(timezone=True))
 
 
+class DrawdownBreaker(SQLModel, table=True):
+    """One row per day-trader account: its drawdown trip (core/drawdown.py).
+
+    ``tripped_at`` is set while new buys are off. ``resumed_on`` is the day the
+    operator last resumed it, from which the equity peak counts again.
+    """
+
+    __tablename__ = "drawdown_breaker"
+
+    account: str = Field(primary_key=True)
+    tripped_at: datetime | None = Field(default=None, sa_type=sa.DateTime(timezone=True))
+    reason: str | None = None
+    resumed_on: date | None = None
+    resumed_by: str | None = None
+
+
 # ── Schema authority ────────────────────────────────────────────
 #
 # Alembic is the single source of truth for schema. `init_db` opens the

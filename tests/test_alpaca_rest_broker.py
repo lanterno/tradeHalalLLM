@@ -169,7 +169,7 @@ async def test_a_timed_out_order_that_never_landed_is_resubmitted_once_same_id()
 
 async def test_an_order_refusal_comes_back_in_the_shape_the_monitor_reads() -> None:
     """Not retried, not raised: the monitor's wash-trade recovery parses it."""
-    from halal_trader.trading.executor import _extract_order_id
+    from halal_trader.trading.executor import extract_order_id
     from halal_trader.trading.monitor import StockPositionMonitor
 
     posts = 0
@@ -183,7 +183,7 @@ async def test_an_order_refusal_comes_back_in_the_shape_the_monitor_reads() -> N
     result = await _broker(handler).place_order("AMD", "sell", 8)
 
     assert posts == 1
-    assert _extract_order_id(result) == ""
+    assert extract_order_id(result) == ""
     assert StockPositionMonitor._wash_trade_conflict_id(result) == "o-9"
 
 

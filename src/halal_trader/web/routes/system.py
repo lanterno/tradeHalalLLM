@@ -80,9 +80,13 @@ def register(app: FastAPI) -> None:
 
     @app.get("/api/system/halt")
     async def api_get_halt(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
+        from halal_trader.core.drawdown import get_trip
         from halal_trader.core.halt import get_status
+        from halal_trader.portfolio.core_account import configured_day_trader
 
-        return JSONResponse((await get_status(ctx.engine)).to_json())
+        status = (await get_status(ctx.engine)).to_json()
+        breaker = await get_trip(ctx.engine, configured_day_trader())
+        return JSONResponse({**status, "drawdown_breaker": breaker})
 
     # Engaging and clearing the kill-switch: the token (auth middleware) and
     # the confirm header every destructive route needs (middleware/confirm.py).
@@ -99,8 +103,11 @@ def register(app: FastAPI) -> None:
 
     @app.delete("/api/system/halt", dependencies=[Depends(require_confirmation)])
     async def api_clear_halt(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
+        from halal_trader.core.drawdown import resume
         from halal_trader.core.halt import clear_halt
+        from halal_trader.portfolio.core_account import configured_day_trader
 
+        await resume(ctx.engine, configured_day_trader(), resumed_by="dashboard")
         return JSONResponse((await clear_halt(ctx.engine)).to_json())
 
     @app.get("/api/system/risk-meter")

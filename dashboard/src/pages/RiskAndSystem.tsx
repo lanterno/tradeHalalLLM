@@ -309,6 +309,7 @@ export default function RiskAndSystem() {
 
   const [haltReason, setHaltReason] = useState("");
   const engaged = halt.data?.enabled === true;
+  const breaker = halt.data?.drawdown_breaker;
 
   const onEngageHalt = () => {
     const reason = haltReason.trim() || "manual via dashboard";
@@ -328,9 +329,32 @@ export default function RiskAndSystem() {
     clearHaltMut.mutate();
   };
 
+  const onResumeBreaker = () => {
+    if (!confirm("Let the day trader buy again? Its equity peak starts over from today.")) return;
+    clearHaltMut.mutate();
+  };
+
   return (
     <div className="space-y-6 p-4 sm:p-6">
       <h1 className="text-2xl font-bold text-white">Risk & Halt</h1>
+
+      {breaker?.tripped && !engaged ? (
+        <section className="flex flex-col gap-3 rounded-xl border border-loss/40 bg-surface p-4 md:flex-row md:items-center md:justify-between">
+          <div>
+            <p className="text-lg font-bold text-loss">The day trader has stopped buying</p>
+            <p className="text-xs text-muted">
+              Since {formatTime(breaker.tripped_at)}: {breaker.reason}. Its stop exits keep running.
+            </p>
+          </div>
+          <button
+            onClick={onResumeBreaker}
+            disabled={clearHaltMut.isPending}
+            className="rounded-md bg-accent/10 px-4 py-2 text-sm font-medium text-accent hover:bg-accent/20 disabled:opacity-50"
+          >
+            {clearHaltMut.isPending ? "Resuming..." : "Resume"}
+          </button>
+        </section>
+      ) : null}
 
       {/* Halt control */}
       <section className="rounded-xl border border-border bg-surface p-4">

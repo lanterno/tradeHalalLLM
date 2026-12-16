@@ -101,11 +101,15 @@ async def _close_core(settings: Any) -> None:
 
 @click.command("resume")
 def resume() -> None:
-    """Disengage the operator kill-switch."""
+    """Disengage the kill-switch, and the day trader's drawdown breaker."""
 
     async def _resume(engine: Any, settings: Any) -> None:
+        from halal_trader.core import drawdown
         from halal_trader.core import halt as halt_module
+        from halal_trader.portfolio.core_account import configured_day_trader
 
+        if await drawdown.resume(engine, configured_day_trader(), resumed_by="cli"):
+            console.print("[green]Drawdown breaker reset[/green]; its peak starts over today.")
         status = await halt_module.clear_halt(engine)
         console.print(
             f"[green]Kill-switch cleared[/green] "
@@ -121,7 +125,9 @@ def halt_status() -> None:
     """Show the current kill-switch state."""
 
     async def _status(engine: Any, settings: Any) -> None:
+        from halal_trader.core import drawdown
         from halal_trader.core.halt import get_status
+        from halal_trader.portfolio.core_account import configured_day_trader
 
         s = await get_status(engine)
         if s.enabled:
@@ -130,5 +136,8 @@ def halt_status() -> None:
             console.print("[green]Running[/green] — kill-switch is off.")
             if s.set_by:
                 console.print(f"[dim]Last set by {s.set_by} at {s.set_at}: {s.reason}[/dim]")
+        trip = await drawdown.get_trip(engine, configured_day_trader())
+        if trip["tripped"]:
+            console.print(f"[red]DAY TRADER NOT BUYING[/red]: {trip['reason']}")
 
     run_db(_status)

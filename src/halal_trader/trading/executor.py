@@ -118,7 +118,7 @@ def _compute_slippage_pct(
     return -delta / float(estimated_price)
 
 
-def _extract_order_id(order_result: Any) -> str:
+def extract_order_id(order_result: Any) -> str:
     """Return the broker's order id, or ``""`` for malformed responses.
 
     Accepts both the bare order dict (``{"id": "...", ...}``) and the
@@ -583,7 +583,7 @@ class TradeExecutor:
                 order_type="market",
                 time_in_force="day",
             )
-            order_id = _extract_order_id(order_result)
+            order_id = extract_order_id(order_result)
             # The broker call "succeeded" (no exception) but returned a
             # malformed payload — almost certainly a validation error
             # string from upstream. Persist as rejected with a synthetic
@@ -784,7 +784,7 @@ class TradeExecutor:
                     time_in_force="day",
                 )
 
-            order_id = _extract_order_id(result)
+            order_id = extract_order_id(result)
 
             # Path A: sized SELL with malformed response → rejected.
             if not order_id and not is_close_position:

@@ -57,6 +57,10 @@ class PortfolioRiskEngine:
         self._atr_baseline = atr_baseline
         self._equity_peak: float = 0.0
 
+    def seed_peak(self, equity: float) -> None:
+        """Start from a peak reached before this engine was built."""
+        self._equity_peak = max(self._equity_peak, equity)
+
     def evaluate(
         self,
         klines_by_symbol: dict[str, list[Kline]],

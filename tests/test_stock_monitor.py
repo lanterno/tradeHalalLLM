@@ -783,4 +783,4 @@ async def test_one_failing_trade_does_not_skip_the_stops_after_it(monkeypatch):
     await mon._run_loop()
 
     assert checked == ["MSFT"]
-    assert ticks == [{"market_open": True, "open_trades": 2, "failed": 1}]
+    assert ticks == [{"market_open": True, "open_trades": 2, "failed": 1, "unprotected": []}]

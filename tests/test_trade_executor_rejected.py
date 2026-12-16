@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from halal_trader.domain.models import Account, TradeAction, TradeDecision
-from halal_trader.trading.executor import TradeExecutor, _extract_order_id
+from halal_trader.trading.executor import TradeExecutor, extract_order_id
 
 
 @pytest.fixture(autouse=True)
@@ -63,45 +63,45 @@ def _broker(*, place_order_return: object) -> MagicMock:
     return b
 
 
-# ── unit: _extract_order_id ──────────────────────────────────────
+# ── unit: extract_order_id ──────────────────────────────────────
 
 
-def test_extract_order_id_normal_dict():
-    assert _extract_order_id({"id": "abc-123", "status": "filled"}) == "abc-123"
+def testextract_order_id_normal_dict():
+    assert extract_order_id({"id": "abc-123", "status": "filled"}) == "abc-123"
 
 
-def test_extract_order_id_dict_without_id():
-    assert _extract_order_id({"error": "boom"}) == ""
+def testextract_order_id_dict_without_id():
+    assert extract_order_id({"error": "boom"}) == ""
 
 
-def test_extract_order_id_dict_with_empty_id():
-    assert _extract_order_id({"id": ""}) == ""
+def testextract_order_id_dict_with_empty_id():
+    assert extract_order_id({"id": ""}) == ""
 
 
-def test_extract_order_id_non_dict():
-    assert _extract_order_id("Pydantic validation error: ...") == ""
-    assert _extract_order_id(None) == ""
-    assert _extract_order_id([{"id": "should-be-ignored"}]) == ""
+def testextract_order_id_non_dict():
+    assert extract_order_id("Pydantic validation error: ...") == ""
+    assert extract_order_id(None) == ""
+    assert extract_order_id([{"id": "should-be-ignored"}]) == ""
 
 
-def test_extract_order_id_non_string_id_coerced():
-    assert _extract_order_id({"id": 42}) == "42"
+def testextract_order_id_non_string_id_coerced():
+    assert extract_order_id({"id": 42}) == "42"
 
 
-def test_extract_order_id_unwraps_result_envelope():
+def testextract_order_id_unwraps_result_envelope():
     """Upstream Alpaca MCP wraps responses as {"result": {"id": ...}} —
     mirror the same unwrap the get_all_positions parser does."""
-    assert _extract_order_id({"result": {"id": "wrapped-1", "status": "filled"}}) == "wrapped-1"
+    assert extract_order_id({"result": {"id": "wrapped-1", "status": "filled"}}) == "wrapped-1"
 
 
-def test_extract_order_id_wrapped_without_id_returns_empty():
+def testextract_order_id_wrapped_without_id_returns_empty():
     """{"result": {...no id...}} → empty, treated as rejected."""
-    assert _extract_order_id({"result": {"error": "boom"}}) == ""
+    assert extract_order_id({"result": {"error": "boom"}}) == ""
 
 
-def test_extract_order_id_wrapped_result_non_dict():
+def testextract_order_id_wrapped_result_non_dict():
     """{"result": [...]} (list, not dict) → empty."""
-    assert _extract_order_id({"result": [1, 2, 3]}) == ""
+    assert extract_order_id({"result": [1, 2, 3]}) == ""
 
 
 # ── close_position orphan path ──────────────────────────────────

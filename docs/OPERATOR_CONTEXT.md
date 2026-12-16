@@ -172,6 +172,29 @@ day-trader has not beaten its benchmark, and scaling up still needs G1.
   later day leaves the bot down until the token is renewed, with any open
   position unmanaged until then.
 
+## Operator decision of 2026-12-16: a halal trading harness
+
+The operator wants the day-trader to become an agent: "improve as much as
+possible our trader app, and its trading capabilities, also give it arms and
+legs". Agreed order:
+
+1. **Reins** (done 2026-12-16): the drawdown breaker works and survives a
+   restart (HAL-12), the self-review no longer moves limits (part of HAL-14),
+   and a stop rests at Alpaca under every open trade.
+2. **Arms, then legs:** an agent with tools (prices, filings, earnings, news,
+   its own record, a test of an idea on stored history) that buys with a
+   written thesis, holds for days and asks to be woken. On the paper account
+   the day-trader left when it went live.
+3. **Real money:** after two weeks without faults it takes over the small live
+   account. That shows it is safe, not that it makes money.
+4. **One tool at a time**, each measured against a twin without it, and
+   removed if it doesn't change decisions for the better.
+
+Why the twin: every test of ours on public information (HAL-7) found no edge,
+and a six-month record of two LLM trading fleets (arXiv 2609.05663, crypto)
+found none in either, while a stop and target attached at entry helped. A
+limit belongs in code at the order path, not in the prompt.
+
 ## Decisions taken under the operator's delegation (2026-10-04)
 
 The operator asked the agent to take the open decisions itself and to

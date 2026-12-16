@@ -40,6 +40,7 @@ def evaluate_stock_risk(
     bars_by_symbol: dict[str, Any],
     positions: list[Position],
     total_equity: float,
+    equity_peak: float = 0.0,
 ) -> StockRiskOutput:
     """Run the shared risk engine against an Alpaca bars payload.
 
@@ -61,6 +62,8 @@ def evaluate_stock_risk(
         correlation_reduction_factor=settings.stocks.correlation_reduction_factor,
         atr_baseline=settings.stocks.atr_baseline,
     )
+    # The persisted peak (core/drawdown.py): this engine lives for one call.
+    engine.seed_peak(equity_peak)
     state = engine.evaluate(
         klines_by_symbol=klines_by_symbol,
         indicators_cache=indicators_cache,

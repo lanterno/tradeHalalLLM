@@ -36,6 +36,7 @@ from halal_trader.trading.bars import extract_last_price as _extract_last_price
 
 if TYPE_CHECKING:
     from halal_trader.core.post_close import CloseRecorders
+    from halal_trader.trading.protective_stops import FilledStop, ProtectedBroker
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +69,12 @@ class StockPositionMonitor:
         close_recorders: CloseRecorders | None = None,
         notifier: Any = None,
         on_tick: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        stops: ProtectedBroker | None = None,
     ) -> None:
         self._mcp = mcp
+        # Keeps a stop resting at the broker under every open trade
+        # (trading/protective_stops.py). None in tests that don't need it.
+        self._stops = stops
         # Called after every completed tick (market open or not) so liveness
         # is visible outside the process; a tick that raises does not call
         # it, which is what makes a crash-looping monitor show up as stale.
@@ -124,7 +129,9 @@ class StockPositionMonitor:
                     await asyncio.sleep(60)
                     continue
 
-                open_trades = await self._repo.get_open_trades()
+                open_trades, unprotected = await self._sync_stops(
+                    await self._repo.get_open_trades()
+                )
                 failed = 0
                 for trade in open_trades:
                     if not trade.stop_loss and not trade.target_price:
@@ -140,7 +147,12 @@ class StockPositionMonitor:
                         failed += 1
                         logger.warning("Stock monitor check failed for %s: %r", trade.symbol, e)
                 await self._tick_done(
-                    {"market_open": True, "open_trades": len(open_trades), "failed": failed}
+                    {
+                        "market_open": True,
+                        "open_trades": len(open_trades),
+                        "failed": failed,
+                        "unprotected": unprotected,
+                    }
                 )
             except asyncio.CancelledError:
                 break
@@ -151,6 +163,42 @@ class StockPositionMonitor:
                 await asyncio.sleep(self._check_interval)
             except asyncio.CancelledError:
                 break
+
+    async def _sync_stops(self, trades: list[Any]) -> tuple[list[Any], list[str]]:
+        """Bring the resting stops in line and book those that filled.
+
+        Returns the trades still open, and the symbols with no resting stop. A
+        failure leaves the stops to this monitor for the tick, as before.
+        """
+        if self._stops is None:
+            return trades, []
+        try:
+            synced = await self._stops.sync(trades)
+        except Exception as e:  # noqa: BLE001 -- tried again on the next tick
+            logger.warning("Resting stops not synced: %r", e)
+            return trades, sorted({t.symbol for t in trades})
+        still_open = []
+        for trade in trades:
+            if (stop := synced.filled.get(trade.id)) is not None:
+                await self._book_filled_stop(trade, stop)
+            else:
+                still_open.append(trade)
+        return still_open, synced.unprotected
+
+    async def book_filled_stops(self) -> None:
+        """Book stops that filled since the last tick (before the end-of-day close,
+        which would otherwise record those trades as sold at their entry price)."""
+        await self._sync_stops(await self._repo.get_open_trades())
+
+    async def _book_filled_stop(self, trade: Any, stop: FilledStop) -> None:
+        await self._book_exit(
+            trade,
+            stop.price,
+            "stop_loss",
+            {"id": stop.order_id},
+            datetime.now(UTC),
+            stop.quantity,
+        )
 
     async def _tick_done(self, detail: dict[str, Any]) -> None:
         if self._on_tick is None:
@@ -432,7 +480,7 @@ class StockPositionMonitor:
         DB by the time this runs, so a ledger-write failure must not break
         the exit flow (notifier / post-close still follow).
         """
-        from halal_trader.trading.executor import _extract_order_id
+        from halal_trader.trading.executor import extract_order_id
 
         qty = float(sell_qty or 0)
         if qty <= 0:
@@ -443,7 +491,7 @@ class StockPositionMonitor:
                 side="sell",
                 quantity=qty,
                 price=price,
-                order_id=_extract_order_id(result),
+                order_id=extract_order_id(result),
                 status="filled",
                 llm_reasoning=f"monitor exit ({reason})",
                 submitted_at=submitted_at,
@@ -474,6 +522,11 @@ class StockPositionMonitor:
         if held is None:
             return  # broker lookup flaked — skip this tick, retry the next one
         sell_qty = min(float(trade.quantity or 0.0), held)
+        if sell_qty <= 0 and self._stops is not None:
+            # The resting stop may have sold it since this tick began.
+            if (stop := await self._stops.filled_stop(trade)) is not None:
+                await self._book_filled_stop(trade, stop)
+                return
         if sell_qty <= 0:
             # Broker holds nothing long (flat, or already short). A sell here
             # would OPEN a short. Close the stale DB row so the monitor stops
@@ -535,6 +588,18 @@ class StockPositionMonitor:
                 )
                 return
 
+        await self._book_exit(trade, price, reason, result, submitted_at, sell_qty)
+
+    async def _book_exit(
+        self,
+        trade: Any,
+        price: float,
+        reason: str,
+        result: dict[str, Any],
+        submitted_at: datetime,
+        sell_qty: float,
+    ) -> None:
+        """Record an executed exit: the trade closed, its SELL row, the alerts."""
         await self._repo.close_trade(trade.id, exit_price=price, exit_reason=reason)
         # Ledger consistency: record the executed sell as its own SELL row so
         # the reconcile signed sum nets this position to zero (close_trade

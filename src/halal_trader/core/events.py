@@ -42,6 +42,8 @@ LLM_INSUFFICIENT_QUOTA: Final[str] = "llm.insufficient_quota"
 # ── Risk / Reconciliation ──────────────────────────────────────
 RECONCILE_DRIFT: Final[str] = "reconcile.drift"
 SAFEGUARD_VIOLATION: Final[str] = "safeguards.violation"
+# The day trader fell its limit below its equity peak: no new buys until resumed.
+DRAWDOWN_TRIPPED: Final[str] = "risk.drawdown.tripped"
 
 # ── Scheduler ───────────────────────────────────────────────────
 # Every scheduled job's run (TradingBot._job), under one job_id.

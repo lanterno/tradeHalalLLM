@@ -193,6 +193,8 @@ async def test_end_of_day_beats_and_prunes_the_audit_log(engine: AsyncEngine) ->
     bot = _bot(engine)
     bot._news_reactor = None
     bot._self_review = None
+    # Booking the filled stops fails; the close must run all the same.
+    bot._monitor = MagicMock(book_filled_stops=AsyncMock(side_effect=RuntimeError("broker down")))
     executor = MagicMock(close_all=AsyncMock(return_value={}))
     portfolio = MagicMock(record_day_end=AsyncMock(return_value={}))
     bot._require_initialized = MagicMock(return_value=(None, executor, portfolio, None))  # type: ignore[method-assign]
@@ -208,12 +210,14 @@ async def test_end_of_day_beats_and_prunes_the_audit_log(engine: AsyncEngine) ->
         sched.asyncio.sleep = real_sleep  # type: ignore[assignment]
 
     assert STOCK_EOD in await read_beats(engine)
+    executor.close_all.assert_awaited_once()
     bot._prune_audit_log.assert_awaited_once()
     bot._notifier.notify_daily_summary.assert_awaited_once()
 
     # A failed end-of-day leaves no beat (so it is caught up), but still prunes.
     executor.close_all = AsyncMock(side_effect=RuntimeError("broker down"))
     other = _bot(engine)
+    other._monitor = None
     other._require_initialized = bot._require_initialized  # type: ignore[method-assign]
     other._prune_audit_log = AsyncMock()  # type: ignore[method-assign]
     await other.end_of_day()

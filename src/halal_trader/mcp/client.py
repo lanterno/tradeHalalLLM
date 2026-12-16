@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+from collections.abc import Sequence
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from pathlib import Path
@@ -450,6 +451,42 @@ class AlpacaMCPClient:
                 "time_in_force": time_in_force,
             },
         )
+
+    async def place_stop_order(
+        self, symbol: str, quantity: float, stop_price: float, *, client_order_id: str
+    ) -> Any:
+        """A day sell-stop (it becomes a market order at ``stop_price``)."""
+        whole = float(quantity).is_integer()
+        return await self.call_tool(
+            "place_stock_order",
+            {
+                "symbol": symbol,
+                "side": "sell",
+                "qty": str(int(quantity)) if whole else repr(float(quantity)),
+                "type": "stop",
+                "stop_price": f"{stop_price:.2f}",
+                "time_in_force": "day",
+                "client_order_id": client_order_id,
+            },
+        )
+
+    async def list_orders(
+        self, *, status: str, symbols: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
+        """Orders by status (``open``, ``closed``, ``all``), newest first, at most 500.
+
+        A refusal raises: read as "no orders" it would leave a resting stop
+        unnoticed.
+        """
+        args: dict[str, Any] = {"status": status, "limit": 500}
+        if symbols:
+            args["symbols"] = ",".join(symbols)
+        raw = await self.call_tool("get_orders", args, raise_on_error=True)
+        if isinstance(raw, dict):
+            raw = raw.get("result", raw)
+        if not isinstance(raw, list):
+            raise MCPToolError(f"get_orders: expected a list, got {str(raw)[:200]}")
+        return [dict(o) for o in raw]
 
     async def get_order_by_id(self, order_id: str) -> dict[str, Any]:
         """Fetch a single order by id — used for fill confirmation polling."""

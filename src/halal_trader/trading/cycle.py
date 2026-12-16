@@ -13,6 +13,7 @@ from halal_trader.trading.strategy import TradingStrategy
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
+    from halal_trader.core.drawdown import Drawdown
     from halal_trader.core.safeguards import LiveModeChecker
     from halal_trader.notifications.telegram import AlertSink
 
@@ -151,6 +152,31 @@ class TradingCycleService(BaseCycleService):
             logger.warning("Risk meter unreadable: %r", e)
             return None
 
+    async def _read_drawdown(self, equity: float) -> Drawdown | None:
+        """The drawdown breaker at this equity, alerting when it trips now.
+
+        Raises when it can't be read: the cycle fails and alerts, and buys nothing.
+        """
+        if self._engine is None:
+            return None
+        from halal_trader.config import get_settings
+        from halal_trader.core import drawdown, events
+        from halal_trader.portfolio.core_account import configured_day_trader
+
+        state, tripped_now = await drawdown.check(
+            self._engine,
+            configured_day_trader(),
+            equity=equity,
+            max_drawdown_pct=get_settings().stocks.max_drawdown_pct,
+        )
+        if tripped_now and self._alerts is not None:
+            await self._alerts.notify(
+                events.DRAWDOWN_TRIPPED,
+                f"The day trader stopped buying: {state.reason}. Exits still run. "
+                "`halal-trader resume` lets it buy again.",
+            )
+        return state
+
     async def _run_cycle_impl(self) -> None:
         self._executor.risk_level = await self._read_risk_level()
         account = await self._broker.get_account_info()
@@ -165,6 +191,13 @@ class TradingCycleService(BaseCycleService):
             if not safe:
                 logger.error("Stock live-mode safeguard tripped — refusing to trade.")
                 return
+
+        drawdown = await self._read_drawdown(account.effective_equity)
+        if drawdown is not None and drawdown.tripped:
+            # The reactor reads this between cycles and stops too.
+            self.last_risk_halt = f"Drawdown breaker: {drawdown.reason}"
+            logger.warning("No new trades until resumed. %s", self.last_risk_halt)
+            return
 
         positions = await self._broker.get_all_positions()
 
@@ -198,7 +231,7 @@ class TradingCycleService(BaseCycleService):
         await run_stages(
             state,
             [
-                BuildStockRiskStage(),
+                BuildStockRiskStage(equity_peak=drawdown.peak if drawdown else 0.0),
                 BuildTimeframeStage(self._timeframes),
                 BuildCatalystsStage(self._catalyst_feed),
                 # 7-day lookback — stocks cycle is daily-ish (15min cron,

@@ -54,6 +54,7 @@ from halal_trader.trading.catalysts import StockCatalystFeed
 from halal_trader.trading.cycle import TradingCycleService
 from halal_trader.trading.executor import TradeExecutor
 from halal_trader.trading.portfolio import PortfolioTracker
+from halal_trader.trading.protective_stops import ProtectedBroker
 from halal_trader.trading.strategy import TradingStrategy
 from halal_trader.trading.timeframes import StockTimeframeAnalyzer
 
@@ -162,7 +163,10 @@ class TradingBot:
         self._repo: Repository | None = None
         self._bundle: RepoBundle | None = None
         self._broker_client = AlpacaMCPClient()
-        self.broker: Broker = self._broker_client
+        # Keeps a stop at Alpaca under every open trade, and lifts it before
+        # any other order for the symbol.
+        self._stops = ProtectedBroker(self._broker_client)
+        self.broker: Broker = self._stops
         self.screener: ComplianceScreener | None = None
         self.executor: TradeExecutor | None = None
         self.portfolio: PortfolioTracker | None = None
@@ -344,6 +348,7 @@ class TradingBot:
             trend_break_ma_period=self.settings.stocks.trend_break_ma_period,
             trend_break_timeframe=self.settings.stocks.trend_break_timeframe,
             on_tick=lambda detail: beat(self._engine, STOCK_MONITOR, detail),
+            stops=self._stops,
             notifier=self._notifier,
         )
 
@@ -410,19 +415,13 @@ class TradingBot:
             self._stocks_news = StockNewsCollector()
             logger.info("StockNews backend: Yahoo (fallback — FINNHUB_API_KEY not set)")
 
-        # Stocks-side self-review — reviews closed Trade round-trips and
-        # suggests bounded knob overrides (``max_position_pct``,
-        # ``daily_loss_limit``). A small knob menu because
-        # ``TradingStrategy`` doesn't carry global SL/TP fallbacks.
-        # ``load_from_db`` restores any prior adjustments so they survive
-        # a process restart.
+        # Reviews closed round trips into observations for the next prompts.
+        # It sets no limit (trading/self_improve.py).
         stocks_self_review = StockTradeSelfReview(
             llm,
             strategy_adjustments=bundle.strategy_adjustments,
             trades=bundle.trades,
-            strategy=strategy,
         )
-        await stocks_self_review.load_from_db()
         self._self_review = stocks_self_review
 
         # News-momentum reactor. Off when Finnhub key is unset — the
@@ -1341,6 +1340,11 @@ class TradingBot:
         if off := _off_schedule(STOCK_EOD, scheduled):
             return off
         _, executor, portfolio, _ = self._require_initialized()
+        if self._monitor is not None:
+            try:
+                await self._monitor.book_filled_stops()
+            except Exception as exc:  # noqa: BLE001 -- the close below must run whatever happens
+                logger.warning("Filled stops not booked before the close: %r", exc)
         close_result = await executor.close_all()
         logger.info("Close all positions result: %s", close_result)
         await asyncio.sleep(5)  # let the closes fill before the day's P&L is read
@@ -1352,7 +1356,7 @@ class TradingBot:
         logger.info("Day summary: %s", summary)
 
         # End-of-day self-review: the day's closed round-trips, the LLM's
-        # lessons, bounded knob overrides. It must not stop the report.
+        # lessons. It must not stop the report.
         if self._self_review:
             try:
                 review = await self._self_review.review(lookback_days=1)

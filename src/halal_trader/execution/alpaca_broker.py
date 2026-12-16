@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -250,6 +251,7 @@ class AlpacaRestBroker:
         time_in_force: str = "day",
         *,
         client_order_id: str | None = None,
+        stop_price: float | None = None,
     ) -> Any:
         """Submit an order exactly once, even across a timeout.
 
@@ -273,6 +275,8 @@ class AlpacaRestBroker:
             "time_in_force": time_in_force,
             "client_order_id": client_order_id,
         }
+        if stop_price is not None:
+            body["stop_price"] = f"{stop_price:.2f}"
         for attempt in range(2):
             try:
                 return await self._request("POST", self._trading("/v2/orders"), json=body)
@@ -297,11 +301,31 @@ class AlpacaRestBroker:
                     raise
         raise RuntimeError("unreachable")
 
+    async def place_stop_order(
+        self, symbol: str, quantity: float, stop_price: float, *, client_order_id: str
+    ) -> Any:
+        """A day sell-stop (it becomes a market order at ``stop_price``)."""
+        return await self.place_order(
+            symbol,
+            "sell",
+            quantity,
+            order_type="stop",
+            client_order_id=client_order_id,
+            stop_price=stop_price,
+        )
+
     async def get_open_orders(self) -> list[dict[str, Any]]:
         """Every order not yet final (new, accepted, partially filled, ...)."""
-        raw = await self._request(
-            "GET", self._trading("/v2/orders"), params={"status": "open", "limit": 500}
-        )
+        return await self.list_orders(status="open")
+
+    async def list_orders(
+        self, *, status: str, symbols: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
+        """Orders by status (``open``, ``closed``, ``all``), newest first, at most 500."""
+        params: dict[str, Any] = {"status": status, "limit": 500}
+        if symbols:
+            params["symbols"] = ",".join(symbols)
+        raw = await self._request("GET", self._trading("/v2/orders"), params=params)
         if not isinstance(raw, list):
             raise BrokerError(200, f"orders: expected a list, got {type(raw).__name__}")
         return [dict(o) for o in raw]

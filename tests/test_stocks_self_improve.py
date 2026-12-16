@@ -1,282 +1,62 @@
-"""Tests for the stocks-side :class:`StockTradeSelfReview`.
-
-Pins the knob menu shape, repo wiring, prompt asset label, the
-``daily_loss_limit`` knob clamping correctly, and that knobs outside
-the menu are dropped.
-"""
+"""The self-review writes observations and sets no limit (trading/self_improve.py)."""
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
+from halal_trader.trading.self_improve import ReviewResult, StockTradeSelfReview
 
-from halal_trader.trading.self_improve import (
-    _STOCK_SAFE_BOUNDS,
-    _STOCK_STRATEGY_PARAM_MAP,
-    ReviewResult,
-    StockTradeSelfReview,
-    StrategyAdjustment,
-)
+TRIP = {
+    "symbol": "NVDA",
+    "pnl": -5.0,
+    "pnl_pct": -0.01,
+    "buy_price": 100.0,
+    "sell_price": 99.0,
+    "duration_minutes": 30.0,
+    "exit_reason": "stop_loss",
+}
 
 
-def _review(
-    *,
-    llm_response: dict | None = None,
-    llm_error: Exception | None = None,
-    strategy: object | None = None,
-) -> tuple[StockTradeSelfReview, MagicMock, MagicMock, MagicMock]:
-    """Build a review with mocked repos + LLM. Returns (review, llm,
-    strategy_adjustments_repo, trades_repo) so each test can assert
-    on the seams it cares about."""
+def _review(reply: dict[str, Any] | None = None) -> tuple[StockTradeSelfReview, Any, Any]:
     llm = MagicMock()
-    if llm_error is not None:
-        llm.generate_json = AsyncMock(side_effect=llm_error)
-    else:
-        llm.generate_json = AsyncMock(
-            return_value=llm_response
-            or {
-                "observations": [],
-                "parameter_adjustments": {},
-                "symbols_to_avoid": [],
-                "strategy_notes": "",
-            }
-        )
-    strategy_adjustments = MagicMock()
-    strategy_adjustments.get_latest_strategy_adjustments = AsyncMock(return_value={})
-    strategy_adjustments.record_strategy_adjustment = AsyncMock()
-    trades = MagicMock()
-    trades.get_completed_stock_round_trips = AsyncMock(return_value=[])
+    llm.generate_json = AsyncMock(return_value=reply or {})
+    adjustments = MagicMock(record_strategy_adjustment=AsyncMock())
+    trades = MagicMock(get_completed_stock_round_trips=AsyncMock(return_value=[TRIP]))
+    review = StockTradeSelfReview(llm=llm, strategy_adjustments=adjustments, trades=trades)
+    return review, adjustments, trades
 
-    review = StockTradeSelfReview(
-        llm=llm,
-        strategy_adjustments=strategy_adjustments,
-        trades=trades,
-        strategy=strategy,
+
+async def test_observations_are_stored_for_the_next_sessions():
+    review, adjustments, trades = _review({"observations": ["buys at the open lost", " "]})
+    result = await review.review()
+    assert result.observations == ["buys at the open lost", " "]
+    adjustments.record_strategy_adjustment.assert_awaited_once_with(
+        parameter="self_review_observation",
+        old_value=None,
+        new_value=0.0,
+        reasoning="buys at the open lost",
     )
-    return review, llm, strategy_adjustments, trades
+    trades.get_completed_stock_round_trips.assert_awaited_once_with(limit=100, lookback_days=1)
 
 
-# ── Class-attr config ─────────────────────────────────────────
-
-
-def test_class_attrs_match_stocks_menu():
-    """Pin: only 2 knobs, both tied to the strategy's existing instance
-    attributes. Adding a third knob requires (1) a new bounds entry,
-    (2) a new STRATEGY_PARAM_MAP entry, AND (3) updating the JSON
-    schema in the system prompt — all three must stay in sync."""
-    assert set(_STOCK_SAFE_BOUNDS) == {"max_position_pct", "daily_loss_limit"}
-    assert set(_STOCK_STRATEGY_PARAM_MAP) == {"max_position_pct", "daily_loss_limit"}
-    # Strategy attribute names match the leading-underscore convention
-    # the setattr loop in ``_apply_to_strategy`` expects.
-    assert _STOCK_STRATEGY_PARAM_MAP["max_position_pct"] == "_max_position_pct"
-    assert _STOCK_STRATEGY_PARAM_MAP["daily_loss_limit"] == "_daily_loss_limit"
-
-
-def test_system_prompt_mentions_stock_trading():
-    """The system prompt must say "stock" — the LLM uses the asset
-    label to anchor its review (mentioning the wrong asset would
-    produce nonsense suggestions like "RSI threshold" knobs that
-    don't exist on the stocks strategy)."""
-    review, *_ = _review()
-    assert "stock trading decisions" in review._SYSTEM_PROMPT
-    # And the JSON schema only lists the 2 stocks knobs — nothing like
-    # rsi_buy_threshold or stop_loss_pct that the strategy doesn't have.
-    assert "max_position_pct" in review._SYSTEM_PROMPT
-    assert "daily_loss_limit" in review._SYSTEM_PROMPT
-    assert "rsi_buy_threshold" not in review._SYSTEM_PROMPT
-    assert "stop_loss_pct" not in review._SYSTEM_PROMPT
-
-
-# ── Repo wiring ───────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_fetch_round_trips_calls_stock_repo_method():
-    """The review reads ``TradeRepo.get_completed_stock_round_trips``;
-    a wrong repo method would mean a silently empty review."""
-    review, _, _, trades = _review()
-    await review._fetch_round_trips(limit=10, lookback_days=1)
-    trades.get_completed_stock_round_trips.assert_awaited_once_with(limit=10, lookback_days=1)
-
-
-@pytest.mark.asyncio
-async def test_load_from_db_filters_to_stocks_safe_bounds():
-    """An adjustment row for a knob the stock strategy doesn't have (e.g.
-    ``stop_loss_pct``) must NOT load onto the review state — it would
-    either no-op or, worse, write to the wrong attribute."""
-    review, _, strategy_adjustments, _ = _review()
-    # Simulate a DB with rows off the menu (in practice the query is
-    # scoped, but the filter is defense-in-depth).
-    strategy_adjustments.get_latest_strategy_adjustments = AsyncMock(
-        return_value={
-            "max_position_pct": 0.22,  # stocks knob — keep
-            "daily_loss_limit": 0.025,  # stocks knob — keep
-            "stop_loss_pct": 0.008,  # not a stocks knob — DROP
-            "rsi_buy_threshold": 35.0,  # not a stocks knob — DROP
-        }
+async def test_a_limit_the_model_suggests_goes_nowhere():
+    """It once told the next prompt a limit the order code did not enforce."""
+    review, adjustments, _ = _review(
+        {"parameter_adjustments": {"max_position_pct": 0.3, "daily_loss_limit": 0.05}}
     )
-    await review.load_from_db()
-    assert set(review._active_adjustments) == {"max_position_pct", "daily_loss_limit"}
-    assert review._active_adjustments["max_position_pct"] == 0.22
-    assert review._active_adjustments["daily_loss_limit"] == 0.025
+    await review.review()
+    adjustments.record_strategy_adjustment.assert_not_awaited()
+    assert review.format_adjustments_for_prompt() == ""
+    for knob in ("max_position_pct", "daily_loss_limit"):
+        assert knob not in review._SYSTEM_PROMPT
 
 
-# ── Bounds clamping (stocks-specific values) ─────────────────
+async def test_symbols_to_avoid_reach_the_prompt():
+    review, _, _ = _review({"symbols_to_avoid": ["INTU"]})
+    await review.review()
+    assert "INTU" in review.format_adjustments_for_prompt()
 
 
-@pytest.mark.asyncio
-async def test_review_clamps_max_position_pct_to_stocks_bounds():
-    """LLM suggests out-of-bounds values; ``_parse_review`` clamps each
-    to its knob's window in ``_STOCK_SAFE_BOUNDS``."""
-    trades_response = [
-        {
-            "symbol": "AAPL",
-            "buy_price": 180.0,
-            "sell_price": 175.0,
-            "pnl": -50.0,
-            "pnl_pct": -0.028,
-            "duration_minutes": 30.0,
-            "exit_reason": "stop_loss",
-        }
-    ]
-    review, llm, strategy_adjustments, trades = _review(
-        llm_response={
-            "observations": ["stops too tight"],
-            "parameter_adjustments": {
-                "max_position_pct": 0.50,  # over the high bound — clamp to 0.30
-                "daily_loss_limit": 0.001,  # under the low bound — clamp to 0.005
-            },
-            "symbols_to_avoid": [],
-            "strategy_notes": "",
-        },
-    )
-    trades.get_completed_stock_round_trips = AsyncMock(return_value=trades_response)
-
-    result = await review.review(lookback_days=1)
-
-    persisted = {
-        c.kwargs["parameter"]: c.kwargs["new_value"]
-        for c in strategy_adjustments.record_strategy_adjustment.await_args_list
-        # Filter out the self_review_observation rows that the
-        # feed-forward loop writes alongside actual adjustments —
-        # this test only asserts on tunable-knob writes.
-        if c.kwargs["parameter"] != "self_review_observation"
-    }
-    assert persisted == {"max_position_pct": 0.30, "daily_loss_limit": 0.005}
-    assert {a.parameter for a in result.adjustments} == {
-        "max_position_pct",
-        "daily_loss_limit",
-    }
-
-
-@pytest.mark.asyncio
-async def test_review_drops_knobs_off_the_menu_silently():
-    """LLM (perhaps confused by a stale prompt) emits knobs the stock strategy lacks
-    on a stocks review. The ``param not in _SAFE_BOUNDS``
-    guard drops them — must not appear in persisted adjustments,
-    must not be applied to the strategy."""
-    strategy = MagicMock(spec=["_max_position_pct", "_daily_loss_limit"])
-    review, _, strategy_adjustments, trades = _review(
-        llm_response={
-            "observations": [],
-            "parameter_adjustments": {
-                "stop_loss_pct": 0.012,  # not a stocks knob — DROP
-                "rsi_buy_threshold": 30.0,  # not a stocks knob — DROP
-                "max_position_pct": 0.18,  # valid stocks knob
-            },
-            "symbols_to_avoid": [],
-            "strategy_notes": "",
-        },
-        strategy=strategy,
-    )
-    trades.get_completed_stock_round_trips = AsyncMock(
-        return_value=[
-            {
-                "symbol": "MSFT",
-                "buy_price": 400,
-                "sell_price": 395,
-                "pnl": -5,
-                "pnl_pct": -0.0125,
-                "duration_minutes": 45.0,
-                "exit_reason": "stop_loss",
-            }
-        ]
-    )
-
-    result = await review.review(lookback_days=1)
-
-    persisted = {
-        c.kwargs["parameter"]
-        for c in strategy_adjustments.record_strategy_adjustment.await_args_list
-    }
-    assert persisted == {"max_position_pct"}  # the off-menu knobs never made it
-    assert {a.parameter for a in result.adjustments} == {"max_position_pct"}
-    # And the strategy didn't sprout a phantom stop_loss_pct attribute.
-    assert not hasattr(strategy, "_stop_loss_pct")
-
-
-# ── Strategy mutation ─────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_review_mutates_strategy_max_position_pct():
-    """Happy path: the live strategy's ``_max_position_pct`` is
-    overwritten in-place so the next analyze() call uses the
-    adjusted value."""
-    strategy = MagicMock(spec=["_max_position_pct", "_daily_loss_limit"])
-    strategy._max_position_pct = 0.20
-    strategy._daily_loss_limit = 0.02
-    review, _, _, trades = _review(
-        llm_response={
-            "observations": [],
-            "parameter_adjustments": {"max_position_pct": 0.15},
-            "symbols_to_avoid": [],
-            "strategy_notes": "",
-        },
-        strategy=strategy,
-    )
-    trades.get_completed_stock_round_trips = AsyncMock(
-        return_value=[
-            {
-                "symbol": "TSLA",
-                "buy_price": 200,
-                "sell_price": 195,
-                "pnl": -5,
-                "pnl_pct": -0.025,
-                "duration_minutes": 10.0,
-                "exit_reason": "stop_loss",
-            }
-        ]
-    )
-
-    await review.review(lookback_days=1)
-
-    assert strategy._max_position_pct == 0.15  # mutated in-place
-    assert strategy._daily_loss_limit == 0.02  # untouched
-
-
-# ── format_adjustments_for_prompt (stocks-flavored) ─────────
-
-
-def test_format_adjustments_uses_stocks_friendly_labels():
-    """Active adjustments render as plain ``- key: value`` lines;
-    pinned to catch a future refactor that breaks the contract."""
-    review, *_ = _review()
-    review._active_adjustments = {"max_position_pct": 0.18, "daily_loss_limit": 0.015}
-    review._symbols_to_avoid = ["GME"]
-    out = review.format_adjustments_for_prompt()
-    assert "max_position_pct: 0.18" in out
-    assert "daily_loss_limit: 0.015" in out
-    assert "GME" in out
-
-
-# ── Misc smoke ────────────────────────────────────────────────
-
-
-def test_result_dataclasses_construct_with_defaults():
+def test_result_constructs_with_defaults():
     assert ReviewResult().observations == []
-    assert (
-        StrategyAdjustment(parameter="x", old_value=None, new_value=0.1, reasoning="").parameter
-        == "x"
-    )

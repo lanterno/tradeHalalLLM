@@ -159,8 +159,9 @@ class BuildStockRiskStage:
 
     name = "evaluate_stock_risk"
 
-    def __init__(self, settings: Any | None = None) -> None:
+    def __init__(self, settings: Any | None = None, *, equity_peak: float = 0.0) -> None:
         self._settings = settings
+        self._equity_peak = equity_peak
 
     async def run(self, state: CycleState) -> CycleState:
         if not state.bars:
@@ -181,6 +182,7 @@ class BuildStockRiskStage:
                 bars_by_symbol=state.bars,
                 positions=state.open_positions,
                 total_equity=float(equity),
+                equity_peak=self._equity_peak,
             )
             state.risk_text = output.risk_text
             state.indicators_cache = output.indicators_by_symbol
