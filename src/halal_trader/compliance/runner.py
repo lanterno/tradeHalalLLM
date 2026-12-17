@@ -58,7 +58,8 @@ Concept choices (each a judgment call, recorded here):
   of STWD's revenue is InterestAndFeeIncomeLoansCommercial, which v10 did not
   read. Revenue = Revenues, else RevenueFromContractWithCustomerExcluding-
   AssessedTax, else the Including variant, else SalesRevenueNet. All from the
-  latest calendar-year frame that has them.
+  latest fiscal year that has them, this calendar year's included once its
+  report is due (``_annual``).
 * loans held = the largest of MortgageLoansOnRealEstate, LoansAndLeases-
   ReceivableNetReportedAmount, FinancingReceivableExcludingAccruedInterest-
   AfterAllowanceForCreditLoss and NotesReceivableNet, against Assets: a REIT
@@ -152,7 +153,12 @@ MAX_FAILED_SHARE = 0.02
 #      ticker's days; partial rescreens pass the day's other rows as peers.
 # v14: the index veto counts a reused ticker for its current holder only from the
 #      day it took it; a placeholder CUSIP ("N/A") recovers no ticker.
-METHOD = "aaoifi-sec-v14"
+# v15: interest and revenue of a fiscal year that ended inside this calendar year
+#      are read once its report is due; until then they were a year behind.
+METHOD = "aaoifi-sec-v15"
+# Every 10-K is due within 90 days of its year's end. The frames do not say when a
+# figure was first filed, so a screen of a past day waits that long to see it.
+ANNUAL_REPORT_DUE = timedelta(days=90)
 UNMAPPED = "not an SEC registrant (or ticker not mapped)"
 _MIN_MONTHS = 12
 
@@ -356,9 +362,14 @@ async def _instant(
 
 
 async def _annual(sec: SecClient, concept: str, as_of: date) -> list[dict[int, Fact]]:
+    """The fiscal years a screen of ``as_of`` may read. Many end inside the calendar
+    year (Micron's in early September): those count once their report is due."""
+    due = as_of - ANNUAL_REPORT_DUE
+    this_year = await sec.frame("us-gaap", concept, "USD", f"CY{as_of.year}")
     return [
-        await sec.frame("us-gaap", concept, "USD", f"CY{y}")
-        for y in (as_of.year - 1, as_of.year - 2)
+        {cik: fact for cik, fact in this_year.items() if fact.end <= due},
+        await sec.frame("us-gaap", concept, "USD", f"CY{as_of.year - 1}"),
+        await sec.frame("us-gaap", concept, "USD", f"CY{as_of.year - 2}"),
     ]
 
 

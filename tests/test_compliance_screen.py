@@ -9,7 +9,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.compliance.aaoifi import Fundamentals, prohibited_activity, screen
-from halal_trader.compliance.runner import recent_quarter_instants, run_screen
+from halal_trader.compliance.runner import (
+    _annual,
+    _newest,
+    recent_quarter_instants,
+    run_screen,
+)
 from halal_trader.compliance.sec import Company, Fact
 
 
@@ -448,3 +453,25 @@ def test_a_mis_scaled_share_count_gives_way_to_the_smaller() -> None:
     assert share_count(None, 1_100.0) == 1_100.0
     assert share_count(1_000.0, None) == 1_000.0
     assert share_count(None, None) is None
+
+
+async def test_a_fiscal_year_that_ended_this_summer_is_read_once_its_report_is_due() -> None:
+    """Micron's year ends in early September; its sales had tripled while the screen
+    still divided its interest by last year's."""
+    ended = date(2026, 9, 3)
+    asked: list[str] = []
+
+    class Sec:
+        async def frame(self, taxonomy: str, concept: str, unit: str, period: str):  # type: ignore[no-untyped-def]
+            asked.append(period)
+            return {
+                "CY2026": {1: Fact(133.0, ended, "c")},
+                "CY2025": {1: Fact(37.0, date(2025, 8, 28), "b"), 2: Fact(5.0, ended, "b")},
+            }.get(period, {})
+
+    async def revenue(as_of: date) -> float | None:
+        return _newest(await _annual(Sec(), "Revenues", as_of), 1)  # type: ignore[arg-type]
+
+    assert await revenue(date(2026, 12, 1)) == 37.0  # 89 days on: not due, so not assumed
+    assert await revenue(date(2026, 12, 2)) == 133.0
+    assert asked[:3] == ["CY2026", "CY2025", "CY2024"]
