@@ -46,6 +46,7 @@ from halal_trader.data.alpaca_market import AlpacaMarketData
 from halal_trader.db.models import AgentSession, AgentWatch
 from halal_trader.execution.alpaca_broker import AlpacaRestBroker
 from halal_trader.foresight import nightly
+from halal_trader.foresight.ledger import in_time
 from halal_trader.market_hours import (
     effective_close_time,
     is_market_open_local,
@@ -506,7 +507,9 @@ class Runner:
         self._looked_for_bars = now
         try:
             day = await newest_bar_day(self._engine)
-            if day is None or await nightly.already_done(self._engine, day):
+            # Between the close and the day's bars, the newest day is yesterday's: too late
+            # to forecast from, and not to be used up.
+            if day is None or not in_time(day) or await nightly.already_done(self._engine, day):
                 return
             if not await claim_once(self._engine, f"foresight:{day.isoformat()}"):
                 return
@@ -523,7 +526,8 @@ class Runner:
             await self._alerts.notify("foresight.failed", f"the night's work failed: {exc!r}")
             return
         await self._notifier.send(
-            f"<b>Foresight</b> (paper), {done.day}\n{html.escape(done.line()[:900])}"
+            f"<b>Foresight</b> (paper), {done.day}\n{html.escape(done.line()[:900])}",
+            silent=True,
         )
 
     async def _tell(self, kind: str, message: str) -> None:

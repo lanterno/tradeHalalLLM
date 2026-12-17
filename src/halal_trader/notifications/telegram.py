@@ -44,13 +44,14 @@ class TelegramNotifier:
             await self._client.aclose()
             self._client = None
 
-    async def send(self, message: str, *, parse_mode: str = "HTML") -> bool:
+    async def send(self, message: str, *, parse_mode: str = "HTML", silent: bool = False) -> bool:
         """Send a message to the configured Telegram chat.
 
         On a parse-entities 400 (a stray ``<`` / ``>`` / ``&`` in interpolated
         free text — e.g. a headline or a "change X < Y" reason — breaking HTML
         mode), retry once as PLAIN TEXT so the alert is delivered rather than
-        silently dropped."""
+        silently dropped. ``silent`` arrives without a sound: for news that can
+        wait for the morning."""
         if not self.enabled:
             return False
 
@@ -63,6 +64,7 @@ class TelegramNotifier:
                     "chat_id": self._chat_id,
                     "text": message,
                     "disable_web_page_preview": True,
+                    "disable_notification": silent,
                 }
                 if pm:
                     body["parse_mode"] = pm

@@ -3,19 +3,20 @@
 Both go to ``quant_trials``, the project's one ledger of things tried, which is
 append-only here: an idea is judged against everything that sat the exam before
 it, and a forecast is the row written the night it was made. Nothing in this file
-updates a row.
+updates a row, and no forecast is taken once the session it speaks about has opened.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Final
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.db.repos.quant_trials import QuantTrialRepoImpl
+from halal_trader.market_hours import MARKET_OPEN, MARKET_TZ, next_trading_day, now_eastern
 
 PREFIX: Final = "foresight."
 IDEA: Final = "foresight_idea"
@@ -108,6 +109,16 @@ async def record_wish(engine: AsyncEngine, wish: str, through: date) -> None:
     )
 
 
+class TooLate(RuntimeError):
+    """The session a forecast would speak about has already opened."""
+
+
+def in_time(day: date) -> bool:
+    """Whether a forecast from ``day``'s close can still be one: its first trade is at the
+    next session's open."""
+    return now_eastern() < datetime.combine(next_trading_day(day), MARKET_OPEN, MARKET_TZ)
+
+
 async def record_forecast(
     engine: AsyncEngine,
     forecaster: str,
@@ -117,6 +128,8 @@ async def record_forecast(
     **more: Any,
 ) -> bool:
     """False when tonight's is already written: the first one stands."""
+    if not in_time(day):
+        raise TooLate(f"the session after {day} has opened")
     async with engine.connect() as conn:
         there = (
             await conn.execute(

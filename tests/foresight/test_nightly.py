@@ -13,6 +13,7 @@ from halal_trader.agent import runner as runner_module
 from halal_trader.agent.runner import Runner
 from halal_trader.foresight import ledger, links, nightly
 from halal_trader.foresight.ledger import ON_PAPER, Idea
+from halal_trader.market_hours import MARKET_TZ
 from tests.agent._support import panel
 from tests.agent.test_sessions import _settings
 from tests.foresight.test_night import Says
@@ -128,6 +129,25 @@ async def test_the_night_starts_once_and_never_while_the_market_is_open(
 
     await look(market_open=True)
     assert nights == []
-    await look(market_open=False)
+    # The evening's bars are not in yet: the newest day's session to come is already over.
+    late = datetime(2026, 12, 17, 16, 33, tzinfo=MARKET_TZ)
+    with monkeypatch.context() as m:
+        m.setattr(ledger, "now_eastern", lambda: late)
+        await look(market_open=False)
+    assert nights == []
+    await look(market_open=False)  # and the late look has not used the day up
     await look(market_open=False)
     assert len(nights) == 1
+
+
+async def test_a_late_night_asks_claude_for_no_forecast(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fields(*_: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(nightly, "load_fields", fields)
+    monkeypatch.setattr(nightly, "create_agent_llm", lambda _: Says())
+    monkeypatch.setattr(ledger, "in_time", lambda _: False)
+    done = await nightly.run(engine, _settings(), panel(days=80), invent=False)
+    assert done.forecast_by == [] and "has opened" in done.line()

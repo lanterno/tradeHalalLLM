@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from unittest.mock import ANY
 
@@ -15,6 +15,7 @@ from halal_trader.agent.ideas import COST
 from halal_trader.core.llm.tools import ToolCall
 from halal_trader.foresight import ledger, machine, oracle, record
 from halal_trader.foresight.ledger import Idea
+from halal_trader.market_hours import MARKET_TZ
 from tests.agent._support import panel
 
 
@@ -43,6 +44,19 @@ async def test_a_forecast_is_written_once(engine: AsyncEngine) -> None:
     assert await ledger.record_forecast(engine, "claude", day, 20, {"AAA": 0.4})
     got = await ledger.forecasts(engine)
     assert got == {("claude", 5): {day: {"AAA": 0.6}}, ("claude", 20): {day: {"AAA": 0.4}}}
+
+
+async def test_a_forecast_is_refused_once_its_session_has_opened(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    friday = date(2026, 12, 18)
+    clock = [datetime(2026, 12, 21, 9, 29, tzinfo=MARKET_TZ)]  # the Monday after
+    monkeypatch.setattr(ledger, "now_eastern", lambda: clock[0])
+    assert await ledger.record_forecast(engine, "claude", friday, 5, {"AAA": 0.6})
+    clock[0] = datetime(2026, 12, 21, 9, 30, tzinfo=MARKET_TZ)
+    with pytest.raises(ledger.TooLate):
+        await ledger.record_forecast(engine, "claude", friday, 20, {"AAA": 0.6})
+    assert list(await ledger.forecasts(engine)) == [("claude", 5)]
 
 
 async def test_every_idea_is_recorded_and_the_next_inventor_sees_the_grave(

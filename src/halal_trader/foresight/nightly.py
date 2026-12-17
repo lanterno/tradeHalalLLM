@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -23,6 +24,7 @@ from halal_trader.agent.panel import Floats, Panel
 from halal_trader.compliance.sec import SecClient
 from halal_trader.config import Settings
 from halal_trader.core.llm import spend
+from halal_trader.core.llm.base import BaseLLM
 from halal_trader.core.llm.factory import create_agent_llm, create_classifier_llm
 from halal_trader.foresight import domino, ledger, links, machine, oracle
 from halal_trader.foresight.data import load_extras
@@ -103,6 +105,30 @@ async def _forecast_ideas(
     return wrote
 
 
+async def _forecasts(
+    engine: AsyncEngine,
+    thinker: BaseLLM,
+    panel: Panel,
+    fields: dict[str, Floats],
+    done: Done,
+    part: Callable[[str, Awaitable[Any]], Awaitable[Any]],
+) -> None:
+    done.forecast_by += await part("ideas' forecasts", _forecast_ideas(engine, panel, fields)) or []
+    told = await part("Claude's forecasts", _forecast_claude(engine, thinker, panel, fields))
+    done.forecast_by += told or []
+
+
+async def _forecast_claude(
+    engine: AsyncEngine, thinker: BaseLLM, panel: Panel, fields: dict[str, Floats]
+) -> list[str]:
+    chances, why = await oracle.forecast(engine, thinker, panel, fields)
+    return [
+        f"{oracle.NAME}.{hold}"
+        for hold, scores in chances.items()
+        if await ledger.record_forecast(engine, oracle.NAME, panel.as_of, hold, scores, why=why)
+    ]
+
+
 async def run(
     engine: AsyncEngine, settings: Settings, panel: Panel, *, invent: bool = True
 ) -> Done:
@@ -133,17 +159,10 @@ async def run(
         fields = await part("loading the data", load_fields(engine, panel))
         if fields is None:
             return done
-        done.forecast_by += (
-            await part("ideas' forecasts", _forecast_ideas(engine, panel, fields)) or []
-        )
-        told = await part("Claude's forecasts", oracle.forecast(engine, thinker, panel, fields))
-        if told:
-            chances, why = told
-            for hold, scores in chances.items():
-                if await ledger.record_forecast(
-                    engine, oracle.NAME, panel.as_of, hold, scores, why=why
-                ):
-                    done.forecast_by.append(f"{oracle.NAME}.{hold}")
+        if ledger.in_time(panel.as_of):
+            await _forecasts(engine, thinker, panel, fields, done, part)
+        else:
+            done.errors.append(f"forecasts (the session after {panel.as_of} has opened)")
         if invent:
             done.ideas = (
                 await part("new ideas", machine.night(engine, thinker, panel, fields))
