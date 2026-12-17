@@ -1,0 +1,133 @@
+"""The night's parts: reports read once, one part's failure alone, never in market hours."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from halal_trader.agent import runner as runner_module
+from halal_trader.agent.runner import Runner
+from halal_trader.foresight import ledger, links, nightly
+from halal_trader.foresight.ledger import ON_PAPER, Idea
+from tests.agent._support import panel
+from tests.agent.test_sessions import _settings
+from tests.foresight.test_night import Says
+
+PAGE = "<p>Our largest customer is one: Walmart accounted for 31% of our net sales in 2021.</p>"
+
+
+class Sec:
+    def __init__(self, *, broken: bool = False) -> None:
+        self.broken, self.asked = broken, 0
+
+    async def filing_document(self, cik: int, accession: str, document: str) -> str:
+        self.asked += 1
+        if self.broken:
+            raise OSError("down")
+        return PAGE
+
+    async def aclose(self) -> None: ...
+
+
+async def _a_report(engine: AsyncEngine) -> None:
+    at = datetime(2022, 2, 1, 21, tzinfo=UTC)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO events (source, source_id, kind, symbol, published_at, seen_at, "
+                "payload) VALUES ('edgar', 'edgar:1-22-3', '10-k', 'AAA', :at, :at, "
+                'CAST(\'{"primary_doc": "a.htm"}\' AS JSONB))'
+            ),
+            {"at": at},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO halal_screen_results (symbol, cik, as_of, method, verdict, "
+                "screened_at, reasons, metrics, sic_description) VALUES "
+                "('AAA', 7, '2022-01-01', 'm', 'halal', :at, '[]', '{}', '')"
+            ),
+            {"at": at},
+        )
+
+
+async def test_a_report_is_read_once_and_a_failed_one_again(engine: AsyncEngine) -> None:
+    await _a_report(engine)
+    said = {
+        "company": "Walmart",
+        "role": "customer",
+        "share_pct": 31,
+        "quote": "Walmart accounted for 31% of our net sales",
+    }
+    llm: Any = Says(links=[said])
+    assert await links.read_reports(engine, Sec(broken=True), llm) == (0, 1)  # type: ignore[arg-type]
+    sec: Any = Sec()
+    assert await links.read_reports(engine, sec, llm) == (1, 0)
+    assert await links.read_reports(engine, sec, llm) == (0, 0) and sec.asked == 1
+    (report,) = await links.reports(engine)
+    assert report.symbol == "AAA" and report.links == (("Walmart", "customer", 31.0),)
+
+
+async def test_a_report_that_names_nobody_is_read_too(engine: AsyncEngine) -> None:
+    await _a_report(engine)
+    assert await links.read_reports(engine, Sec(), Says(links=[])) == (1, 0)  # type: ignore[arg-type]
+    (report,) = await links.reports(engine)
+    assert report.links == () and await links.unread(engine) == []
+
+
+async def test_one_part_that_fails_leaves_the_others_their_night(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = panel()
+    alive = Idea("alive", "-ret_5", 5, "h", "w", "us")
+    buried = Idea("buried", "ret_5", 5, "h", "w", "us")
+    await ledger.record_idea(engine, alive, {}, through=p.as_of, verdict=ON_PAPER)
+    await ledger.record_idea(engine, buried, {}, through=p.as_of, verdict="buried: x")
+
+    async def fields(*_: Any) -> dict[str, Any]:
+        return {"ret_5": p.feature("ret_5")}
+
+    async def down(*_: Any, **__: Any) -> Any:
+        raise OSError("no model today")
+
+    monkeypatch.setattr(nightly, "load_fields", fields)
+    monkeypatch.setattr(nightly, "create_agent_llm", lambda _: Says())
+    monkeypatch.setattr(nightly.oracle, "forecast", down)
+    monkeypatch.setattr(nightly.machine, "night", down)
+    done = await nightly.run(engine, _settings(), p)
+    assert done.forecast_by == ["alive"] and len(done.errors) == 2
+    assert "failed" in done.line()
+    wrote = await ledger.forecasts(engine)
+    assert list(wrote) == [("alive", 5)] and len(wrote["alive", 5][p.as_of]) == 40
+
+
+async def test_the_night_starts_once_and_never_while_the_market_is_open(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = Runner(engine, _settings())
+    nights: list[date] = []
+
+    async def newest(_: Any) -> date:
+        return date(2026, 12, 16)
+
+    async def foresee() -> None:
+        nights.append(date(2026, 12, 16))
+
+    monkeypatch.setattr(runner_module, "newest_bar_day", newest)
+    monkeypatch.setattr(r, "_foresee", foresee)
+
+    async def look(*, market_open: bool) -> None:
+        monkeypatch.setattr(runner_module, "is_market_open_local", lambda: market_open)
+        r._looked_for_bars = -1e9
+        await r._maybe_foresee()
+        if r._night:
+            await r._night
+
+    await look(market_open=True)
+    assert nights == []
+    await look(market_open=False)
+    await look(market_open=False)
+    assert len(nights) == 1

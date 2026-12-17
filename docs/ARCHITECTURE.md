@@ -162,6 +162,18 @@ Separate from the live path; nothing here trades.
   SPUS across all trials (`halal-trader research`, `quant trials --prefix
   research.`).
 - `quant/`: price-range bands and calibration behind the recommendation.
+- `foresight/`: forecasts and invented ideas, on paper. `nightly.py` runs in
+  the agent's process after the day's bars are stored, once a night, on the
+  research pool's budget: new annual reports are read for the customers and
+  suppliers they name (`links.py`, kept as `event_facts` of extractor
+  `links-v1` and turned into the fields of `domino.py`); Claude gives 40
+  stocks a chance of beating the middle halal stock over 5 and 20 sessions
+  (`oracle.py`); Claude writes new formulas in a small language that cannot
+  look ahead (`machine.py`, `formula.py`) and `exam.py` judges them. Ideas,
+  forecasts and wishes are rows of `quant_trials` (`foresight_*`), never
+  rewritten. `record.py` marks the forecasts and works out the bold book
+  (its ten highest, always invested) from them. `learned.py`, a tree model
+  over the same inputs, failed its exam and does not run.
 
 ## Configuration
 

@@ -199,6 +199,17 @@ and a six-month record of two LLM trading fleets (arXiv 2609.05663, crypto)
 found none in either, while a stop and target attached at entry helped. A
 limit belongs in code at the order path, not in the prompt.
 
+## Predicting, on paper (2026-12-17)
+
+The operator wants the app to predict, not only to play safe, and to try ideas
+nobody else has. It is built as a tool with a record (`foresight/`): whatever
+claims to see ahead writes it down the night before, and money follows only a
+record made that way. Two ideas of ours were tested first and failed: growth in
+a company's software downloads does not lead its sales (26 companies, 30
+quarters), and December's losers do not rebound in January (2016-2025). So did
+a model trained on every input we store (rank correlation 0.013 on 2022-2024,
+t 1.1). The domino map, then smaller companies, come next.
+
 ## Decisions taken under the operator's delegation (2026-10-04)
 
 The operator asked the agent to take the open decisions itself and to

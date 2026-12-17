@@ -1,0 +1,149 @@
+"""Where ideas and forecasts are written down, before anyone knows how they did.
+
+Both go to ``quant_trials``, the project's one ledger of things tried, which is
+append-only here: an idea is judged against everything that sat the exam before
+it, and a forecast is the row written the night it was made. Nothing in this file
+updates a row.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Final
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from halal_trader.db.repos.quant_trials import QuantTrialRepoImpl
+
+PREFIX: Final = "foresight."
+IDEA: Final = "foresight_idea"
+FORECAST: Final = "foresight_forecast"
+WISH: Final = "foresight_wish"
+ON_PAPER: Final = "on paper"
+
+
+@dataclass(frozen=True, slots=True)
+class Idea:
+    name: str
+    formula: str
+    hold: int
+    hunch: str
+    why_missed: str
+    author: str
+    verdict: str = ""
+    learn: dict[str, Any] | None = None
+
+
+async def past_ideas(engine: AsyncEngine, *, newest: int = 1000) -> list[Idea]:
+    """Newest first."""
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT name, config, metrics, verdict FROM quant_trials WHERE kind = :k "
+                "ORDER BY id DESC LIMIT :n"
+            ),
+            {"k": IDEA, "n": newest},
+        )
+        return [
+            Idea(
+                name=r.name.removeprefix(PREFIX),
+                formula=str(r.config.get("formula", "")),
+                hold=int(r.config.get("hold", 0)),
+                hunch=str(r.config.get("hunch", "")),
+                why_missed=str(r.config.get("why_missed", "")),
+                author=str(r.config.get("author", "")),
+                verdict=r.verdict or "",
+                learn=(r.metrics or {}).get("learn"),
+            )
+            for r in rows
+        ]
+
+
+async def sat_the_test(engine: AsyncEngine) -> int:
+    """How many have been shown the test years: what the next one's bar is set by."""
+    async with engine.connect() as conn:
+        return int(
+            (
+                await conn.execute(
+                    text("SELECT count(*) FROM quant_trials WHERE kind = :k AND metrics ? 'test'"),
+                    {"k": IDEA},
+                )
+            ).scalar_one()
+        )
+
+
+async def record_idea(
+    engine: AsyncEngine, idea: Idea, grades: dict[str, Any], *, through: date, verdict: str
+) -> int:
+    return await QuantTrialRepoImpl(engine).record_trial(
+        name=f"{PREFIX}{idea.name}"[:200],
+        kind=IDEA,
+        config={
+            "formula": idea.formula,
+            "hold": idea.hold,
+            "hunch": idea.hunch,
+            "why_missed": idea.why_missed,
+            "author": idea.author,
+        },
+        window=f"2016-01-01..{through}",
+        metrics=grades,
+        criterion="rank correlation past the bar for the number tried, and its top ten ahead of "
+        "the average halal name after costs: in the learning years, then the test years, then once "
+        "in the sealed ones",
+        verdict=verdict,
+    )
+
+
+async def record_wish(engine: AsyncEngine, wish: str, through: date) -> None:
+    """Data an inventor asked for: a person decides whether to go and get it."""
+    await QuantTrialRepoImpl(engine).record_trial(
+        name=f"{PREFIX}wish", kind=WISH, config={"wish": wish}, window=through.isoformat()
+    )
+
+
+async def record_forecast(
+    engine: AsyncEngine,
+    forecaster: str,
+    day: date,
+    hold: int,
+    scores: dict[str, float],
+    **more: Any,
+) -> bool:
+    """False when tonight's is already written: the first one stands."""
+    async with engine.connect() as conn:
+        there = (
+            await conn.execute(
+                text('SELECT 1 FROM quant_trials WHERE kind = :k AND name = :n AND "window" = :w'),
+                {"k": FORECAST, "n": f"{PREFIX}{forecaster}.{hold}", "w": day.isoformat()},
+            )
+        ).first()
+    if there or not scores:
+        return False
+    await QuantTrialRepoImpl(engine).record_trial(
+        name=f"{PREFIX}{forecaster}.{hold}",
+        kind=FORECAST,
+        config={"forecaster": forecaster, "hold": hold},
+        window=day.isoformat(),
+        metrics={"scores": scores, **more},
+    )
+    return True
+
+
+async def forecasts(engine: AsyncEngine) -> dict[tuple[str, int], dict[date, dict[str, float]]]:
+    """(forecaster, hold) -> the day it was made -> symbol -> score."""
+    out: dict[tuple[str, int], dict[date, dict[str, float]]] = {}
+    async with engine.connect() as conn:
+        for r in await conn.execute(
+            text(
+                "SELECT config, \"window\" AS day, metrics->'scores' AS scores FROM quant_trials "
+                "WHERE kind = :k ORDER BY id"
+            ),
+            {"k": FORECAST},
+        ):
+            key = (str(r.config["forecaster"]), int(r.config["hold"]))
+            out.setdefault(key, {})[date.fromisoformat(r.day)] = {
+                s: float(x) for s, x in r.scores.items()
+            }
+    return out

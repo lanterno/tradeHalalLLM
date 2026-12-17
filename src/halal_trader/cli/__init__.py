@@ -19,6 +19,7 @@ from halal_trader.cli import data as data_cmd
 from halal_trader.cli import db as db_cmd
 from halal_trader.cli import events as events_cmd
 from halal_trader.cli import events_h1 as events_h1_cmd
+from halal_trader.cli import foresight as foresight_cmd
 from halal_trader.cli import halal as halal_cmd
 from halal_trader.cli import halt as halt_cmd
 from halal_trader.cli import insights as insights_cmd
@@ -81,6 +82,9 @@ cli.add_command(core_cmd.core)
 
 # ── The trading agent, on its own paper account ───────────────────
 cli.add_command(agent_cmd.agent)
+
+# ── Forecasts, ideas and the bold paper book ──────────────────────
+cli.add_command(foresight_cmd.foresight)
 
 # ── Purification of impermissible income, and zakat ─────────────
 cli.add_command(purify_cmd.purify)

@@ -45,6 +45,7 @@ from halal_trader.core.llm.factory import create_agent_llm
 from halal_trader.data.alpaca_market import AlpacaMarketData
 from halal_trader.db.models import AgentSession, AgentWatch
 from halal_trader.execution.alpaca_broker import AlpacaRestBroker
+from halal_trader.foresight import nightly
 from halal_trader.market_hours import (
     effective_close_time,
     is_market_open_local,
@@ -69,6 +70,7 @@ MAX_SITTING: Final = 4  # sessions at once, before a copy waits for its turn
 # The copies stop at this share of the month's money: the rest is the first pair's.
 COPIES_SHARE: Final = 0.85
 QUOTE_FRESH_S: Final = 3.0
+LOOK_FOR_BARS_EVERY_S: Final = 300.0
 
 
 def own_keys_problem(settings: Settings) -> str | None:
@@ -224,6 +226,8 @@ class Runner:
         # The twin, then the copies of both: their money is the agent's on its first day.
         self._simulated: list[Seat] = []
         self._quotes = Quotes(self._account.get_stock_snapshot)
+        self._night: asyncio.Task[None] | None = None
+        self._looked_for_bars = -LOOK_FOR_BARS_EVERY_S
         self._stop = asyncio.Event()
 
     def _arms(self, book: str) -> Look:
@@ -255,6 +259,7 @@ class Runner:
                 if not await _holds_lock(lock):
                     raise RuntimeError("the agent's database lock was lost; docker restarts it")
                 await self.step()
+                await self._maybe_foresee()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._stop.wait(), self._limits.tick_seconds)
         except Exception as exc:
@@ -264,7 +269,7 @@ class Runner:
                     await self._alerts.notify("agent.crashed", f"the agent stopped: {exc!r}")
             raise
         finally:
-            tasks = [t for t in (beats, *(s.task for s in self._seats)) if t is not None]
+            tasks = [t for t in (beats, self._night, *(s.task for s in self._seats)) if t]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -487,6 +492,39 @@ class Runner:
             await self._notifier.send(
                 "<b>The agent's day</b> (paper)\n" + html.escape("\n".join(lines))
             )
+
+    # ── the night ─────────────────────────────────────────────────
+
+    async def _maybe_foresee(self) -> None:
+        """Once the day's bars are in, and never while the market is open: the
+        foresight work (foresight/nightly.py) runs beside the loop, one try a night."""
+        if self._night is not None and not self._night.done():
+            return
+        now = clock.monotonic()
+        if now - self._looked_for_bars < LOOK_FOR_BARS_EVERY_S or is_market_open_local():
+            return
+        self._looked_for_bars = now
+        try:
+            day = await newest_bar_day(self._engine)
+            if day is None or await nightly.already_done(self._engine, day):
+                return
+            if not await claim_once(self._engine, f"foresight:{day.isoformat()}"):
+                return
+        except Exception as exc:  # noqa: BLE001 -- looked for again in five minutes
+            logger.warning("foresight: could not tell what is due: %r", exc)
+            return
+        self._night = asyncio.create_task(self._foresee())
+
+    async def _foresee(self) -> None:
+        try:
+            done = await nightly.run(self._engine, self._settings, await self._panels())
+        except Exception as exc:
+            logger.exception("foresight: the night's work failed")
+            await self._alerts.notify("foresight.failed", f"the night's work failed: {exc!r}")
+            return
+        await self._notifier.send(
+            f"<b>Foresight</b> (paper), {done.day}\n{html.escape(done.line()[:900])}"
+        )
 
     async def _tell(self, kind: str, message: str) -> None:
         if kind in ("agent.buy", "agent.sell"):  # never held back by the alert cooldown
