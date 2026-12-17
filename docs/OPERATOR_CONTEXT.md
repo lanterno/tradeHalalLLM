@@ -208,7 +208,16 @@ record made that way. Two ideas of ours were tested first and failed: growth in
 a company's software downloads does not lead its sales (26 companies, 30
 quarters), and December's losers do not rebound in January (2016-2025). So did
 a model trained on every input we store (rank correlation 0.013 on 2022-2024,
-t 1.1). The domino map, then smaller companies, come next.
+t 1.1).
+
+**The domino map** (a company its customer's shares will pull along, read from
+15,488 annual reports, $6.53) failed too: five tests fixed before any result,
+none past the learning years. The links are real: a supplier moves with its
+named customers over the same five days (rank correlation 0.19, t 29). What is
+left the next day is a trace (0.012, t 1.8), and after it nothing, for halal
+and other stored names alike. Large companies' news reaches their suppliers
+within a day. Its fields stay available to the idea machine; smaller companies,
+which are not in the store yet, are where the published effect was strongest.
 
 ## Decisions taken under the operator's delegation (2026-10-04)
 
