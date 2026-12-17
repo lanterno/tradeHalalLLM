@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from typing import Any
+from unittest.mock import ANY
 
 import numpy as np
 import pytest
@@ -57,6 +59,32 @@ async def test_every_idea_is_recorded_and_the_next_inventor_sees_the_grave(
     assert again.tried == []  # the same question is not asked twice
     assert "quiet-ones, held 5: -ret_5" in llm.asked[1]
     assert await ledger.sat_the_test(engine) == 0  # neither got that far
+
+
+async def test_an_idea_can_stand_on_an_earlier_one_and_keeps_its_meaning(
+    engine: AsyncEngine,
+) -> None:
+    p = panel()
+    fields = {f: p.feature(f) for f in ("ret_5", "ret_20", "volume_ratio")}
+
+    async def night(*ideas: dict[str, Any]) -> list[Any]:
+        llm = Says(ideas=list(ideas), wish="")
+        return (await machine.night(engine, llm, p, fields)).tried  # type: ignore[arg-type]
+
+    await night(_idea("-ret_5"))
+    on_it = 'rank(idea("quiet-ones")) * (volume_ratio < 1)'
+    ((idea, verdict),) = await night(_idea(on_it, "when nobody trades"))
+    assert idea.formula == "rank(-ret_5) * (volume_ratio < 1)" and idea.written == on_it
+    assert idea.builds_on == ("quiet-ones",) and not verdict.startswith("could not")
+    await night(_idea("ret_20"))  # takes the same name
+    newest, middle, _ = await ledger.past_ideas(engine)
+    assert newest.name == "quiet-ones" and middle == replace(idea, verdict=verdict, learn=ANY)
+    third = await night(
+        _idea('idea("when-nobody-trades") + idea("quiet-ones")', "both"),
+        _idea('idea("never-was")', "a ghost"),
+    )
+    assert third[0][0].formula == "rank(-ret_5) * (volume_ratio < 1) + ret_20"
+    assert "no earlier idea" in third[1][1]
 
 
 async def test_only_the_learning_years_are_shown_to_the_inventor(engine: AsyncEngine) -> None:

@@ -169,7 +169,9 @@ Separate from the live path; nothing here trades.
   `links-v1` and turned into the fields of `domino.py`); Claude gives 40
   stocks a chance of beating the middle halal stock over 5 and 20 sessions
   (`oracle.py`); Claude writes new formulas in a small language that cannot
-  look ahead (`machine.py`, `formula.py`) and `exam.py` judges them. Ideas,
+  look ahead (`machine.py`, `formula.py`) and `exam.py` judges them; one may
+  stand on earlier ones as `idea("name")`, written out in full before it is
+  stored. Ideas,
   forecasts and wishes are rows of `quant_trials` (`foresight_*`), never
   rewritten. `record.py` marks the forecasts and works out the bold book
   (its ten highest, always invested) from them. `learned.py`, a tree model

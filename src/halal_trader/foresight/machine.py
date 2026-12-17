@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -30,13 +30,14 @@ from halal_trader.foresight import exam, ledger
 from halal_trader.foresight.data import EXTRAS
 from halal_trader.foresight.domino import FIELDS as DOMINO
 from halal_trader.foresight.exam import Grade
-from halal_trader.foresight.formula import FUNCTIONS, BadFormula, Language
+from halal_trader.foresight.formula import FUNCTIONS, BadFormula, Language, expand, readable
 from halal_trader.foresight.ledger import ON_PAPER, Idea
 
 logger = logging.getLogger(__name__)
 
 A_NIGHT: Final = 8
 GRAVES_SHOWN: Final = 60
+NOT_RUN: Final = "could not be run"
 
 TOOL: Final = Tool(
     name="propose_ideas",
@@ -91,6 +92,12 @@ together. Start from what people and companies do, not from the shape of a chart
 formula last. Make tonight's ideas unlike each other and unlike the graveyard. A clean, simple \
 formula beats an intricate one, which only fits the past.
 
+Make three or so of them stand on earlier ideas, which you name as idea("its-name"). A buried \
+idea may still hold a little truth. Ask when it would work and when it would not (only where \
+nobody is looking, only after a shock, only in one kind of company), or put two together that are \
+wrong at different times. Say in the hunch why the two belong together: adding up failures until \
+something fits is how people fool themselves.
+
 Each idea gives every stock a number each day; the highest are bought at the next open and held \
 5 or 20 sessions, and judged against the average stock the fund could have bought. Code runs the \
 formulas, so use only the fields and functions given, exactly as written."""
@@ -106,6 +113,8 @@ def _book_of_words() -> str:
     lines += ["", "Functions, and + - * / < > between values:"]
     lines += [f"- {k}" + (f": {v}" if v else "") for k, v in FUNCTIONS.items()]
     lines += [
+        '- idea("name"): what an earlier idea says, its formula written out in full; any one from '
+        "the list below that could be run",
         "",
         "The customers_, chain_ and suppliers_ fields are known for the few companies whose "
         "annual reports name such a company, and missing for the rest.",
@@ -119,7 +128,7 @@ def _graveyard(past: list[Idea]) -> str:
     lines = ["The graveyard (rank correlation in the learning years; 0 is luck):"]
     for p in past[:GRAVES_SHOWN]:
         seen = f"{p.learn['rank_corr']:+.3f}, t {p.learn['rank_corr_t']:+.1f}" if p.learn else "-"
-        lines.append(f"- {p.name}, held {p.hold}: {p.formula} | {seen} | {p.verdict}")
+        lines.append(f"- {p.name}, held {p.hold}: {p.written or p.formula} | {seen} | {p.verdict}")
     return "\n".join(lines)
 
 
@@ -177,6 +186,16 @@ def judge(
     return grades, ON_PAPER
 
 
+def earlier(past: list[Idea]) -> dict[str, str]:
+    """What ``idea("name")`` stands for: the newest idea of that name that could be run.
+    One that spoke about too few stocks to be judged alone can still serve another."""
+    return {
+        p.name: p.formula
+        for p in reversed(past)
+        if readable(p.formula) and not p.verdict.startswith(NOT_RUN)
+    }
+
+
 @dataclass
 class Night:
     tried: list[tuple[Idea, str]] = field(default_factory=list)
@@ -192,10 +211,19 @@ async def examine_ideas(
 ) -> list[tuple[Idea, str]]:
     """Every idea examined and written down, whatever became of it."""
     language = Language(fields, buyable(panel), panel.sectors)
-    seen = {(p.formula, p.hold) for p in await ledger.past_ideas(engine)}
+    past = await ledger.past_ideas(engine)
+    known = earlier(past)
+    seen = {(p.formula, p.hold) for p in past}
     results: dict[int, Floats] = {}
     out = []
-    for idea in ideas:
+    for written in ideas:
+        idea, unreadable = written, ""
+        try:
+            full, on = expand(written.formula, known)
+            if on:
+                idea = replace(written, formula=full, written=written.formula, builds_on=tuple(on))
+        except BadFormula as exc:
+            unreadable = str(exc)
         if (idea.formula, idea.hold) in seen:
             continue  # the same question gets the same answer, and is not a new try
         seen.add((idea.formula, idea.hold))
@@ -204,12 +232,14 @@ async def examine_ideas(
         before = await ledger.sat_the_test(engine)
         grades: dict[str, Any] = {}
         try:
+            if unreadable:
+                raise BadFormula(unreadable)
             scores = await asyncio.to_thread(language.run, idea.formula)
             grades, verdict = await asyncio.to_thread(
                 judge, panel, scores, idea.hold, results[idea.hold], sat_before=before
             )
         except BadFormula as exc:
-            verdict = f"could not be run: {exc}"
+            verdict = f"{NOT_RUN}: {exc}"
         await ledger.record_idea(engine, idea, grades, through=panel.as_of, verdict=verdict)
         logger.info("idea %s (held %d): %s", idea.name, idea.hold, verdict)
         out.append((idea, verdict))

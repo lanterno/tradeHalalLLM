@@ -34,6 +34,8 @@ class Idea:
     author: str
     verdict: str = ""
     learn: dict[str, Any] | None = None
+    written: str = ""  # as its author wrote it, where it builds on earlier ideas
+    builds_on: tuple[str, ...] = ()
 
 
 async def past_ideas(engine: AsyncEngine, *, newest: int = 1000) -> list[Idea]:
@@ -56,6 +58,8 @@ async def past_ideas(engine: AsyncEngine, *, newest: int = 1000) -> list[Idea]:
                 author=str(r.config.get("author", "")),
                 verdict=r.verdict or "",
                 learn=(r.metrics or {}).get("learn"),
+                written=str(r.config.get("written", "")),
+                builds_on=tuple(r.config.get("builds_on", ())),
             )
             for r in rows
         ]
@@ -86,6 +90,7 @@ async def record_idea(
             "hunch": idea.hunch,
             "why_missed": idea.why_missed,
             "author": idea.author,
+            **({"written": idea.written, "builds_on": idea.builds_on} if idea.builds_on else {}),
         },
         window=f"2016-01-01..{through}",
         metrics=grades,

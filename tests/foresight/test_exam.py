@@ -103,6 +103,7 @@ def test_no_formula_can_see_tomorrow() -> None:
         "3",
         "rank(ret_5",
         "mean(ret_5, n=3)",
+        'idea("x")',  # only expand() reads these; none may reach the runner
     ],
 )
 def test_what_the_language_refuses(formula: str) -> None:

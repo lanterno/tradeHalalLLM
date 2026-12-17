@@ -8,6 +8,11 @@ hold tomorrow's price, however it is written.
 
     rank(-ret_5) * (news_burst < 0.5)
     sector_mean(ret_20) - ret_20
+    rank(idea("quiet-ones")) * (volume_ratio < 1)
+
+``idea("name")`` stands for an earlier idea. ``expand`` writes that idea's own formula
+in its place before anything is run or stored, so what a formula means never depends
+on what is later given the same name.
 """
 
 from __future__ import annotations
@@ -22,8 +27,10 @@ import numpy as np
 from halal_trader.agent.panel import Floats
 from halal_trader.foresight.exam import ranks
 
-MAX_LENGTH: Final = 400
+MAX_LENGTH: Final = 400  # as its author writes it
 MAX_NODES: Final = 80
+MAX_FULL_LENGTH: Final = 1500  # with the ideas it builds on written out
+MAX_FULL_NODES: Final = 240
 MAX_BACK: Final = 250
 
 FUNCTIONS: Final[dict[str, str]] = {
@@ -47,6 +54,57 @@ class BadFormula(ValueError):
     """The formula cannot be run; the message says why, for its author."""
 
 
+def _read(formula: str, length: int, nodes: int) -> ast.Expression:
+    if len(formula) > length:
+        raise BadFormula(f"a formula is at most {length} characters")
+    try:
+        tree = ast.parse(formula, mode="eval")
+    except SyntaxError as exc:
+        raise BadFormula(f"not a formula: {exc.msg}") from exc
+    if sum(1 for _ in ast.walk(tree)) > nodes:
+        raise BadFormula("too long a formula: an idea this intricate fits the past, not a law")
+    return tree
+
+
+def readable(formula: str) -> bool:
+    """False for what only describes itself in words, such as a trained model."""
+    try:
+        _read(formula, MAX_FULL_LENGTH, MAX_FULL_NODES)
+    except BadFormula:
+        return False
+    return True
+
+
+class _Earlier(ast.NodeTransformer):
+    def __init__(self, formulas: Mapping[str, str]) -> None:
+        self._formulas = formulas
+        self.used: list[str] = []
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        match node:
+            case ast.Call(
+                func=ast.Name(id="idea"), args=[ast.Constant(value=str() as name)], keywords=[]
+            ):
+                if name not in self._formulas:
+                    raise BadFormula(f"no earlier idea that runs is called {name!r}")
+                if name not in self.used:
+                    self.used.append(name)
+                return _read(self._formulas[name], MAX_FULL_LENGTH, MAX_FULL_NODES).body
+        return self.generic_visit(node)
+
+
+def expand(formula: str, earlier: Mapping[str, str]) -> tuple[str, list[str]]:
+    """(the formula with every ``idea("name")`` written out, the ideas it builds on)."""
+    tree = _read(formula, MAX_LENGTH, MAX_NODES)
+    writer = _Earlier(earlier)
+    body = writer.visit(tree.body)
+    if not writer.used:
+        return formula, []
+    full = ast.unparse(body)
+    _read(full, MAX_FULL_LENGTH, MAX_FULL_NODES)
+    return full, writer.used
+
+
 def _windowed(x: Floats, n: int, how: Callable[..., Any]) -> Floats:
     out = np.full_like(x, np.nan)
     if x.shape[1] >= n:
@@ -67,14 +125,7 @@ class Language:
         self._sectors = np.array(sectors)
 
     def run(self, formula: str) -> Floats:
-        if len(formula) > MAX_LENGTH:
-            raise BadFormula(f"a formula is at most {MAX_LENGTH} characters")
-        try:
-            tree = ast.parse(formula, mode="eval")
-        except SyntaxError as exc:
-            raise BadFormula(f"not a formula: {exc.msg}") from exc
-        if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
-            raise BadFormula("too long a formula: an idea this intricate fits the past, not a law")
+        tree = _read(formula, MAX_FULL_LENGTH, MAX_FULL_NODES)
         with np.errstate(all="ignore"), warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)  # windows with nothing in them
             value = self._value(tree.body)
