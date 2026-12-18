@@ -12,6 +12,7 @@ from sqlmodel import col, select
 from halal_trader.agent.desk import BuyOrder, Desk
 from halal_trader.agent.reins import Refused
 from halal_trader.agent.toolbox import AgentTool, ToolError, define, integer, number, string
+from halal_trader.agent.worlds import in_world
 from halal_trader.db.models import AgentWatch
 from halal_trader.halal import strict
 from halal_trader.market_hours import today_eastern
@@ -24,8 +25,9 @@ WATCH_KINDS: Final = ("price_above", "price_below", "on_date", "filing")
 class Act:
     """One session's order tools. ``summary`` is set once the model finishes."""
 
-    def __init__(self, desk: Desk, session_id: int) -> None:
+    def __init__(self, desk: Desk, session_id: int, *, world: int = 0) -> None:
         self._desk = desk
+        self._world = world
         self._session_id = session_id
         self.summary: str | None = None
 
@@ -96,6 +98,10 @@ class Act:
         ]
 
     async def buy(self, args: dict[str, Any]) -> str:
+        if not in_world(self._world, str(args["symbol"])):
+            raise ToolError(
+                f"not bought: {args['symbol']} is not among the stocks this book trades"
+            )
         try:
             result = await self._desk.buy(
                 BuyOrder(

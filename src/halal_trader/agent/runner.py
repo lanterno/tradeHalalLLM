@@ -28,7 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlmodel import col, select
 
-from halal_trader.agent import briefing, loop
+from halal_trader.agent import briefing, loop, worlds
 from halal_trader.agent.act import Act
 from halal_trader.agent.desk import Desk
 from halal_trader.agent.look import Look
@@ -93,6 +93,7 @@ class Seat:
     system: str
     prompt_version: str
     look: Look | None  # None: the twin, which is given a page instead
+    world: int = 0  # the pair's share of the stocks (worlds.py); 0: all of them
     waiting: list[str] = field(default_factory=list)  # came true since it last sat
     task: asyncio.Task[Any] | None = None
     failures: int = 0
@@ -154,7 +155,7 @@ async def sit(
     )
     assert row.id is not None
     try:
-        panel = await panels()
+        panel = worlds.seen(await panels(), seat.world)
         row.equity = (await seat.desk.state()).equity
         page = await briefing.write(seat.desk, panel, why=_why(kind, trigger))
         if seat.look is None:
@@ -164,7 +165,7 @@ async def sit(
         return await loop.fail(engine, row, exc)
     tools: list[AgentTool] = [
         *(seat.look.tools() if seat.look else []),
-        *Act(seat.desk, row.id).tools(),
+        *Act(seat.desk, row.id, world=seat.world).tools(),
     ]
     return await loop.run(
         engine,
@@ -231,10 +232,13 @@ class Runner:
         self._looked_for_bars = -LOOK_FOR_BARS_EVERY_S
         self._stop = asyncio.Event()
 
-    def _arms(self, book: str) -> Look:
+    def _arms(self, book: str, world: int = 0) -> Look:
+        async def panel() -> Panel:
+            return worlds.seen(await self._panels(), world)
+
         return Look(
             self._engine,
-            self._panels,
+            panel,
             snapshots=self._account.get_stock_snapshot,
             news=self._market,
             filings=self._sec,
@@ -342,20 +346,21 @@ class Runner:
         if not start:
             return
         self._simulated = [
-            self._simulated_seat(book, float(start), arms=book == with_tools)
-            for with_tools, without in AGENT_PAIRS
+            self._simulated_seat(book, float(start), arms=book == with_tools, world=world)
+            for world, (with_tools, without) in enumerate(AGENT_PAIRS)
             for book in (with_tools, without)
             if book != AGENT
         ]
 
-    def _simulated_seat(self, book: str, start_equity: float, *, arms: bool) -> Seat:
+    def _simulated_seat(self, book: str, start_equity: float, *, arms: bool, world: int) -> Seat:
         broker = SimBroker(self._engine, book, self._quotes, start_equity=start_equity)
         return Seat(
             Desk(self._engine, book, broker, self._limits, splits=self._market.splits),
             create_agent_llm(self._settings),
             AGENT_SYSTEM if arms else TWIN_SYSTEM,
             (AGENT_PROMPT if arms else TWIN_PROMPT).version_id,
-            self._arms(book) if arms else None,
+            self._arms(book, world) if arms else None,
+            world,
         )
 
     async def _tick(self, seat: Seat) -> None:

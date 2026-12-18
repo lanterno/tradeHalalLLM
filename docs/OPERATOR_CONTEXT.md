@@ -193,6 +193,9 @@ legs". Agreed order:
 
 From 2026-12-17 five pairs run instead of one, the four copies on simulated
 money: with a single pair, one lucky pick decides which of the two looks better.
+On their first day the copies bought what the first pair held, so from
+2026-12-19 each copied pair trades its own two-thirds of the halal stocks,
+drawn by lot and the same for its agent and its twin (`agent/worlds.py`).
 
 Why the twin: every test of ours on public information (HAL-7) found no edge,
 and a six-month record of two LLM trading fleets (arXiv 2609.05663, crypto)
