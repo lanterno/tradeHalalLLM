@@ -1019,3 +1019,37 @@ export interface DecisionQuality {
   by_plan?: (EdgeStat & { plan: string })[];
   days: { day: string; trips: number; entry_edge: number | null; pnl_usd: number }[];
 }
+
+/** One halal stock on the home page's market boxes (GET /api/market/board). */
+export interface BoardLine {
+  symbol: string;
+  name: string;
+  sector: string;
+  close: number;
+  /** The session's change against the previous close, as a fraction. */
+  change: number;
+  volume: number;
+  /** Dollars traded: close × volume. */
+  traded: number;
+  /** The session's volume against the mean of the 20 before; null for a new listing. */
+  vs_usual: number | null;
+  /** The session's close and the 20 before, oldest first. */
+  closes: number[];
+}
+
+export interface MarketBoard {
+  screen: string | null;
+  /** Why there is no board (no fresh screen, Alpaca unreadable). */
+  unavailable?: string;
+  screened?: number;
+  session?: string | null;
+  /** False while the session is open: its volume is part of a day. */
+  complete?: boolean;
+  count?: number;
+  rose?: number;
+  fell?: number;
+  median_vs_usual?: number | null;
+  rising?: BoardLine[];
+  falling?: BoardLine[];
+  traded?: BoardLine[];
+}

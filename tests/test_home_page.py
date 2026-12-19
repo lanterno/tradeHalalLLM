@@ -24,6 +24,7 @@ from halal_trader.web import app as web_app
         ("Pharmaceutical Preparations", "Healthcare"),
         ("Retail-Variety Stores", "Retail"),  # "stores" is not "ores"
         ("Gold and Silver Ores", "Materials & mining"),
+        ("Rubber & Plastics Footwear", "Consumer goods"),  # Nike
         ("Aircraft Engines & Engine Parts", "Industrials"),
         ("Air Transportation, Scheduled", "Transport"),
         ("Real Estate Investment Trusts", "Real estate"),

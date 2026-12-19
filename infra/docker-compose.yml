@@ -37,7 +37,8 @@
 #   trader-shadow  ALPACA_* (bars via the MCP server), ANTHROPIC_*, GLM_*, FINNHUB, FRED,
 #                  TELEGRAM_* (a crashed loop's alert)
 #   trader-web     WEB_API_TOKEN, TELEGRAM_* (the watchdog), ALPACA_* and
-#                  ANTHROPIC_*, GLM_* (the dashboard's "generate recommendation" button)
+#                  ANTHROPIC_*, GLM_* (the dashboard's "generate recommendation" button;
+#                  ALPACA_* also reads the home page's market boxes)
 #   trader-agent   AGENT_ALPACA_*, ANTHROPIC_*, EDGAR, TELEGRAM_*, and the other
 #                  accounts' key *ids* (no secrets), to refuse to share one
 #   trader-migrate nothing but the database

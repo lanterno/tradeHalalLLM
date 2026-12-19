@@ -6,6 +6,7 @@ import { useRecommendationScorecard, useStockOfTheDay } from "../hooks/useRecomm
 import { ErrorState } from "../components/ErrorState";
 import { VerdictBadge } from "../components/PickVerdict";
 import { verdictSummary } from "../lib/scorecard";
+import { MarketBoxes } from "../components/home/MarketBoxes";
 import { MarketPanel } from "../components/home/MarketPanel";
 import { MoneyPanel } from "../components/home/MoneyPanel";
 import { PortfolioPanel } from "../components/home/PortfolioPanel";
@@ -181,6 +182,7 @@ export default function Dashboard() {
       ) : (
         <>
           <MarketPanel market={data.market} />
+          <MarketBoxes />
           <MoneyPanel data={data} />
           <PortfolioPanel portfolio={data.portfolio} />
           <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">

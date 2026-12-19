@@ -53,6 +53,10 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "electric services", "electric & other", "water supply", "gas distribution",
         "cogeneration", "sanitary", "gas & other services",
     )),
+    # Nike files as "Rubber & Plastics Footwear": a shoe maker, not a plastics one.
+    ("Consumer goods", (
+        "footwear",
+    )),
     ("Materials & mining", (
         "mining", " ores", "metal", "steel", "chemical", "plastic", "paper", "glass", "cement",
         "lumber", "wood", "nonmetallic", "fertilizer", "paints", "rolling", "smelting",

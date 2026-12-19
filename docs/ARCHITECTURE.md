@@ -138,7 +138,10 @@ from the same universe, refreshed hourly. See `docs/REARCHITECTURE.md`.
 
 ## The dashboard (`web/`, `dashboard/`)
 
-FastAPI routes read the database through `DashboardContext`; the SPA's
+FastAPI routes read the database through `DashboardContext`, with one
+exception: `/api/market/board` (`portfolio/market_board.py`, the home page's
+two market boxes) reads Alpaca's 16-minute-late SIP daily bars for the
+newest screen's halal names, and keeps one answer for five minutes. The SPA's
 mutations are Halt/Resume (`/api/system/halt`) and the day trader's risk
 meter (`/api/system/risk-meter`, `core/risk_meter.py`). Fields that
 assumed the bot shared the web's process (`RuntimeView`) are empty in this
