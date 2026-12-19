@@ -160,12 +160,14 @@ def test_each_consumer_gets_its_pools_budget() -> None:
     assert spend.monthly_cap_for("shadow", llm) == 50.0
     assert spend.monthly_cap_for("agent", llm) == 25.0
     assert spend.monthly_cap_for("research", llm) == 15.0
+    assert spend.monthly_cap_for("readings", llm) == llm.monthly_readings_usd
     assert spend.monthly_cap_for("other", llm) == 0.0
 
 
-def test_the_pools_leave_ten_dollars_of_the_operators_month() -> None:
+def test_the_pools_leave_two_dollars_of_the_operators_month() -> None:
     llm = LLMSettings()
-    assert llm.monthly_live_usd + llm.monthly_agent_usd + llm.monthly_research_usd <= 140.0
+    pools = llm.monthly_live_usd + llm.monthly_agent_usd + llm.monthly_research_usd
+    assert pools + llm.monthly_readings_usd <= 148.0
 
 
 async def test_a_metered_block_charges_its_own_pool_and_leaves_the_process_meter(

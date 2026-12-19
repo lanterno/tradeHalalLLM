@@ -292,7 +292,7 @@ class Look:
                         [
                             [
                                 q["end"],
-                                *(_shown(n, q.get(n)) for n in names),
+                                *(statement_figure(n, q.get(n)) for n in names),
                                 q["growth"],
                                 q["filed"],
                             ]
@@ -497,7 +497,7 @@ def _pct(x: float | None) -> str:
     return "unknown" if x is None else f"{100 * x:.1f}%"
 
 
-def _shown(name: str, value: float | None) -> float | None:
+def statement_figure(name: str, value: float | None) -> float | None:
     if value is None:
         return None
     return round(value, 2) if name == "eps_diluted" else round(value / 1e6, 1)

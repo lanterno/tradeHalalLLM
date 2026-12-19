@@ -49,6 +49,7 @@ POOLS: dict[str, str] = {
     "shadow": "live",
     "agent": "agent",
     "research": "research",
+    "readings": "readings",
 }
 
 

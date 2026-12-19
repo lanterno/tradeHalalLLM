@@ -539,7 +539,7 @@ class AgentSession(SQLModel, table=True):
     __table_args__ = (sa.Index("ix_agent_sessions_book_started", "book", "started_at"),)
 
     id: int | None = Field(default=None, primary_key=True)
-    book: str  # agent | agent-twin (portfolio/core_account.py)
+    book: str  # agent | agent-twin (portfolio/core_account.py) | reading (stock_reading.py)
     kind: str  # scheduled | wake | manual
     trigger: str  # the slot ("10:20") or what woke it
     day: date  # the US/Eastern session day

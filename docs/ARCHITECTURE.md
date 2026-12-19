@@ -148,8 +148,14 @@ against SPUS, the halal ratios beside their limits, and the filings' numbers
 beside the sector's halal median), reads Alpaca the same way and the SEC when
 a company's numbers (`stock_numbers`, `portfolio/stock_numbers.py`) are
 missing or a week old; the agent's night reads the 60 stalest. Its
-`deep_dive`, `note` and `record` stay empty until their model-written layers
-exist (`stock_readings`). The SPA's
+`deep_dive` (`portfolio/stock_reading.py`) is written in the web's process the
+first time a page is opened, and again once the company files a newer report
+or it is 90 days old: a session of the agent's loop (book `reading`) with only
+the read-only news and filings tools, paid from its own pool ("readings", $8 a
+month, $2 a day), ending in a stance against the average halal stock over a
+year, kept in `stock_readings` with its date and price and never edited. The
+page says `deep_dive_status` (ready, writing, paused, failed, off). `note` and
+`record` stay empty until their layers exist. The SPA's
 mutations are Halt/Resume (`/api/system/halt`) and the day trader's risk
 meter (`/api/system/risk-meter`, `core/risk_meter.py`). Fields that
 assumed the bot shared the web's process (`RuntimeView`) are empty in this

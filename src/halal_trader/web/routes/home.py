@@ -9,7 +9,9 @@ so one answer is kept for a few minutes and every open tab shares it; its
 GET /api/market/history/{symbol}?range=1D|1W|1M|3M|1Y|5Y and
 GET /api/market/stock/{symbol} — one stock's chart and page, opened from the
 board (portfolio/stock_page.py). Each answer is kept a few minutes per symbol
-and range, and the last good one stands in while Alpaca fails."""
+and range, and the last good one stands in while Alpaca fails. Opening a page
+starts its deep dive when one is due (portfolio/stock_reading.py); the page
+says whether it is being written."""
 
 from __future__ import annotations
 
@@ -79,6 +81,7 @@ class _Pages:
 def register(app: FastAPI) -> None:
     board = _Board()
     pages = _Pages()
+    readings: dict[str, Any] = {}  # the deep dives' writer, made at the first page
 
     @app.get("/api/home")
     async def api_home(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
@@ -164,4 +167,13 @@ def register(app: FastAPI) -> None:
             return JSONResponse({"unavailable": "Alpaca's bars could not be read"})
         if value is None:
             return JSONResponse({"error": f"{symbol} is not in the halal screen"}, status_code=404)
-        return JSONResponse(value)
+        # The reading is looked up at every request, not kept with the page.
+        return JSONResponse(await _writer(ctx).attach(value, now=now))
+
+    def _writer(ctx: DashboardContext) -> Any:
+        from halal_trader.portfolio import stock_reading
+
+        if "writer" not in readings:
+            session = stock_reading.web_session(ctx.engine, ctx.settings)
+            readings["writer"] = stock_reading.Writer(ctx.engine, session)
+        return readings["writer"]

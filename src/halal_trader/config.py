@@ -175,13 +175,17 @@ class LLMSettings(_Group):
     classifier_model: str = "claude-haiku-5-5"
     # Spend caps, always enforced (core/llm/spend.py): a daily total over every
     # process on the key, and monthly pools: "live" (the bot and the shadow),
-    # "agent" and "research". Together they leave $10 of the operator's $150 a month
-    # (2026-12-16) as headroom. The agent's pool is its own, so a long session
-    # can never silence the day-trader.
+    # "agent", "research" and "readings" (the stock pages' deep dives,
+    # portfolio/stock_reading.py, with a daily cap of their own). Together they
+    # leave $2 of the operator's $150 a month (2026-12-16) as headroom; the
+    # readings' $8 came out of the $10 left then (2026-12-19). Each pool is its
+    # own, so a long session can never silence the day-trader.
     daily_usd_cap: float = 5.0
     monthly_live_usd: float = 50.0
     monthly_agent_usd: float = 75.0
     monthly_research_usd: float = 15.0
+    monthly_readings_usd: float = 8.0
+    daily_readings_usd: float = 2.0
     claude: ClaudeSettings = Field(default_factory=ClaudeSettings)
     glm: GLMSettings = Field(default_factory=GLMSettings)
 

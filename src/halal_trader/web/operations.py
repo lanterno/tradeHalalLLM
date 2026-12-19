@@ -251,6 +251,7 @@ async def _llm(engine: AsyncEngine, settings: Any, now: datetime) -> dict[str, A
         "live": (llm.daily_usd_cap, llm.monthly_live_usd),
         "agent": (0.0, llm.monthly_agent_usd),
         "research": (0.0, llm.monthly_research_usd),
+        "readings": (llm.daily_readings_usd, llm.monthly_readings_usd),
     }
     yesterday = today - timedelta(days=1)
     consumers: dict[str, dict[str, Any]] = {}
@@ -567,6 +568,11 @@ def _config(settings: Any, *, core_enabled: bool) -> dict[str, Any]:
             ["LLM_MONTHLY_LIVE_USD", f"${llm.monthly_live_usd:.2f} a month, stock bot + shadow"],
             ["Agent's budget", f"${llm.monthly_agent_usd:.2f} a month, the agents and their twins"],
             ["LLM_MONTHLY_RESEARCH_USD", f"${llm.monthly_research_usd:.2f} a month, research"],
+            [
+                "Readings' budget",
+                f"${llm.monthly_readings_usd:.2f} a month, ${llm.daily_readings_usd:.2f} a day, "
+                "the stock pages' deep dives",
+            ],
             [
                 "Watchdog",
                 f"every {settings.web.watchdog_interval_seconds // 60} min, alerts on Telegram",

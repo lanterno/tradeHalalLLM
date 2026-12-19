@@ -169,7 +169,8 @@ async def build(engine: AsyncEngine, settings: Any, *, today: date) -> str:
     lines.append(
         f"LLM this month: live ${live:.2f} of ${settings.llm.monthly_live_usd:.0f}, agent "
         f"${spend.get('agent', 0.0):.2f} of ${settings.llm.monthly_agent_usd:.0f}, research "
-        f"${spend.get('research', 0.0):.2f} of ${settings.llm.monthly_research_usd:.0f}"
+        f"${spend.get('research', 0.0):.2f} of ${settings.llm.monthly_research_usd:.0f}, "
+        f"readings ${spend.get('readings', 0.0):.2f} of ${settings.llm.monthly_readings_usd:.0f}"
     )
 
     nightly, drill = beats.get(BACKUP_NIGHTLY), beats.get(BACKUP_RESTORE_DRILL)

@@ -316,8 +316,10 @@ async def page(
         "risk": risk(mine, bench),
         "halal": halal_view(row),
         "numbers": await numbers(engine, row, price=q["close"] if q else None, sec=sec, now=now),
-        # Written by a model once that layer is built; the app keeps their places.
+        # The deep dive is added at each request (portfolio/stock_reading.py);
+        # the note and the record once those layers are built.
         "deep_dive": None,
+        "deep_dive_status": "off",
         "note": None,
         "record": None,
     }

@@ -14,7 +14,10 @@ async def test_the_digest_covers_each_section_even_with_no_history(engine: Async
     settings = SimpleNamespace(
         zakat=SimpleNamespace(hawl_hijri="09-01"),
         llm=SimpleNamespace(
-            monthly_live_usd=25.0, monthly_agent_usd=25.0, monthly_research_usd=15.0
+            monthly_live_usd=25.0,
+            monthly_agent_usd=25.0,
+            monthly_research_usd=15.0,
+            monthly_readings_usd=8.0,
         ),
         core=SimpleNamespace(paper=True),
     )
@@ -54,7 +57,10 @@ async def test_the_digest_says_how_each_exit_did(engine: AsyncEngine) -> None:
     settings = SimpleNamespace(
         zakat=SimpleNamespace(hawl_hijri=""),
         llm=SimpleNamespace(
-            monthly_live_usd=25.0, monthly_agent_usd=25.0, monthly_research_usd=15.0
+            monthly_live_usd=25.0,
+            monthly_agent_usd=25.0,
+            monthly_research_usd=15.0,
+            monthly_readings_usd=8.0,
         ),
         core=SimpleNamespace(paper=True),
     )
@@ -81,7 +87,10 @@ async def test_the_digest_says_how_the_day_trader_did_against_spy(engine: AsyncE
     settings = SimpleNamespace(
         zakat=SimpleNamespace(hawl_hijri=""),
         llm=SimpleNamespace(
-            monthly_live_usd=25.0, monthly_agent_usd=25.0, monthly_research_usd=15.0
+            monthly_live_usd=25.0,
+            monthly_agent_usd=25.0,
+            monthly_research_usd=15.0,
+            monthly_readings_usd=8.0,
         ),
         core=SimpleNamespace(paper=True),
     )
@@ -119,7 +128,10 @@ async def test_the_digest_says_how_many_buys_kept_the_plan(engine: AsyncEngine) 
     settings = SimpleNamespace(
         zakat=SimpleNamespace(hawl_hijri=""),
         llm=SimpleNamespace(
-            monthly_live_usd=25.0, monthly_agent_usd=25.0, monthly_research_usd=15.0
+            monthly_live_usd=25.0,
+            monthly_agent_usd=25.0,
+            monthly_research_usd=15.0,
+            monthly_readings_usd=8.0,
         ),
         core=SimpleNamespace(paper=True),
     )

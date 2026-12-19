@@ -290,3 +290,21 @@ def test_a_stock_outside_the_screen_is_not_found(client, monkeypatch) -> None:
     )
     response = client.get("/api/market/stock/ZZZ")
     assert response.status_code == 404
+
+
+def test_a_page_carries_its_reading_and_what_is_happening_to_it(client, monkeypatch) -> None:
+    from halal_trader.data.alpaca_market import AlpacaMarketData
+    from halal_trader.portfolio import stock_reading
+
+    monkeypatch.setattr(
+        AlpacaMarketData, "from_settings", classmethod(lambda cls, s: FakeMarket([]))
+    )
+
+    async def opened(engine, market, symbol, *, sec, now):
+        return {"symbol": symbol, "name": "Micron", "deep_dive": None, "numbers": None}
+
+    monkeypatch.setattr(stock_page, "page", opened)
+    monkeypatch.setattr(stock_reading, "web_session", lambda engine, settings: None)
+    body = client.get("/api/market/stock/MU").json()
+    assert body["name"] == "Micron"
+    assert body["deep_dive"] is None and body["deep_dive_status"] == "off"

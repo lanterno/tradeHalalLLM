@@ -270,7 +270,9 @@ decision succeeded after 2026-11-13 while every container stayed healthy.
   about 550 calls a month. Claude costs more than GLM for the trading decision
   and less, on Haiku, for the small calls. The operator's
   budget is $150 a month in all: $50 live (day-trader, reactor, shadow; at most
-  $5 a day), $75 for the trading agents, $15 research, $10 headroom. The trading decision runs on Opus 5.5,
+  $5 a day), $75 for the trading agents, $15 research, $8 the stock pages' deep
+  dives (at most $2 a day; taken from the headroom on 2026-12-19), $2 headroom.
+  The trading decision runs on Opus 5.5,
   estimated at $33-50 a month. The caps stop the calls.
 - **Failure mode is silent no-action cycles**, not crashes: watch the first
   live cycle after any provider, model or key change.
