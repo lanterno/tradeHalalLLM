@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from halal_trader.core.llm import spend
 from halal_trader.core.llm.base import CallUsage
 from halal_trader.portfolio import stock_reading
-from halal_trader.portfolio.stock_reading import Writer, briefing, due, waiting
+from halal_trader.portfolio.stock_reading import Sessions, Writer, briefing, due, note_due, waiting
 
 NOW = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
 
@@ -190,7 +190,7 @@ async def test_the_page_starts_one_reading_and_shows_it_once_written(engine: Asy
         llm = FakeClaude([_calls("finish", **READING)])
         return await stock_reading.write_deep(engine, llm, page, news=None, sec=None)
 
-    writer = Writer(engine, session)
+    writer = Writer(engine, Sessions(session))
     now = datetime.now(UTC)
     first = await writer.attach(_page(), now=now)
     second = await writer.attach(_page(), now=now)
@@ -216,7 +216,7 @@ async def test_a_spent_pool_pauses_the_readings_for_the_day(engine: AsyncEngine)
     async def session(page: dict[str, Any]) -> dict[str, Any] | None:
         raise spend.BudgetExhausted("monthly readings budget reached")
 
-    writer = Writer(engine, session)
+    writer = Writer(engine, Sessions(session))
     now = datetime.now(UTC)
     assert (await writer.attach(_page(), now=now))["deep_dive_status"] == "writing"
     await writer.wait()
@@ -236,3 +236,98 @@ def test_the_readings_pool_is_its_own_and_capped_by_the_day() -> None:
     assert spend.POOLS["readings"] == "readings"
     assert meter.cap_usd == llm.daily_readings_usd > 0
     assert spend.monthly_cap_for("readings", llm) == llm.monthly_readings_usd > 0
+
+
+# ── the note ─────────────────────────────────────────────────────────
+
+
+def _article(headline: str, at: datetime) -> SimpleNamespace:
+    return SimpleNamespace(headline=headline, summary="", created_at=at, symbols=["MU"])
+
+
+class Silent(FakeClaude):
+    async def converse(self, messages: list[dict[str, Any]], **kw: Any) -> Any:
+        raise AssertionError("the model was asked")
+
+
+NOTE = {"stance": "level", "summary": "Guidance was raised again.", "body": "Prices still rise."}
+
+
+async def _deep(engine: AsyncEngine, page: dict[str, Any] | None = None) -> dict[str, Any]:
+    llm = FakeClaude([_calls("finish", **READING)])
+    kept = await stock_reading.write_deep(engine, llm, page or _page(), news=None, sec=None)
+    assert kept is not None
+    return kept
+
+
+def test_a_note_is_looked_for_after_a_quiet_spell_or_at_once_on_a_jump() -> None:
+    last = {"written_at": NOW - timedelta(hours=2), "price": 100.0}
+    assert not note_due(last, close=104.0, now=NOW)
+    assert note_due(last, close=91.0, now=NOW)  # a jump
+    assert note_due({**last, "written_at": NOW - timedelta(hours=7)}, close=100.0, now=NOW)
+    assert not note_due(None, close=100.0, now=NOW)
+    assert not note_due(last, close=None, now=NOW)
+
+
+async def test_nothing_new_and_a_small_move_ask_no_model(engine: AsyncEngine) -> None:
+    deep = await _deep(engine)
+    old = _article("Before the reading", deep["written_at"] - timedelta(days=1))
+    page = _page() | {"quote": {"session": "2026-12-21", "close": 102.0}}
+    kept = await stock_reading.write_note(
+        engine, Silent(), page, deep=deep, last=deep, articles=[old]
+    )
+    assert kept is None
+
+
+async def test_a_note_says_what_changed_and_whether_the_stance_did(engine: AsyncEngine) -> None:
+    deep = await _deep(engine)
+    news = _article("Micron raises its guidance", deep["written_at"] + timedelta(hours=3))
+    page = _page() | {"quote": {"session": "2026-12-21", "close": 111.65}}
+    llm = FakeClaude([_calls("finish", **NOTE)])
+    note = await stock_reading.write_note(engine, llm, page, deep=deep, last=deep, articles=[news])
+    assert note is not None
+    told = llm.seen[0][0]
+    assert "Micron raises its guidance" in told and "+10.0%" in told and "Ahead" in told
+    basis = note["basis"]
+    assert basis["revised"] and basis["was"] == "ahead" and basis["move"] == 0.1
+    assert basis["news"] == ["Micron raises its guidance"]
+    shown = stock_reading.shown_note(note)
+    assert shown["revised"] and shown["was"] == "Ahead" and shown["stance_label"] == "Level"
+    async with engine.connect() as conn:
+        kinds = (
+            (await conn.execute(text("SELECT kind FROM agent_sessions ORDER BY id")))
+            .scalars()
+            .all()
+        )
+    assert kinds == ["page", "note"]
+    # A note's session never holds back the next deep dive.
+    assert (await stock_reading.last_try(engine, "MU"))["status"] == "done"
+
+
+async def test_the_page_starts_a_note_after_a_quiet_spell_and_shows_it(
+    engine: AsyncEngine,
+) -> None:
+    deep = await _deep(engine)
+    asked: list[tuple[str, int]] = []
+
+    async def note(page: dict[str, Any], d: dict[str, Any], last: dict[str, Any]) -> Any:
+        asked.append((page["symbol"], last["id"]))
+        news = [_article("News", d["written_at"] + timedelta(minutes=5))]
+        llm = FakeClaude([_calls("finish", **NOTE)])
+        return await stock_reading.write_note(engine, llm, page, deep=d, last=last, articles=news)
+
+    async def no_deep(page: dict[str, Any]) -> Any:
+        raise AssertionError("no deep dive is due")
+
+    writer = Writer(engine, Sessions(no_deep, note))
+    soon = deep["written_at"] + timedelta(hours=1)
+    assert (await writer.attach(_page(), now=soon))["note"] is None
+    assert asked == []  # too soon, and no jump
+    later = deep["written_at"] + timedelta(hours=7)
+    await writer.attach(_page(), now=later)
+    await writer.wait()
+    assert asked == [("MU", deep["id"])]
+    page = await writer.attach(_page(), now=later + timedelta(minutes=10))
+    assert page["note"]["summary"] == NOTE["summary"]
+    assert page["deep_dive"]["stance"] == "ahead"
+    assert asked == [("MU", deep["id"])]  # looked for at most once an hour

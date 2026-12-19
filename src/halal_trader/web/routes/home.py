@@ -174,6 +174,6 @@ def register(app: FastAPI) -> None:
         from halal_trader.portfolio import stock_reading
 
         if "writer" not in readings:
-            session = stock_reading.web_session(ctx.engine, ctx.settings)
-            readings["writer"] = stock_reading.Writer(ctx.engine, session)
+            sessions = stock_reading.web_sessions(ctx.engine, ctx.settings)
+            readings["writer"] = stock_reading.Writer(ctx.engine, sessions)
         return readings["writer"]

@@ -218,7 +218,8 @@ async def test_the_page_reads_the_numbers_once_and_keeps_them(engine: AsyncEngin
     assert [r["limit"] for r in halal["ratios"]] == [0.30, 0.30, 0.49, 0.05]
     pe = page["numbers"]["groups"][0]["items"][0]
     assert pe["key"] == "pe" and pe["value"] == pytest.approx(20.0)  # 50 x 10 / 25
-    assert page["deep_dive"] is None and page["note"] is None and page["record"] is None
+    assert page["deep_dive"] is None and page["note"] is None
+    assert page["record"]["readings"] == 0 and page["record"]["this_stock"] == []
     assert market.calls[0]["symbols"] == ["MU", "SPUS"]
 
     # A week has not passed: the SEC is not asked again, even when it is down.
@@ -301,10 +302,16 @@ def test_a_page_carries_its_reading_and_what_is_happening_to_it(client, monkeypa
     )
 
     async def opened(engine, market, symbol, *, sec, now):
-        return {"symbol": symbol, "name": "Micron", "deep_dive": None, "numbers": None}
+        return {
+            "symbol": symbol,
+            "name": "Micron",
+            "deep_dive": None,
+            "numbers": None,
+            "quote": None,
+        }
 
     monkeypatch.setattr(stock_page, "page", opened)
-    monkeypatch.setattr(stock_reading, "web_session", lambda engine, settings: None)
+    monkeypatch.setattr(stock_reading, "web_sessions", lambda engine, settings: None)
     body = client.get("/api/market/stock/MU").json()
     assert body["name"] == "Micron"
     assert body["deep_dive"] is None and body["deep_dive_status"] == "off"

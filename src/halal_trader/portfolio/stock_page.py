@@ -33,7 +33,7 @@ from halal_trader.compliance.sectors import sector_of
 from halal_trader.data.alpaca_market import AlpacaMarketData, DailyBar, IntradayFrame
 from halal_trader.halal import strict
 from halal_trader.market_hours import MARKET_OPEN, MARKET_TZ, effective_close_time
-from halal_trader.portfolio import stock_numbers
+from halal_trader.portfolio import stock_numbers, stock_record
 from halal_trader.portfolio.home import clean_name
 from halal_trader.portfolio.market_board import session_complete
 
@@ -316,10 +316,9 @@ async def page(
         "risk": risk(mine, bench),
         "halal": halal_view(row),
         "numbers": await numbers(engine, row, price=q["close"] if q else None, sec=sec, now=now),
-        # The deep dive is added at each request (portfolio/stock_reading.py);
-        # the note and the record once those layers are built.
+        # The deep dive and the note are added at each request (portfolio/stock_reading.py).
         "deep_dive": None,
         "deep_dive_status": "off",
         "note": None,
-        "record": None,
+        "record": await stock_record.record(engine, symbol, today=today),
     }

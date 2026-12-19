@@ -154,8 +154,13 @@ or it is 90 days old: a session of the agent's loop (book `reading`) with only
 the read-only news and filings tools, paid from its own pool ("readings", $8 a
 month, $2 a day), ending in a stance against the average halal stock over a
 year, kept in `stock_readings` with its date and price and never edited. The
-page says `deep_dive_status` (ready, writing, paused, failed, off). `note` and
-`record` stay empty until their layers exist. The SPA's
+page says `deep_dive_status` (ready, writing, paused, failed, off). Its `note`
+is the small model's word on what changed since the last reading, written once
+the price has moved 3% or news has named the company (at most every six hours,
+sooner on an 8% jump; same pool). Its `record` (`portfolio/stock_record.py`)
+scores each deep dive, and each note that changed the stance, 3, 6 and 12
+months on against the equal-weight average of the names halal that day, from
+the stored adjusted closes. The SPA's
 mutations are Halt/Resume (`/api/system/halt`) and the day trader's risk
 meter (`/api/system/risk-meter`, `core/risk_meter.py`). Fields that
 assumed the bot shared the web's process (`RuntimeView`) are empty in this
