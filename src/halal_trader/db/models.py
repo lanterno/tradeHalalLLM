@@ -872,6 +872,44 @@ class ForwardBookDay(SQLModel, table=True):
     )
 
 
+class StockNumbers(SQLModel, table=True):
+    """The figures a stock page shows, read from one company's SEC facts
+    (portfolio/stock_numbers.py): trailing-twelve-month flows and the newest
+    balances, as ``raw``. One row per symbol, rewritten when read again."""
+
+    __tablename__ = "stock_numbers"
+
+    symbol: str = Field(primary_key=True)
+    cik: int
+    raw: dict[str, Any] = Field(sa_column=sa.Column("raw", JSONB, nullable=False))
+    computed_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+
+
+class StockReading(SQLModel, table=True):
+    """One reading of one stock by a model, for its page (portfolio/stock_reading.py):
+    a ``deep`` dive, kept until the company files again, or a ``note`` on what
+    changed since, kept a few hours. Append-only: a reading is never edited, so a
+    deep dive's ``stance`` and ``price`` can be scored later against what happened."""
+
+    __tablename__ = "stock_readings"
+    __table_args__ = (
+        sa.Index("ix_stock_readings_symbol_layer_written", "symbol", "layer", "written_at"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    symbol: str
+    layer: str
+    written_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+    model: str
+    prompt_version: str
+    price: float | None = None
+    stance: str | None = None
+    summary: str
+    body: str
+    basis: dict[str, Any] = Field(sa_column=sa.Column("basis", JSONB, nullable=False))
+    cost_usd: float = 0.0
+
+
 class AnnualFundamentals(SQLModel, table=True):
     """Gross profit and total assets per SEC filer per calendar-year frame: the
     quality factor's input (data/fundamentals.py)."""

@@ -44,6 +44,30 @@ def assets_cmd() -> None:
     console.print(f"{n} active assets synced")
 
 
+@data.command("stock-numbers")
+@click.option("--most", default=100, show_default=True, help="Companies to read this run.")
+def stock_numbers_cmd(most: int) -> None:
+    """Read the stock page's figures from the SEC: missing first, then older than a week.
+
+    The agent's night reads 60; this fills the halal list faster (the SEC
+    allows about ten requests a second).
+    """
+
+    async def work(engine: Any, settings: Any) -> None:
+        from halal_trader.compliance.sec import SecClient
+        from halal_trader.portfolio.stock_numbers import refresh
+
+        if "@" not in settings.edgar.user_agent:
+            fail("EDGAR_USER_AGENT needs a contact e-mail")
+        sec = SecClient(settings.edgar.user_agent)
+        try:
+            console.print(f"{await refresh(engine, sec, most=most)} companies read")
+        finally:
+            await sec.aclose()
+
+    run_db(work)
+
+
 @data.command("backfill")
 @click.option("--top", default=1500, show_default=True, help="Most liquid names to keep.")
 @click.option(

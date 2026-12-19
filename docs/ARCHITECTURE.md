@@ -138,10 +138,18 @@ from the same universe, refreshed hourly. See `docs/REARCHITECTURE.md`.
 
 ## The dashboard (`web/`, `dashboard/`)
 
-FastAPI routes read the database through `DashboardContext`, with one
-exception: `/api/market/board` (`portfolio/market_board.py`, the home page's
+FastAPI routes read the database through `DashboardContext`, with two
+exceptions. `/api/market/board` (`portfolio/market_board.py`, the home page's
 two market boxes) reads Alpaca's 16-minute-late SIP daily bars for the
-newest screen's halal names, and keeps one answer for five minutes. The SPA's
+newest screen's halal names, and keeps one answer for five minutes. One
+stock's page, `/api/market/history/{symbol}` (its chart, 1D to 5Y) and
+`/api/market/stock/{symbol}` (`portfolio/stock_page.py`: the quote, risk
+against SPUS, the halal ratios beside their limits, and the filings' numbers
+beside the sector's halal median), reads Alpaca the same way and the SEC when
+a company's numbers (`stock_numbers`, `portfolio/stock_numbers.py`) are
+missing or a week old; the agent's night reads the 60 stalest. Its
+`deep_dive`, `note` and `record` stay empty until their model-written layers
+exist (`stock_readings`). The SPA's
 mutations are Halt/Resume (`/api/system/halt`) and the day trader's risk
 meter (`/api/system/risk-meter`, `core/risk_meter.py`). Fields that
 assumed the bot shared the web's process (`RuntimeView`) are empty in this

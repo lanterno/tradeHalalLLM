@@ -30,6 +30,7 @@ from halal_trader.foresight import domino, ledger, links, machine, oracle
 from halal_trader.foresight.data import load_extras
 from halal_trader.foresight.formula import Language
 from halal_trader.foresight.ledger import ON_PAPER
+from halal_trader.portfolio import stock_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ REPORTS_A_NIGHT = 60  # more than the busiest night files; a backlog takes a few
 class Done:
     day: date
     reports_read: int = 0
+    numbers_read: int = 0
     forecast_by: list[str] = field(default_factory=list)
     ideas: machine.Night = field(default_factory=machine.Night)
     errors: list[str] = field(default_factory=list)
@@ -47,6 +49,8 @@ class Done:
     def line(self) -> str:
         """One line for the operator."""
         said = [f"{len(self.forecast_by)} forecasters wrote down tomorrow"]
+        if self.numbers_read:
+            said.append(f"{self.numbers_read} companies' numbers read again")
         if self.ideas.tried:
             alive = self.ideas.alive
             said.append(
@@ -154,6 +158,10 @@ async def run(
                     ),
                 )
                 done.reports_read = read[0] if read else 0
+                # The stock page's figures (no model): the stalest of the halal list.
+                done.numbers_read = (
+                    await part("stock numbers", stock_numbers.refresh(engine, sec)) or 0
+                )
             finally:
                 await sec.aclose()
         fields = await part("loading the data", load_fields(engine, panel))

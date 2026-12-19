@@ -31,7 +31,7 @@ from halal_trader.execution.alpaca_http import (
 
 logger = logging.getLogger(__name__)
 
-Adjustment = Literal["raw", "all"]
+Adjustment = Literal["raw", "split", "all"]
 MinuteFeed = Literal["sip", "iex"]
 IntradayFrame = Literal["1Min", "5Min", "15Min"]
 
