@@ -27,7 +27,14 @@ from halal_trader.compliance.sectors import sector_of
 from halal_trader.data.alpaca_market import AlpacaMarketData, DailyBar
 from halal_trader.execution.alpaca_http import SIP_EMBARGO
 from halal_trader.halal import strict
-from halal_trader.market_hours import MARKET_TZ, effective_close_time, now_eastern
+from halal_trader.market_hours import (
+    MARKET_OPEN,
+    MARKET_TZ,
+    effective_close_time,
+    is_trading_day,
+    next_trading_day,
+    now_eastern,
+)
 from halal_trader.portfolio.home import clean_name
 
 TOP = 8
@@ -41,6 +48,28 @@ def session_complete(session: date, now: datetime) -> bool:
     """Has ``session`` closed, and have its last 16 minutes become readable?"""
     closed = datetime.combine(session, effective_close_time(session), MARKET_TZ)
     return now >= closed + SIP_EMBARGO
+
+
+def clock(now: datetime) -> dict[str, Any]:
+    """Is the regular session open, and when does it close or next open?
+
+    Not cached with the board: a phone reads it to say "open" or "closed".
+    """
+    now = now.astimezone(MARKET_TZ)
+    day = now.date()
+    if is_trading_day(day):
+        opens = datetime.combine(day, MARKET_OPEN, MARKET_TZ)
+        closes = datetime.combine(day, effective_close_time(day), MARKET_TZ)
+        if opens <= now < closes:
+            return {"open": True, "closes_at": closes.isoformat(), "opens_at": None}
+        if now < opens:
+            return {"open": False, "closes_at": None, "opens_at": opens.isoformat()}
+    nxt = next_trading_day(day)
+    return {
+        "open": False,
+        "closes_at": None,
+        "opens_at": datetime.combine(nxt, MARKET_OPEN, MARKET_TZ).isoformat(),
+    }
 
 
 def rank(

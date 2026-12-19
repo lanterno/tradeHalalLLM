@@ -3,7 +3,8 @@ market and what the automation does next (assembled in portfolio/home.py).
 
 GET /api/market/board — the halal stocks that moved and traded most in the
 latest session (portfolio/market_board.py). It reads Alpaca, not the database,
-so one answer is kept for a few minutes and every open tab shares it."""
+so one answer is kept for a few minutes and every open tab shares it; its
+`market` (open or closed, and until when) is read at each request."""
 
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ def register(app: FastAPI) -> None:
 
     @app.get("/api/market/board")
     async def api_market_board(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
+        from halal_trader.market_hours import now_eastern
         from halal_trader.portfolio import market_board
 
         async with board.lock:
@@ -58,6 +60,6 @@ def register(app: FastAPI) -> None:
                     board.at = time.monotonic()
                 except Exception as exc:  # noqa: BLE001 -- a failed read keeps the last board
                     logger.warning("market board not refreshed: %r", exc)
-                    if board.value is None:
-                        return JSONResponse({"unavailable": "Alpaca's bars could not be read"})
-            return JSONResponse(board.value)
+            current = board.value or {"unavailable": "Alpaca's bars could not be read"}
+            # The clock is read now, not with the cached board.
+            return JSONResponse({**current, "market": market_board.clock(now_eastern())})

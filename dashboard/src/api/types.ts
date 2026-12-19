@@ -1052,4 +1052,6 @@ export interface MarketBoard {
   rising?: BoardLine[];
   falling?: BoardLine[];
   traded?: BoardLine[];
+  /** Read at each request: is the regular session open, and until when (ET, ISO). */
+  market?: { open: boolean; closes_at: string | null; opens_at: string | null };
 }

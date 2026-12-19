@@ -100,6 +100,40 @@ def test_a_session_is_complete_sixteen_minutes_after_its_close(
     assert market_board.session_complete(SESSION, now) is complete
 
 
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        # Friday in the session: open until 16:00
+        (
+            "2026-12-18T11:00",
+            {"open": True, "closes_at": "2026-12-18T16:00:00-05:00", "opens_at": None},
+        ),
+        # Friday before the bell
+        (
+            "2026-12-18T08:00",
+            {"open": False, "closes_at": None, "opens_at": "2026-12-18T09:30:00-05:00"},
+        ),
+        # Friday evening: Monday's open
+        (
+            "2026-12-18T17:00",
+            {"open": False, "closes_at": None, "opens_at": "2026-12-21T09:30:00-05:00"},
+        ),
+        # Christmas Eve closes early; Christmas Day is a holiday
+        (
+            "2026-12-24T12:00",
+            {"open": True, "closes_at": "2026-12-24T13:00:00-05:00", "opens_at": None},
+        ),
+        (
+            "2026-12-25T10:00",
+            {"open": False, "closes_at": None, "opens_at": "2026-12-28T09:30:00-05:00"},
+        ),
+    ],
+)
+def test_the_clock_says_open_or_when_it_opens(now: str, expected: dict) -> None:
+    at = datetime.fromisoformat(now).replace(tzinfo=MARKET_TZ)
+    assert market_board.clock(at) == expected
+
+
 class FakeMarket:
     def __init__(self, bars: list[DailyBar]) -> None:
         self.bars = bars
@@ -172,4 +206,6 @@ def client(database_url, tmp_path, monkeypatch):
 
 
 def test_the_endpoint_says_why_it_has_no_board(client) -> None:
-    assert client.get("/api/market/board").json()["unavailable"] == "no fresh halal screen"
+    body = client.get("/api/market/board").json()
+    assert body["unavailable"] == "no fresh halal screen"
+    assert set(body["market"]) == {"open", "closes_at", "opens_at"}
