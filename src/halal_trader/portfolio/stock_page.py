@@ -167,7 +167,7 @@ def risk(bars: list[DailyBar], bench: list[DailyBar]) -> dict[str, Any] | None:
     """Over the last year of sessions: how much it swings, its worst fall from
     a high, how much it moves with the halal market (beta), and the year's
     return beside that market's. Dividends are counted (bars adjusted for them)."""
-    year = bars[-(YEAR_SESSIONS + 1) :]
+    year = bars[-YEAR_SESSIONS:]  # the 1Y chart's sessions, so both say the same year
     if len(year) < MIN_RISK_SESSIONS:
         return None
     closes = [b.close for b in year]
