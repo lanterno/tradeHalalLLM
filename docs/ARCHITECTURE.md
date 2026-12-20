@@ -162,7 +162,30 @@ the price has moved 3% or news has named the company (at most every six hours,
 sooner on an 8% jump; same pool). Its `record` (`portfolio/stock_record.py`)
 scores each deep dive, and each note that changed the stance, 3, 6 and 12
 months on against the equal-weight average of the names halal that day, from
-the stored adjusted closes. The SPA's
+the stored adjusted closes.
+
+The rule lab (`lab/`, `web/routes/lab.py`) keeps files, not tables, in the
+data folder (`lab/days`, `lab/rules`, `lab/results`), so it needs no migration
+and no other container. Each session of the halal universe since November 2021
+is one file of 5-minute bars, previous closes, sector, grade and the first news
+since the close (`lab/store.py`); `halal-trader lab backfill` writes the years
+before, and the web's process (`lab/writer.py:nightly`, beat `lab.nightly`)
+writes each session 20 minutes after its close and puts every rule on it. A
+rule is a fixed shape (`lab/rules.py`): rank by gain, gap, move since the open
+or volume against usual at a buy time, keep the top few after filters, sell at
+a time or the close, an optional stop; or the opening-range breakout.
+`lab/engine.py` repeats the two pre-registered tests of 2026-12-20
+(`research/open_gainers.py`, `research/opening_range.py`) on these files;
+sessions before a rule was written down are its test, later ones its paper
+(`lab/book.py`). `/api/market/opening` (`lab/opening.py`) shows today's
+gainers, losers and names in play from 16-minute-late bars, or the last stored
+session; `/api/market/lab` lists the rules, `/api/market/lab/{id}` is one
+rule's page. `POST /api/market/lab` writes a rule down and tests it in the
+background, one test at a time: gated by the token like every write (the phone
+reaches it through a fixed reader on the server that sends the token), fixed
+choices only, at most 20 a day and 300 in all. No order path reads the lab.
+
+The SPA's
 mutations are Halt/Resume (`/api/system/halt`) and the day trader's risk
 meter (`/api/system/risk-meter`, `core/risk_meter.py`). Fields that
 assumed the bot shared the web's process (`RuntimeView`) are empty in this

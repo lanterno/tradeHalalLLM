@@ -34,6 +34,7 @@ halal-trader db migrate | current | stamp head | revision -m "..."
 halal-trader recommend [--show|--scorecard]   # advisory daily pick, never trades
 halal-trader agent status | show [id] | rehearse | resume <book>   # the trading agent (paper)
 halal-trader foresight status | ideas | read-reports | night   # forecasts and ideas, on paper
+halal-trader lab backfill | seed | status   # the rule lab: stored sessions, rules on paper
 halabot backtest ... / halabot ab-report      # shadow engine research tools
 ```
 

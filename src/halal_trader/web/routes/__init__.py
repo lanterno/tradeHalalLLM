@@ -20,6 +20,7 @@ from halal_trader.web.routes import (
     halal_zakat,
     home,
     insights,
+    lab,
     metrics,
     operations,
     pnl,
@@ -54,6 +55,7 @@ _MODULES = (
     recommendation,
     halabot_beliefs,
     operations,
+    lab,
 )
 
 

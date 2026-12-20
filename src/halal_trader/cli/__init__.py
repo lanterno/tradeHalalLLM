@@ -23,6 +23,7 @@ from halal_trader.cli import foresight as foresight_cmd
 from halal_trader.cli import halal as halal_cmd
 from halal_trader.cli import halt as halt_cmd
 from halal_trader.cli import insights as insights_cmd
+from halal_trader.cli import lab as lab_cmd
 from halal_trader.cli import ledger as ledger_cmd
 from halal_trader.cli import llm_decisions as llm_decisions_cmd
 from halal_trader.cli import purify as purify_cmd
@@ -85,6 +86,9 @@ cli.add_command(agent_cmd.agent)
 
 # ── Forecasts, ideas and the bold paper book ──────────────────────
 cli.add_command(foresight_cmd.foresight)
+
+# ── The rule lab: stored sessions, rules on paper ─────────────────
+cli.add_command(lab_cmd.lab)
 
 # ── Purification of impermissible income, and zakat ─────────────
 cli.add_command(purify_cmd.purify)

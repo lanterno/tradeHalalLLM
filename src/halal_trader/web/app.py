@@ -51,6 +51,16 @@ def _resolve_static(dist_root: Path, full_path: str) -> Path | None:
     return None
 
 
+def _start_lab(engine: Any, settings: Any) -> asyncio.Task[None] | None:
+    """Spawn the lab's nightly writer (lab/writer.py). Until `halal-trader lab backfill`
+    has written the years before, it finds nothing to continue and only beats."""
+    from halal_trader.lab import writer
+
+    return asyncio.create_task(
+        writer.nightly(engine, settings, settings.resolve_data_dir()), name="lab-nightly"
+    )
+
+
 def _start_watchdog(
     engine: AsyncEngine, settings: Settings
 ) -> tuple[asyncio.Task[None] | None, Any]:
@@ -102,13 +112,15 @@ def create_app() -> Any:
         )
         _app.state.ctx = ctx
         watchdog_task, notifier = _start_watchdog(engine, settings)
+        lab_task = _start_lab(engine, settings)
         try:
             yield
         finally:
-            if watchdog_task is not None:
-                watchdog_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await watchdog_task
+            for task in (watchdog_task, lab_task):
+                if task is not None:
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
             if notifier is not None:
                 await notifier.close()
             await engine.dispose()

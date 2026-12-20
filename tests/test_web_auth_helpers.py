@@ -80,3 +80,8 @@ def test_constant_time_eq_handles_empty_strings():
     assert _constant_time_eq("", "") is True
     assert _constant_time_eq("", "x") is False
     assert _constant_time_eq("x", "") is False
+
+
+def test_the_lab_rule_post_needs_the_token_like_every_write():
+    """souq's reader sends the token itself (souq/server/souq-read); the phone never holds it."""
+    assert _is_mutation_request(_req("POST", "/api/market/lab")) is True
