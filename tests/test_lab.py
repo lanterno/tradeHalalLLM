@@ -303,6 +303,8 @@ def test_the_opening_lists_gainers_losers_and_names_in_play() -> None:
 def test_the_night_waits_for_the_backfill_and_then_catches_up(tmp_path) -> None:
     evening = datetime(2026, 12, 18, 16, 30, tzinfo=MARKET_TZ)
     assert writer.due(tmp_path, evening) == []
+    _store_days(tmp_path, [date(2021, 11, 15)])  # the backfill has begun, years back
+    assert writer.due(tmp_path, evening) == []
     _store_days(tmp_path, [date(2026, 12, 16)])
     assert writer.due(tmp_path, evening) == [date(2026, 12, 17), date(2026, 12, 18)]
     before = datetime(2026, 12, 18, 16, 10, tzinfo=MARKET_TZ)  # inside the delay

@@ -167,21 +167,23 @@ async def write_session(engine: AsyncEngine, market: Any, data_dir: Path, day: d
 
 
 def due(data_dir: Path, now: datetime) -> list[date]:
-    """Sessions closed (and past the delay) that are not stored yet, oldest first."""
+    """Sessions closed (and past the delay) since the newest stored one, oldest first.
+
+    Only when a stored session lies within the last CATCH_UP: a longer gap is the
+    backfill's, which writes in order and carries each name's history from one
+    session to the next (a session written out of order would have the wrong one)."""
     stored = {p.name[:10] for p in store.days(data_dir)}
-    if not stored:
-        return []  # the years before are the backfill's, not the night's
-    out = []
+    out: list[date] = []
     day = now.astimezone(MARKET_TZ).date()
     for _ in range(CATCH_UP * 2):
         if is_trading_day(day):
             closed = datetime.combine(day, effective_close_time(day), MARKET_TZ) + AFTER_CLOSE
+            if day.isoformat() in stored:
+                return sorted(out)[-CATCH_UP:]
             if now >= closed:
-                if day.isoformat() in stored:
-                    break
                 out.append(day)
         day -= timedelta(days=1)
-    return sorted(out)[-CATCH_UP:]
+    return []  # nothing stored lately: the backfill's to write
 
 
 async def nightly(engine: AsyncEngine, settings: Any, data_dir: Path) -> None:
