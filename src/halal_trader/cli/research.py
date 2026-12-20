@@ -658,6 +658,79 @@ def open_gainers_cmd() -> None:
     console.print("(recorded in quant_trials)")
 
 
+@research.command("opening-range")
+def opening_range_cmd() -> None:
+    """The long opening-range breakout on halal stocks in play, pre-registered.
+
+    research/opening_range.py holds the rule; the result is recorded in
+    quant_trials. Reads the same bars as open-gainers: run it outside market hours.
+    """
+    from halal_trader.research import open_gainers as og
+    from halal_trader.research import opening_range as orb
+
+    async def _run(engine: Any, settings: Any) -> tuple[Any, Any]:
+        from halal_trader.data.alpaca_market import AlpacaMarketData
+        from halal_trader.db.repos.quant_trials import QuantTrialRepoImpl
+
+        market = AlpacaMarketData.from_settings(settings)
+        try:
+            sessions = await orb.run(engine, market, log=console.print)
+        finally:
+            await market.aclose()
+        tables = orb.windows(sessions)
+        result = {label: og.verdict(lines["account net"]) for label, lines in tables.items()}
+        await QuantTrialRepoImpl(engine).record_trial(
+            name="research.intraday.opening_range",
+            kind="verdict",
+            config={
+                "history": orb.HISTORY,
+                "in_play": orb.IN_PLAY,
+                "min_price": orb.MIN_PRICE,
+                "min_volume": orb.MIN_VOLUME,
+                "min_atr": orb.MIN_ATR,
+                "min_rvol": orb.MIN_RVOL,
+                "stop_atr": orb.STOP_ATR,
+                "costs": [list(b) for b in orb.COST_BUCKETS],
+                "bars": "5Min sip split",
+                "side": "long",
+            },
+            window=" | ".join(f"{k} {a}..{b}" for k, (a, b) in og.WINDOWS.items()),
+            metrics={
+                f"{label}.{line}": {
+                    "n": s.sessions,
+                    "mean": s.mean,
+                    "t": s.t,
+                    "hit": s.hit,
+                    "growth": s.growth,
+                    "worst": s.worst,
+                }
+                for label, lines in tables.items()
+                for line, s in lines.items()
+            },
+            criterion=(
+                "the 20 halal names in play (first 5-minute volume over its 14-session mean), "
+                "long on a break of a rising first bar's high, stop a tenth of ATR below, out at "
+                "the close, 20 equal slots, net of 7/15/30 bps one way; each window (5y, 3y, 3y "
+                "tech): supported if the account's mean net return per session > 0 with t >= 2; "
+                "refuted if < 0 with t <= -2; else inconclusive"
+            ),
+            verdict=", ".join(f"{k}: {v}" for k, v in result.items()),
+        )
+        return tables, result
+
+    tables, result = run_db(_run)
+    console.print("per session on 20 slots (account) or per trade: mean (t), hit rate, $1 grown")
+    for label, lines in tables.items():
+        for line, s in lines.items():
+            console.print(
+                f"  {label:<8} {line:<16} {s.mean:+.3%} (t {s.t:+.2f})  hit {s.hit:.0%}  "
+                f"$1 -> {s.growth:.2f}  worst {s.worst:+.1%}  n {s.sessions}"
+            )
+    for label, v in result.items():
+        console.print(f"[bold]opening range, {label}: {v}[/bold]")
+    console.print("(recorded in quant_trials)")
+
+
 @research.command("default-stop")
 def default_stop_cmd() -> None:
     """A default stop below the fill (HAL-2), pre-registered on 15-minute bars.

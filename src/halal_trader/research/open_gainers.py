@@ -62,7 +62,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final, Protocol
@@ -139,13 +139,7 @@ def name_of(
     symbol: str, raw: Iterable[Mapping[str, object]], previous_close: float, sector: str = ""
 ) -> Name | None:
     """One session's 5-minute bars as the rule reads them, or None if it cannot."""
-    bars = []
-    for b in raw:
-        start = datetime.fromisoformat(str(b["t"]).replace("Z", "+00:00")).astimezone(MARKET_TZ)
-        t = start.time()
-        if _OPEN <= t < _CLOSE:
-            bars.append((t, float(str(b["o"])), float(str(b["c"])), float(str(b["v"]))))
-    bars.sort()
+    bars = [(b.at, b.open, b.close, b.volume) for b in regular_bars(raw)]
     end_by = _minus(SIGNAL)
     before = [b for b in bars if b[0] <= end_by]
     after = [b for b in bars if b[0] >= SIGNAL]
@@ -168,6 +162,36 @@ def name_of(
         exits=exits,
         sector=sector,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class Bar:
+    at: time  # its start, New York time
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+def regular_bars(raw: Iterable[Mapping[str, object]]) -> list[Bar]:
+    """Alpaca's bars of one symbol and session, regular hours only, in order."""
+    out = []
+    for b in raw:
+        at = datetime.fromisoformat(str(b["t"]).replace("Z", "+00:00")).astimezone(MARKET_TZ)
+        if _OPEN <= at.time() < _CLOSE:
+            o, c = float(str(b["o"])), float(str(b["c"]))
+            out.append(
+                Bar(
+                    at.time(),
+                    o,
+                    float(str(b.get("h", max(o, c)))),
+                    float(str(b.get("l", min(o, c)))),
+                    c,
+                    float(str(b["v"])),
+                )
+            )
+    return sorted(out, key=lambda b: b.at)
 
 
 def _minus(t: time) -> time:
@@ -332,10 +356,11 @@ def universes(
     return out
 
 
-async def load(
+async def raw_sessions(
     engine: AsyncEngine, market: Bars, *, start: date, end: date, log: Any = None
-) -> dict[date, dict[str, Name]]:
-    """Every session's names in [start, end], read day by day."""
+) -> AsyncIterator[tuple[date, dict[str, tuple[str, float, list[dict[str, Any]]]]]]:
+    """Each session in [start, end], in order: every halal name's sector, the
+    previous session's close and its 5-minute bars, all split-adjusted."""
     from halal_trader.compliance.sectors import sector_of
     from halal_trader.halal.strict import all_screens
 
@@ -345,7 +370,6 @@ async def load(
     }
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
     universe = universes(screens, (d for d in days if is_trading_day(d)))
-    out: dict[date, dict[str, Name]] = {}
     closes: dict[tuple[str, date], float] = {}
     loaded: tuple[date, date] | None = None
     for day in sorted(universe):
@@ -358,23 +382,32 @@ async def load(
             for b in await market.daily_bars(names, start=prev, end=hi, adjustment="split"):
                 closes[b.symbol, b.day] = b.close
             loaded = (prev, hi)
-        lo = datetime.combine(day, _OPEN, MARKET_TZ).astimezone(UTC)
         raw = await market.minute_bars_many(
             symbols,
-            start=lo,
+            start=datetime.combine(day, _OPEN, MARKET_TZ).astimezone(UTC),
             end=datetime.combine(day, _CLOSE, MARKET_TZ).astimezone(UTC),
             timeframe="5Min",
             adjustment="split",
         )
-        named = {}
-        for s, rows in raw.items():
-            pc = closes.get((s, prev))
-            if pc is None:
-                continue
-            n = name_of(s, rows, pc, symbols.get(s, ""))
-            if n is not None:
-                named[s] = n
-        out[day] = named
+        out = {
+            s: (symbols.get(s, ""), pc, rows)
+            for s, rows in raw.items()
+            if (pc := closes.get((s, prev))) is not None
+        }
         if log is not None and day.month != prev.month:
-            log(f"{day:%Y-%m}: {len(named)} of {len(symbols)} names")
+            log(f"{day:%Y-%m}: {len(out)} of {len(symbols)} names")
+        yield day, out
+
+
+async def load(
+    engine: AsyncEngine, market: Bars, *, start: date, end: date, log: Any = None
+) -> dict[date, dict[str, Name]]:
+    """Every session's names in [start, end], read day by day."""
+    out: dict[date, dict[str, Name]] = {}
+    async for day, names in raw_sessions(engine, market, start=start, end=end, log=log):
+        out[day] = {
+            s: n
+            for s, (sector, pc, rows) in names.items()
+            if (n := name_of(s, rows, pc, sector)) is not None
+        }
     return out
