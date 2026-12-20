@@ -29,11 +29,27 @@ Pre-registered (written before any bar was fetched or any result seen):
 * **outcome:** each session's mean net return of its picks is one draw; the
   mean and t are taken across sessions. Also its excess over the gross return
   of every eligible name over the same span (the average halal stock);
-* **rule, TOP3 net return:** trained on 2016-10..2021, held out on 2022-2024.
-  *Supported* if the mean net return is > 0 with t >= 2 in both windows;
-  *refuted* if < 0 with t <= -2 in both; otherwise inconclusive.
-  2025-2026 stays untouched (``foresight.exam.SEALED``). Early closes
-  (13:00) are skipped: the later exits do not exist on them.
+* **rule, TOP3 net return**, judged in each window on its own: *supported*
+  if the mean net return is > 0 with t >= 2; *refuted* if < 0 with t <= -2;
+  otherwise inconclusive. Early closes (13:00) are skipped: the later exits
+  do not exist on them.
+
+**Amended 2026-12-20, before any result was seen** (the first run was stopped
+at June 2017, having printed only how many names each month read): the
+operator asked for the recent market only, "because technology and the
+industry has changed so much". The windows are now his three, all ending with
+the last session before the amendment:
+
+* **5y**, every halal name, 2021-12-20..2026-12-18;
+* **3y**, every halal name, 2023-12-20..2026-12-18;
+* **3y tech**, the names whose screen sector is semiconductors, software &
+  internet or computer hardware, ranked among themselves and measured against
+  their own average, 2023-12-20..2026-12-18.
+
+That opens 2025-2026, which the house keeps sealed for its own forecasters
+(``foresight.exam.SEALED``), at his request and for this rule only. No
+untouched years remain for it: its confirmation is the record it keeps from
+now on, on paper.
 
 Reported, not judged: top 1, 2, 5 and 10; selling at 10:30, 11:00, 14:00 and
 15:55 instead of noon; the gross figures; the three biggest LOSERS at 09:50
@@ -66,8 +82,14 @@ COST_BUCKETS: Final = ((20_000_000.0, 0.0007), (5_000_000.0, 0.0015), (0.0, 0.00
 TOPS: Final = (1, 2, 3, 5, 10)
 PRIMARY_TOP: Final = 3
 VOLUME_LOOKBACK: Final = 20
-TRAIN: Final = (date(2016, 10, 1), date(2021, 12, 31))
-HOLDOUT: Final = (date(2022, 1, 1), date(2024, 12, 31))
+LAST: Final = date(2026, 12, 18)
+WINDOWS: Final = {
+    "5y": (date(2021, 12, 20), LAST),
+    "3y": (date(2023, 12, 20), LAST),
+    "3y tech": (date(2023, 12, 20), LAST),
+}
+TECH: Final = frozenset({"Semiconductors", "Software & internet", "Computer hardware"})
+WARM_UP: Final = timedelta(days=35)  # 20+ sessions before the first, for relative volume
 T_BAR: Final = 2.0
 _OPEN: Final = time(9, 30)
 _CLOSE: Final = time(16, 0)
@@ -100,6 +122,7 @@ class Name:
     volume: float  # shares traded 09:30-09:50
     entry: float  # first trade at or after 09:50
     exits: dict[time, float]  # last trade before each exit time
+    sector: str = ""
 
     @property
     def cost(self) -> float:
@@ -112,7 +135,9 @@ class Name:
         return self.gross(at) - 2 * self.cost
 
 
-def name_of(symbol: str, raw: Iterable[Mapping[str, object]], previous_close: float) -> Name | None:
+def name_of(
+    symbol: str, raw: Iterable[Mapping[str, object]], previous_close: float, sector: str = ""
+) -> Name | None:
     """One session's 5-minute bars as the rule reads them, or None if it cannot."""
     bars = []
     for b in raw:
@@ -141,6 +166,7 @@ def name_of(symbol: str, raw: Iterable[Mapping[str, object]], previous_close: fl
         volume=sum(v for *_, v in before),
         entry=after[0][1],
         exits=exits,
+        sector=sector,
     )
 
 
@@ -172,6 +198,11 @@ class Day:
             risers = [n for n in ranked if n.move > 0 and n.symbol in self.rvol]
             return sorted(risers, key=lambda n: (-self.rvol[n.symbol], n.symbol))[:top]
         raise ValueError(group)
+
+    def only(self, sectors: frozenset[str]) -> Day | None:
+        """The same session among ``sectors`` alone, or None if none of them is eligible."""
+        keep = [n for n in self.names if n.sector in sectors]
+        return Day(self.day, keep, self.rvol) if keep else None
 
     def average(self, at: time = NOON) -> float:
         return sum(n.gross(at) for n in self.names) / len(self.names)
@@ -251,13 +282,24 @@ def window(days: Iterable[Day], span: tuple[date, date]) -> list[Day]:
     return [d for d in days if span[0] <= d.day <= span[1]]
 
 
-def verdict(train: Summary, holdout: Summary) -> str:
-    """The pre-registered rule on TOP3's net return."""
-    if all(s.mean > 0 and s.t >= T_BAR for s in (train, holdout)):
+def verdict(s: Summary) -> str:
+    """The pre-registered rule on one window's TOP3 net return."""
+    if s.mean > 0 and s.t >= T_BAR:
         return "supported"
-    if all(s.mean < 0 and s.t <= -T_BAR for s in (train, holdout)):
+    if s.mean < 0 and s.t <= -T_BAR:
         return "refuted"
     return "inconclusive"
+
+
+def windows(days: Sequence[Day]) -> dict[str, list[Day]]:
+    """The operator's three windows; "tech" ones keep only the tech sectors."""
+    out: dict[str, list[Day]] = {}
+    for label, span in WINDOWS.items():
+        inside = window(days, span)
+        if label.endswith("tech"):
+            inside = [t for d in inside if (t := d.only(TECH)) is not None]
+        out[label] = inside
+    return out
 
 
 def table(days: Sequence[Day]) -> dict[str, Summary]:
@@ -277,14 +319,16 @@ def table(days: Sequence[Day]) -> dict[str, Summary]:
     return out
 
 
-def universes(screens: Mapping[date, Sequence[str]], days: Iterable[date]) -> dict[date, list[str]]:
-    """Each session's halal names on the newest screen dated before it."""
+def universes(
+    screens: Mapping[date, Mapping[str, str]], days: Iterable[date]
+) -> dict[date, dict[str, str]]:
+    """Each session's halal names on the newest screen dated before it, with their sectors."""
     dated = sorted(screens)
-    out: dict[date, list[str]] = {}
+    out: dict[date, dict[str, str]] = {}
     for day in days:
         known = [d for d in dated if d < day]
         if known:
-            out[day] = sorted(screens[known[-1]])
+            out[day] = dict(sorted(screens[known[-1]].items()))
     return out
 
 
@@ -292,10 +336,11 @@ async def load(
     engine: AsyncEngine, market: Bars, *, start: date, end: date, log: Any = None
 ) -> dict[date, dict[str, Name]]:
     """Every session's names in [start, end], read day by day."""
+    from halal_trader.compliance.sectors import sector_of
     from halal_trader.halal.strict import all_screens
 
     screens = {
-        d: [r.symbol for r in rows if r.verdict == "halal"]
+        d: {r.symbol: sector_of(r.sic_description) for r in rows if r.verdict == "halal"}
         for d, rows in (await all_screens(engine)).items()
     }
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
@@ -326,7 +371,7 @@ async def load(
             pc = closes.get((s, prev))
             if pc is None:
                 continue
-            n = name_of(s, rows, pc)
+            n = name_of(s, rows, pc, symbols.get(s, ""))
             if n is not None:
                 named[s] = n
         out[day] = named

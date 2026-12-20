@@ -121,25 +121,48 @@ def test_relative_volume_waits_for_twenty_sessions() -> None:
     assert days[20].rvol["A"] == pytest.approx(3.0)
 
 
-def test_the_verdict_needs_both_windows() -> None:
+def test_each_window_is_judged_on_its_own() -> None:
     def s(mean: float, t: float) -> og.Summary:
         return og.Summary("TOP3 net", 100, mean, t, 0.5, 1.0, -0.1)
 
-    assert og.verdict(s(0.001, 2.5), s(0.002, 2.1)) == "supported"
-    assert og.verdict(s(-0.001, -2.5), s(-0.002, -3.0)) == "refuted"
-    assert og.verdict(s(0.001, 2.5), s(-0.002, -3.0)) == "inconclusive"
-    assert og.verdict(s(0.001, 1.9), s(0.002, 2.1)) == "inconclusive"
+    assert og.verdict(s(0.001, 2.5)) == "supported"
+    assert og.verdict(s(-0.001, -2.5)) == "refuted"
+    assert og.verdict(s(0.001, 1.9)) == "inconclusive"
+    assert og.verdict(s(-0.001, -1.9)) == "inconclusive"
+
+
+def test_the_tech_window_ranks_tech_among_itself() -> None:
+    old = og.Day(date(2022, 6, 1), [name("A", 0.1)], rvol={})
+    tech = name("CHIP", 0.05, noon=0.01)
+    tech = og.Name(
+        **{**{f: getattr(tech, f) for f in og.Name.__slots__}, "sector": "Semiconductors"}
+    )
+    d = og.Day(date(2024, 6, 3), [name("BANKY", 0.5, noon=-0.2), tech], rvol={})
+    w = og.windows([old, d])
+    assert [x.day for x in w["5y"]] == [old.day, d.day]
+    assert [x.day for x in w["3y"]] == [d.day]
+    (only,) = w["3y tech"]
+    assert [n.symbol for n in only.picks("TOP", 1)] == ["CHIP"]
+    assert only.average() == pytest.approx(0.01)
 
 
 def test_each_session_uses_the_screen_dated_before_it() -> None:
-    screens = {date(2019, 3, 31): ["NEW"], date(2018, 12, 31): ["OLD"]}
+    screens = {date(2019, 3, 31): {"NEW": "Retail"}, date(2018, 12, 31): {"OLD": "Energy"}}
     u = og.universes(screens, [date(2019, 3, 29), date(2019, 4, 1), date(2018, 12, 31)])
-    assert u == {date(2019, 3, 29): ["OLD"], date(2019, 4, 1): ["NEW"]}
+    assert u == {date(2019, 3, 29): {"OLD": "Energy"}, date(2019, 4, 1): {"NEW": "Retail"}}
 
 
 async def test_load_compares_a_session_with_the_close_before_it(monkeypatch: Any) -> None:
     async def all_screens(_engine: Any) -> dict[date, list[Any]]:
-        return {date(2019, 2, 28): [SimpleNamespace(symbol="ABC", verdict="halal")]}
+        return {
+            date(2019, 2, 28): [
+                SimpleNamespace(
+                    symbol="ABC",
+                    verdict="halal",
+                    sic_description="SEMICONDUCTORS & RELATED DEVICES",
+                )
+            ]
+        }
 
     monkeypatch.setattr("halal_trader.halal.strict.all_screens", all_screens)
     asked: dict[str, Any] = {}
@@ -155,5 +178,6 @@ async def test_load_compares_a_session_with_the_close_before_it(monkeypatch: Any
 
     out = await og.load(None, Market(), start=DAY, end=DAY)  # type: ignore[arg-type]
     assert out[DAY]["ABC"].move == pytest.approx(0.10)
+    assert out[DAY]["ABC"].sector == "Semiconductors"
     assert asked["adjustment"] == "split" and asked["daily"] == "split"
     assert asked["timeframe"] == "5Min"

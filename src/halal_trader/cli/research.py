@@ -599,17 +599,15 @@ def open_gainers_cmd() -> None:
 
         market = AlpacaMarketData.from_settings(settings)
         try:
+            first = min(span[0] for span in og.WINDOWS.values())
             sessions = await og.load(
-                engine, market, start=og.TRAIN[0], end=og.HOLDOUT[1], log=console.print
+                engine, market, start=first - og.WARM_UP, end=og.LAST, log=console.print
             )
         finally:
             await market.aclose()
         days = og.days_of(sessions)
-        tables = {
-            label: og.table(og.window(days, span))
-            for label, span in (("train", og.TRAIN), ("holdout", og.HOLDOUT))
-        }
-        result = og.verdict(tables["train"]["TOP3 net"], tables["holdout"]["TOP3 net"])
+        tables = {label: og.table(inside) for label, inside in og.windows(days).items()}
+        result = {label: og.verdict(lines["TOP3 net"]) for label, lines in tables.items()}
         await QuantTrialRepoImpl(engine).record_trial(
             name="research.intraday.open_gainers",
             kind="verdict",
@@ -623,10 +621,7 @@ def open_gainers_cmd() -> None:
                 "costs": [list(b) for b in og.COST_BUCKETS],
                 "bars": "5Min sip split",
             },
-            window=(
-                f"train {og.TRAIN[0]}..{og.TRAIN[1]} | holdout {og.HOLDOUT[0]}..{og.HOLDOUT[1]}"
-                " | 2025-01-01.. untouched"
-            ),
+            window=" | ".join(f"{k} {a}..{b}" for k, (a, b) in og.WINDOWS.items()),
             metrics={
                 f"{label}.{line}": {
                     "sessions": s.sessions,
@@ -642,10 +637,11 @@ def open_gainers_cmd() -> None:
             criterion=(
                 "TOP3 (the three biggest halal gainers at 09:50 with price >= $5 and >= $1M "
                 "traded since the open, bought at 09:50, sold at noon, net of 7/15/30 bps one "
-                "way): supported if the mean net return per session > 0 with t >= 2 in train "
-                "and holdout; refuted if < 0 with t <= -2 in both; else inconclusive"
+                "way), each window on its own (5y, 3y, 3y tech): supported if the mean net "
+                "return per session > 0 with t >= 2; refuted if < 0 with t <= -2; else "
+                "inconclusive"
             ),
-            verdict=result,
+            verdict=", ".join(f"{k}: {v}" for k, v in result.items()),
         )
         return tables, result
 
@@ -657,7 +653,9 @@ def open_gainers_cmd() -> None:
                 f"  {label:<8} {line:<22} {s.mean:+.3%} (t {s.t:+.2f})  hit {s.hit:.0%}  "
                 f"$1 -> {s.growth:.2f}  worst {s.worst:+.1%}  {s.sessions} sessions"
             )
-    console.print(f"[bold]TOP3: {result}[/bold] (recorded in quant_trials)")
+    for label, v in result.items():
+        console.print(f"[bold]TOP3, {label}: {v}[/bold]")
+    console.print("(recorded in quant_trials)")
 
 
 @research.command("default-stop")
