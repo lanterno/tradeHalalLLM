@@ -583,6 +583,83 @@ def intraday_entry_cmd() -> None:
     console.print(f"[bold]CHASE: {result}[/bold] (recorded in quant_trials)")
 
 
+@research.command("open-gainers")
+def open_gainers_cmd() -> None:
+    """The top halal gainers bought at 09:50 and sold at noon, pre-registered.
+
+    research/open_gainers.py holds the rule; the result is recorded in
+    quant_trials. Reads about ten thousand pages of 5-minute bars, a session at
+    a time: run it outside market hours.
+    """
+    from halal_trader.research import open_gainers as og
+
+    async def _run(engine: Any, settings: Any) -> tuple[Any, Any]:
+        from halal_trader.data.alpaca_market import AlpacaMarketData
+        from halal_trader.db.repos.quant_trials import QuantTrialRepoImpl
+
+        market = AlpacaMarketData.from_settings(settings)
+        try:
+            sessions = await og.load(
+                engine, market, start=og.TRAIN[0], end=og.HOLDOUT[1], log=console.print
+            )
+        finally:
+            await market.aclose()
+        days = og.days_of(sessions)
+        tables = {
+            label: og.table(og.window(days, span))
+            for label, span in (("train", og.TRAIN), ("holdout", og.HOLDOUT))
+        }
+        result = og.verdict(tables["train"]["TOP3 net"], tables["holdout"]["TOP3 net"])
+        await QuantTrialRepoImpl(engine).record_trial(
+            name="research.intraday.open_gainers",
+            kind="verdict",
+            config={
+                "signal": og.SIGNAL.isoformat(),
+                "exit": og.NOON.isoformat(),
+                "top": og.PRIMARY_TOP,
+                "min_price": og.MIN_PRICE,
+                "min_dollars": og.MIN_DOLLARS,
+                "max_move": og.MAX_MOVE,
+                "costs": [list(b) for b in og.COST_BUCKETS],
+                "bars": "5Min sip split",
+            },
+            window=(
+                f"train {og.TRAIN[0]}..{og.TRAIN[1]} | holdout {og.HOLDOUT[0]}..{og.HOLDOUT[1]}"
+                " | 2025-01-01.. untouched"
+            ),
+            metrics={
+                f"{label}.{line}": {
+                    "sessions": s.sessions,
+                    "mean": s.mean,
+                    "t": s.t,
+                    "hit": s.hit,
+                    "growth": s.growth,
+                    "worst": s.worst,
+                }
+                for label, lines in tables.items()
+                for line, s in lines.items()
+            },
+            criterion=(
+                "TOP3 (the three biggest halal gainers at 09:50 with price >= $5 and >= $1M "
+                "traded since the open, bought at 09:50, sold at noon, net of 7/15/30 bps one "
+                "way): supported if the mean net return per session > 0 with t >= 2 in train "
+                "and holdout; refuted if < 0 with t <= -2 in both; else inconclusive"
+            ),
+            verdict=result,
+        )
+        return tables, result
+
+    tables, result = run_db(_run)
+    console.print("a session's picks, equal weight: mean of session means (t), hit rate, $1 grown")
+    for label, lines in tables.items():
+        for line, s in lines.items():
+            console.print(
+                f"  {label:<8} {line:<22} {s.mean:+.3%} (t {s.t:+.2f})  hit {s.hit:.0%}  "
+                f"$1 -> {s.growth:.2f}  worst {s.worst:+.1%}  {s.sessions} sessions"
+            )
+    console.print(f"[bold]TOP3: {result}[/bold] (recorded in quant_trials)")
+
+
 @research.command("default-stop")
 def default_stop_cmd() -> None:
     """A default stop below the fill (HAL-2), pre-registered on 15-minute bars.

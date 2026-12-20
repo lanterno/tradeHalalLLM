@@ -221,6 +221,7 @@ class AlpacaMarketData:
         end: datetime,
         feed: MinuteFeed = "sip",
         timeframe: IntradayFrame = "1Min",
+        adjustment: Adjustment = "raw",
     ) -> dict[str, list[dict[str, Any]]]:
         """Raw minute bars of several symbols in [start, end], by symbol.
 
@@ -230,7 +231,9 @@ class AlpacaMarketData:
         day-trader's 15-minute cadence) at a fraction of the pages. One
         request carries up to ``_SYMBOLS_PER_REQUEST`` symbols and a page
         holds ``_PAGE_LIMIT`` bars across them, so a session of a hundred
-        names takes about four requests instead of a hundred.
+        names takes about four requests instead of a hundred. Prices are raw
+        unless ``adjustment`` asks for them adjusted (a study comparing a
+        session with the close before it wants "split").
         """
         wanted = sorted({s.upper() for s in symbols})
         out: dict[str, list[dict[str, Any]]] = {}
@@ -241,7 +244,7 @@ class AlpacaMarketData:
                 "start": iso_z(start),
                 "end": iso_z(min(end, datetime.now(UTC) - SIP_EMBARGO)),
                 "feed": feed,
-                "adjustment": "raw",
+                "adjustment": adjustment,
                 "limit": _PAGE_LIMIT,
             }
             while True:
