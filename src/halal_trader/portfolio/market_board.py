@@ -78,6 +78,7 @@ def rank(
     names: Mapping[str, str | None],
     sics: Mapping[str, str | None],
     issuers: Mapping[str, int | None],
+    grades: Mapping[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """The board, from each symbol's daily bars.
 
@@ -103,6 +104,7 @@ def rank(
                 "symbol": symbol,
                 "name": names.get(symbol) or symbol,
                 "sector": sector_of(sics.get(symbol)),
+                "grade": (grades or {}).get(symbol),
                 "close": day.close,
                 "change": day.close / rows[-2].close - 1,
                 "volume": day.volume,
@@ -185,5 +187,6 @@ async def build(
         names=names,
         sics={r.symbol: r.sic_description for r in screen},
         issuers={r.symbol: r.cik for r in screen},
+        grades={r.symbol: r.grade for r in screen},
     )
     return {"screen": as_of.isoformat(), "screened": len(symbols), **board_view(ranked, now=now)}

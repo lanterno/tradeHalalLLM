@@ -144,7 +144,9 @@ two market boxes) reads Alpaca's 16-minute-late SIP daily bars for the
 newest screen's halal names, and keeps one answer for five minutes. One
 stock's page, `/api/market/history/{symbol}` (its chart, 1D to 5Y) and
 `/api/market/stock/{symbol}` (`portfolio/stock_page.py`: the quote, risk
-against SPUS, the halal ratios beside their limits, and the filings' numbers
+against SPUS, the halal ratios beside their limits and the grade they earn
+(A+ to C: the tightest ratio's share of its limit, `compliance/aaoifi.py:grade`;
+shown only, no order reads it; the board's lines carry it too), and the filings' numbers
 beside the sector's halal median), reads Alpaca the same way and the SEC when
 a company's numbers (`stock_numbers`, `portfolio/stock_numbers.py`) are
 missing or a week old; the agent's night reads the 60 stalest. Its

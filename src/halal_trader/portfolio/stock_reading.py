@@ -274,7 +274,9 @@ def briefing(page: dict[str, Any], quarters: list[dict[str, Any]], *, today: dat
         f"{x['label']} {_pct(x['value'])} (limit {_pct(x['limit'])})" for x in h["ratios"]
     )
     lines.append(
-        f"Halal screen of {h['screen']}: {h['verdict']}. {ratios}. "
+        f"Halal screen of {h['screen']}: {h['verdict']}"
+        + (f", grade {h['grade']} of A+ to C" if h.get("grade") else "")
+        + f". {ratios}. "
         f"Share of dividends to purify: {_pct(h['purify_share'])}."
     )
     if n:

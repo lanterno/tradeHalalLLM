@@ -215,6 +215,7 @@ async def test_the_page_reads_the_numbers_once_and_keeps_them(engine: AsyncEngin
     assert page["risk"] is None  # two sessions say nothing about risk
     halal = page["halal"]
     assert halal["verdict"] == "halal" and halal["purify_share"] == 0.05  # unknown: the most
+    assert halal["grade"] is None  # interest income unmeasured: no grade
     assert [r["limit"] for r in halal["ratios"]] == [0.30, 0.30, 0.49, 0.05]
     pe = page["numbers"]["groups"][0]["items"][0]
     assert pe["key"] == "pe" and pe["value"] == pytest.approx(20.0)  # 50 x 10 / 25

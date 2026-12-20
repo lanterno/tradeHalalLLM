@@ -209,3 +209,10 @@ def test_the_endpoint_says_why_it_has_no_board(client) -> None:
     body = client.get("/api/market/board").json()
     assert body["unavailable"] == "no fresh halal screen"
     assert set(body["market"]) == {"open", "closes_at", "opens_at"}
+
+
+def test_a_line_carries_its_halal_grade() -> None:
+    bars = _bars("RBRK", [100.0, 110.0], [1_000.0, 1_000.0])
+    [line] = market_board.rank(bars, names={}, sics={}, issuers={}, grades={"RBRK": "B+"})["rows"]
+    assert line["grade"] == "B+"
+    assert _rank(bars)["rows"][0]["grade"] is None

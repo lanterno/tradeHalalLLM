@@ -28,6 +28,7 @@ from halal_trader.compliance.aaoifi import (
     DEBT_LIMIT,
     IMPURE_INCOME_LIMIT,
     RECEIVABLES_LIMIT,
+    grade,
 )
 from halal_trader.compliance.sectors import sector_of
 from halal_trader.data.alpaca_market import AlpacaMarketData, DailyBar, IntradayFrame
@@ -211,12 +212,16 @@ LIMITS: Final = (
 
 
 def halal_view(row: Any) -> dict[str, Any]:
-    """The screen's verdict, each ratio beside its limit, and the share of a
-    dividend to give away (the interest share of revenue; 5% when unknown)."""
+    """The screen's verdict and grade, each ratio beside its limit, and the share
+    of a dividend to give away (the interest share of revenue; 5% when unknown)."""
     m = row.metrics or {}
     impure = m.get("impure_income_ratio")
+    graded = grade(row.verdict, m)
     return {
         "verdict": row.verdict,
+        "grade": graded.letter if graded else None,
+        "grade_use": round(graded.use, 4) if graded else None,
+        "tightest": graded.tightest if graded else None,
         "screen": row.as_of.isoformat(),
         "reasons": [str(r) for r in (row.reasons or [])],
         "ratios": [

@@ -39,8 +39,9 @@ dividend purification.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Final, Literal
 
 from halal_trader.compliance.exclusions import NON_ALCOHOLIC_2080, denied
 
@@ -311,3 +312,40 @@ def screen(f: Fundamentals) -> ScreenResult:
             f.symbol, "doubtful", [f"not computable: {m}" for m in missing], metrics
         )
     return ScreenResult(f.symbol, "halal", [], metrics)
+
+
+# ── the grade ─────────────────────────────────────────────────────────
+# A halal verdict says every ratio passes; the grade says by how much. It is
+# the tightest ratio's share of its limit: an A+ company could lose most of
+# its market value or double its debt and still pass, a C one is a quarter's
+# results from failing. Shown to the operator; no order reads it (2026-12-20).
+GRADED: Final = (
+    ("debt_ratio", DEBT_LIMIT),
+    ("cash_ratio", CASH_LIMIT),
+    ("receivables_ratio", RECEIVABLES_LIMIT),
+    ("impure_income_ratio", IMPURE_INCOME_LIMIT),
+)
+# Each grade's ceiling on the tightest ratio's use of its limit; C runs to the limit.
+GRADES: Final = (("A+", 0.20), ("A", 0.35), ("B+", 0.50), ("B", 0.65), ("C+", 0.80), ("C", 1.0))
+
+
+@dataclass(frozen=True, slots=True)
+class Grade:
+    letter: str
+    use: float  # the tightest ratio's share of its limit, 0 to 1
+    tightest: str  # its metrics key
+
+
+def grade(verdict: str, metrics: Mapping[str, Any] | None) -> Grade | None:
+    """A halal verdict's grade, A+ to C; None for anything not halal, or a ratio missing."""
+    if verdict != "halal" or not metrics:
+        return None
+    uses: list[tuple[float, str]] = []
+    for key, limit in GRADED:
+        value = metrics.get(key)
+        if value is None:
+            return None
+        uses.append((max(0.0, float(value)) / limit, key))
+    use, tightest = max(uses)
+    letter = next((g for g, ceiling in GRADES if use < ceiling), "C")
+    return Grade(letter, use, tightest)

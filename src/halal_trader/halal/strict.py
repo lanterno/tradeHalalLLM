@@ -27,6 +27,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.compliance.aaoifi import grade
+
 # The screen runs weekly, so 10 days allows one missed run.
 MAX_SCREEN_AGE = timedelta(days=10)
 
@@ -50,6 +52,7 @@ class ScreenRow:
     shares: float | None
     market_cap: float | None
     reasons: tuple[str, ...] = ()
+    grade: str | None = None  # A+ to C when halal (compliance/aaoifi.py:grade)
 
 
 # What a ScreenRow is read from: the columns of halal_screen_current.
@@ -57,7 +60,7 @@ _COLUMNS = (
     "symbol, verdict, cik, sic_description, "
     "(metrics->>'price')::float AS price, "
     "(metrics->>'shares_outstanding')::float AS shares, "
-    "(metrics->>'market_cap')::float AS market_cap, reasons"
+    "(metrics->>'market_cap')::float AS market_cap, reasons, metrics"
 )
 
 
@@ -71,6 +74,7 @@ def _row(r: Any) -> ScreenRow:
         r.shares,
         r.market_cap,
         tuple(str(x) for x in (r.reasons or [])),
+        graded.letter if (graded := grade(r.verdict, r.metrics)) else None,
     )
 
 
