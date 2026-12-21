@@ -343,6 +343,8 @@ def test_a_rule_is_written_down_and_listed(client) -> None:
     assert got.json()["id"] == "rule-1"
     listed = client.get("/api/market/lab").json()
     assert [r["id"] for r in listed["rules"]] == ["rule-1"]
+    client.post("/api/market/lab", json={"top": 1})
+    assert [r["id"] for r in client.get("/api/market/lab").json()["rules"]] == ["rule-2", "rule-1"]
     assert listed["choices"]["top"] == [1, 2, 3, 5, 10]
     assert client.get("/api/market/lab/rule-1").json()["rule"]["rank_by"] == "gap"
     assert client.get("/api/market/lab/rule-9").status_code == 404

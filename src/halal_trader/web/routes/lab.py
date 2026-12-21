@@ -67,7 +67,14 @@ def register(app: FastAPI) -> None:
         def read() -> dict[str, Any]:
             last = opening.last_session(data_dir)
             return {
-                "rules": [book.card(data_dir, r) for r in reversed(rules.all_rules(data_dir))],
+                # newest first; rules written down together in the order of their ids
+                "rules": [
+                    book.card(data_dir, r)
+                    for r in sorted(
+                        rules.all_rules(data_dir),
+                        key=lambda r: (-datetime.fromisoformat(r.registered_at).timestamp(), r.id),
+                    )
+                ],
                 "stored_through": last.isoformat() if last else None,
                 "choices": _choices(),
             }
