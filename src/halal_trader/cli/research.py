@@ -583,6 +583,39 @@ def intraday_entry_cmd() -> None:
     console.print(f"[bold]CHASE: {result}[/bold] (recorded in quant_trials)")
 
 
+@research.command("tech-holding")
+def tech_holding_cmd() -> None:
+    """Three halal tech stocks held for days or weeks, against holding them all.
+
+    research/tech_holding.py holds the rules, pre-registered; each is recorded in
+    the research ledger. Reads stored daily bars only.
+    """
+    from halal_trader.research import tech_holding as th
+
+    async def _run(engine: Any, _settings: Any) -> tuple[Any, Any, Any]:
+        m, spus = await th.load(engine)
+        tables = th.table(m, spus)
+        names = {
+            w: sum(int(m.good[t].sum()) for t in at) / len(at)
+            for w, at in ((w, th.inside(m.days, span)) for w, span in th.WINDOWS.items())
+        }
+        return tables, await th.record(engine, m, tables), names
+
+    tables, ledger, names = run_db(_run)
+    for name, lines in tables.items():
+        for label, x in lines.items():
+            console.print(
+                f"  {name:<19} {label:<7} $1 -> {x.grown:.2f}  {x.a_year:+.1%} a year  "
+                f"worst fall {x.drawdown:.0%}  vs ALL {x.active:+.1%} a year (t {x.t:+.2f})  "
+                f"{x.sessions} sessions"
+            )
+    console.print("names a day: " + ", ".join(f"{w} {n:.0f}" for w, n in names.items()))
+    for rule in th.RULES:
+        a = ledger[rule]
+        dsr = f"; ledger {a.verdict}, DSR {a.dsr:.2f} of {a.n_trials} trials" if a else ""
+        console.print(f"[bold]{rule}: {th.verdict(tables[rule])}{dsr}[/bold]")
+
+
 @research.command("open-gainers")
 def open_gainers_cmd() -> None:
     """The top halal gainers bought at 09:50 and sold at noon, pre-registered.
