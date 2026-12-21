@@ -64,7 +64,8 @@ def backfill_cmd(start: Any, end: Any) -> None:
 
 
 def research_rules() -> list[Any]:
-    """The two rules of 2026-12-20, as the lab writes them down."""
+    """The two rules of 2026-12-20, as the lab writes them down, each also on tech alone
+    (the research's third window, 3y tech, is a rule of its own here)."""
     from halal_trader.lab.rules import Rule
 
     return [
@@ -82,9 +83,30 @@ def research_rules() -> list[Any]:
             origin="research",
         ),
         Rule(
+            id="open-gainers-tech",
+            title="Top 3 tech gainers at 09:50, out at noon",
+            kind="rank",
+            rank_by="gain",
+            buy_at="09:50",
+            top=3,
+            sell_at="12:00",
+            stop=0.0,
+            filters=("floor", "tech"),
+            registered_at=TESTED_ON,
+            origin="research",
+        ),
+        Rule(
             id="opening-breakout",
             title="Opening-range breakout, stocks in play",
             kind="breakout",
+            registered_at=TESTED_ON,
+            origin="research",
+        ),
+        Rule(
+            id="opening-breakout-tech",
+            title="Opening-range breakout, tech in play",
+            kind="breakout",
+            filters=("tech",),
             registered_at=TESTED_ON,
             origin="research",
         ),
@@ -93,7 +115,7 @@ def research_rules() -> list[Any]:
 
 @lab.command("seed")
 def seed_cmd() -> None:
-    """Write down the two rules tested on 2026-12-20 (if absent) and run their test."""
+    """Write down the rules tested on 2026-12-20 (if absent) and run their test."""
     from halal_trader.config import get_settings
     from halal_trader.lab import book, rules
 
