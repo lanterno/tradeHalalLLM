@@ -207,7 +207,16 @@ run events backfill all          # news, filings, insiders, EPS (long; shares th
 run events extract
 run books create core --strategy core-strict-cap --top 100 --cost-bps 5 --sector technology   # the core's book: its gate measures the account against it
 run books create s1               # the day-trader's research book (momentum, low vol)
+for top in 30 100; do run research factor-backtest --pit --top $top; done
+for s in t3-cap t4-tilt t5-3factor; do run research pit-backtest $s; done
+for s in e1b e1c e3 e1a e1-combo; do run research event-backtest $s; done
 ```
+
+The last three lines put the first ten research trials back in the ledger
+(`quant_trials`): it judges every new strategy by how many were ever tried, so
+a database that starts without them makes the pass mark too easy, as this one
+did from 10 October to 21 December 2026. They need the event store, and a
+restored dump already holds them.
 
 `halal-trader core readiness` then says what the core still needs before
 it may hold real money.
