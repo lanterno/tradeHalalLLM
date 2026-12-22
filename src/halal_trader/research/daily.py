@@ -73,6 +73,21 @@ async def _members(engine: AsyncEngine, today: date) -> list[str] | None:
     return sorted(set(names) | set(BENCHMARKS)) if names else None
 
 
+async def _lately_halal(engine: AsyncEngine, today: date) -> set[str]:
+    """Every name a screen of the last 13 months held halal. Their bars go on being
+    fetched after they leave the universe: Find's record scores its lists up to a
+    year later, and a name still falling must not keep the price it left at."""
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT DISTINCT symbol FROM halal_screen_current "
+                "WHERE verdict = 'halal' AND as_of >= :d"
+            ),
+            {"d": today - timedelta(days=396)},
+        )
+        return {r.symbol for r in rows}
+
+
 async def _refresh_monthly(
     engine: AsyncEngine, market: AlpacaMarketData, today: date
 ) -> int | None:
@@ -111,6 +126,7 @@ async def run_research(engine: AsyncEngine, settings: Settings, *, today: date) 
             # The point-in-time universe once monthly bars exist (a new entrant
             # is backfilled from 2016 by update_bars); every stored name before.
             symbols = await _members(engine, today) or await stored_symbols(engine)
+            symbols = sorted({*symbols, *await _lately_halal(engine, today)})
             run.bars_stored = await update_bars(engine, market, symbols, since=_BACKFILL_FROM)
         finally:
             await market.aclose()

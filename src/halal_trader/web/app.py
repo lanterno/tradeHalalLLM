@@ -61,6 +61,16 @@ def _start_lab(engine: Any, settings: Any) -> asyncio.Task[None] | None:
     )
 
 
+def _start_find(engine: Any, settings: Any) -> asyncio.Task[None]:
+    """Spawn Find's evening keeper (find/record.py): each lens's first ten, once a session."""
+    from halal_trader.find import record
+    from halal_trader.find.shelf import Shelf
+
+    return asyncio.create_task(
+        record.nightly(engine, Shelf(settings.resolve_data_dir())), name="find-nightly"
+    )
+
+
 def _start_watchdog(
     engine: AsyncEngine, settings: Settings
 ) -> tuple[asyncio.Task[None] | None, Any]:
@@ -113,10 +123,11 @@ def create_app() -> Any:
         _app.state.ctx = ctx
         watchdog_task, notifier = _start_watchdog(engine, settings)
         lab_task = _start_lab(engine, settings)
+        find_task = _start_find(engine, settings)
         try:
             yield
         finally:
-            for task in (watchdog_task, lab_task):
+            for task in (watchdog_task, lab_task, find_task):
                 if task is not None:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):

@@ -277,11 +277,21 @@ backup dest:
     if [ "$(pg -c "SELECT to_regclass('hb_playbook_run') IS NOT NULL")" = t ]; then
         pg -c "$runs"
     fi | gzip > "{{dest}}/playbook_runs.jsonl.gz"
+    # What only the web's volume holds and nothing can make again: Find's stars,
+    # lenses and kept evenings, and the lab's rules with their paper sessions.
+    # The web being down must not cost the database its dump.
+    if docker exec trader-web true 2>/dev/null; then
+        docker exec trader-web sh -c 'cd /app/data && for d in find lab/rules lab/results; do [ ! -d "$d" ] || echo "$d"; done | tar -czf - -T - || [ $? -eq 1 ]' > "{{dest}}/phone.tar.gz" # 1: a star was touched meanwhile
+        tar -tzf "{{dest}}/phone.tar.gz" > /dev/null
+    else
+        echo "trader-web is not running: phone.tar.gz not written" >&2
+    fi
     size=$(du -m "{{dest}}/halal_trader.dump" | cut -f1)
     live=$(du -k "{{dest}}/live_events.jsonl.gz" | cut -f1)
+    phone=$([ -s "{{dest}}/phone.tar.gz" ] && du -k "{{dest}}/phone.tar.gz" | cut -f1 || echo 0)
     playbooks=$(du -k "{{dest}}/playbook_runs.jsonl.gz" | cut -f1)
-    pg -c "INSERT INTO heartbeats (component, beat_at, detail) VALUES ('backup.nightly', now(), '{\"dump_mb\": $size, \"live_events_kb\": $live, \"playbook_runs_kb\": $playbooks}') ON CONFLICT (component) DO UPDATE SET beat_at = EXCLUDED.beat_at, detail = EXCLUDED.detail"
-    echo "halal_trader.dump: ${size} MB, live_events.jsonl.gz: ${live} kB, playbook_runs.jsonl.gz: ${playbooks} kB"
+    pg -c "INSERT INTO heartbeats (component, beat_at, detail) VALUES ('backup.nightly', now(), '{\"dump_mb\": $size, \"live_events_kb\": $live, \"playbook_runs_kb\": $playbooks, \"phone_kb\": $phone}') ON CONFLICT (component) DO UPDATE SET beat_at = EXCLUDED.beat_at, detail = EXCLUDED.detail"
+    echo "halal_trader.dump: ${size} MB, live_events.jsonl.gz: ${live} kB, playbook_runs.jsonl.gz: ${playbooks} kB, phone.tar.gz: ${phone} kB"
     if [ "$(date -u +%d)" = "01" ]; then
         just restore-drill "{{dest}}/halal_trader.dump"
         pg -c "INSERT INTO heartbeats (component, beat_at, detail) VALUES ('backup.restore_drill', now(), '{\"ok\": true}') ON CONFLICT (component) DO UPDATE SET beat_at = EXCLUDED.beat_at, detail = EXCLUDED.detail"

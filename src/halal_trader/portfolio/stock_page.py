@@ -30,7 +30,7 @@ from halal_trader.compliance.aaoifi import (
     RECEIVABLES_LIMIT,
     grade,
 )
-from halal_trader.compliance.sectors import sector_of
+from halal_trader.compliance.sectors import company_sector
 from halal_trader.data.alpaca_market import AlpacaMarketData, DailyBar, IntradayFrame
 from halal_trader.halal import strict
 from halal_trader.market_hours import MARKET_OPEN, MARKET_TZ, effective_close_time
@@ -279,7 +279,7 @@ async def numbers(
         shares=m.get("shares_outstanding"),
         debt=m.get("interest_bearing_debt"),
     )
-    sector = sector_of(row.sic_description)
+    sector = company_sector(row.symbol, row.sic_description)
     peers = await stock_numbers.peers(engine, row.as_of, sector, row.symbol)
     return {
         "sector": sector,
@@ -314,7 +314,7 @@ async def page(
     return {
         "symbol": symbol,
         "name": clean_name(row.name) or symbol,
-        "sector": sector_of(row.sic_description),
+        "sector": company_sector(row.symbol, row.sic_description),
         "industry": row.sic_description,
         "delay_minutes": DELAY_MINUTES,
         "quote": q,

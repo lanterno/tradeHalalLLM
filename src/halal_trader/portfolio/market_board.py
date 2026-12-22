@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.compliance.sectors import sector_of
+from halal_trader.compliance.sectors import company_sector
 from halal_trader.data.alpaca_market import AlpacaMarketData, DailyBar
 from halal_trader.execution.alpaca_http import SIP_EMBARGO
 from halal_trader.halal import strict
@@ -103,7 +103,7 @@ def rank(
             {
                 "symbol": symbol,
                 "name": names.get(symbol) or symbol,
-                "sector": sector_of(sics.get(symbol)),
+                "sector": company_sector(symbol, sics.get(symbol)),
                 "grade": (grades or {}).get(symbol),
                 "close": day.close,
                 "change": day.close / rows[-2].close - 1,

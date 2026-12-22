@@ -14,6 +14,7 @@ from halal_trader.web.routes import (
     config,
     core,
     decisions,
+    find,
     halabot_beliefs,
     halal_compliance,
     halal_explain,
@@ -56,6 +57,7 @@ _MODULES = (
     halabot_beliefs,
     operations,
     lab,
+    find,
 )
 
 

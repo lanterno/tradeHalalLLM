@@ -22,13 +22,13 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from halal_trader.core.context import DashboardContext
+from halal_trader.web.body import json_object
 from halal_trader.web.dependencies import get_ctx
 
 logger = logging.getLogger(__name__)
 
 OPENING_FRESH_S: Final = 60
 RULES_A_DAY: Final = 20
-MOST_BODY: Final = 4096
 
 
 def register(app: FastAPI) -> None:
@@ -98,19 +98,9 @@ def register(app: FastAPI) -> None:
         from halal_trader.lab import book, rules
 
         data_dir = ctx.settings.resolve_data_dir()
-        # Beside the token: JSON only, never from another site, and short.
-        if request.headers.get("sec-fetch-site", "") == "cross-site":
-            return JSONResponse({"error": "not from another site"}, status_code=403)
-        if not request.headers.get("content-type", "").startswith("application/json"):
-            return JSONResponse({"error": "the body is not JSON"}, status_code=415)
-        if int(request.headers.get("content-length") or 0) > MOST_BODY:
-            return JSONResponse({"error": "the body is too long"}, status_code=413)
-        try:
-            raw = await request.json()
-        except ValueError:
-            return JSONResponse({"error": "the body is not JSON"}, status_code=400)
-        if not isinstance(raw, dict):
-            return JSONResponse({"error": "the body is not a rule"}, status_code=400)
+        raw = await json_object(request)
+        if isinstance(raw, JSONResponse):
+            return raw
         today = datetime.now(UTC).date().isoformat()
         async with writing:
             if len(rules.all_rules(data_dir)) >= rules.MAX_RULES:

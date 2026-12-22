@@ -23,7 +23,7 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.compliance.sectors import sector_of
+from halal_trader.compliance.sectors import company_sector
 
 logger = logging.getLogger(__name__)
 
@@ -336,7 +336,7 @@ async def peers(
         ).all()
     out = []
     for r in rows:
-        if sector_of(r.sic_description) != sector:
+        if company_sector(r.symbol, r.sic_description) != sector:
             continue
         m = r.metrics or {}
         out.append(

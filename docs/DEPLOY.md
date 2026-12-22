@@ -121,7 +121,10 @@ sudo -u halabot /opt/halabot/infra/server/backup.sh --list
 
 `just backup` runs inside it every night. It writes the dump and two
 exports, `live_events.jsonl.gz` and `playbook_runs.jsonl.gz`, and verifies
-the dump. On the 1st of the month it also runs the restore drill into a
+the dump. It also writes `phone.tar.gz`, what only the web's data volume holds
+and nothing can make again: Find's stars, lenses and kept evenings, and the
+lab's rules with their paper sessions. To put it back:
+`docker exec -i trader-web tar -xzf - -C /app/data < phone.tar.gz`. On the 1st of the month it also runs the restore drill into a
 scratch database. Then, if a repository is set, restic uploads it (14
 daily, 8 weekly and 12 monthly snapshots kept; a 5% read-back check on
 Sundays). Local copies older than `KEEP_LOCAL_DAYS` are deleted. A failure
