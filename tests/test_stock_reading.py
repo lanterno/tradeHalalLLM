@@ -223,6 +223,17 @@ async def test_a_spent_pool_pauses_the_readings_for_the_day(engine: AsyncEngine)
     assert (await writer.attach(_page("NVDA"), now=now))["deep_dive_status"] == "paused"
 
 
+async def test_a_stock_the_screen_does_not_pass_starts_no_paid_reading(engine: AsyncEngine) -> None:
+    async def paid(page: dict[str, Any]) -> None:
+        raise AssertionError("a reading was started")
+
+    writer = Writer(engine, Sessions(paid))
+    page = _page()
+    page["halal"] = {**page["halal"], "verdict": "not_halal"}
+    assert (await writer.attach(page, now=NOW))["deep_dive_status"] == "off"
+    assert not writer.writing("MU")
+
+
 async def test_without_a_model_the_page_says_off(engine: AsyncEngine) -> None:
     page = await Writer(engine, None).attach(_page(), now=NOW)
     assert page["deep_dive"] is None and page["deep_dive_status"] == "off"

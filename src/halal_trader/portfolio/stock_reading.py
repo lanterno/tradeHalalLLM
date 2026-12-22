@@ -702,13 +702,14 @@ class Writer:
         """``page`` with its deep dive, its note when one is newer, and what is
         happening to the deep dive: ``ready``, ``writing``, ``paused`` (the pool
         is spent), ``failed`` (the last try kept nothing; tried again later) or
-        ``off`` (no model here)."""
+        ``off`` (no model here, or a stock the screen does not pass: one opened
+        to see why is not worth a paid reading, and any it had still shows)."""
         symbol = page["symbol"]
         reading = await latest(self._engine, symbol)
         note = await latest(self._engine, symbol, NOTE)
         last = newest(reading, note)
         status = "ready" if reading is not None else "off"
-        if self._sessions is not None:
+        if self._sessions is not None and page["halal"]["verdict"] == "halal":
             if due(reading, filed=(page.get("numbers") or {}).get("filed"), now=now):
                 status = await self._start(page, reading, now=now) or status
             elif reading is not None and last is not None:

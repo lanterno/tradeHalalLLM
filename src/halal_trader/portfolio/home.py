@@ -157,7 +157,7 @@ def upcoming(
 
 _NAME_NOISE = re.compile(
     r"\s+(Class [A-C] )?(Common Stock|Ordinary Shares|Capital Stock|Common Shares|"
-    r"American Depositary Shares|New)\b.*$",
+    r"American Depositary Shares|Subordinate Voting Shares)\b.*$|\s+New$",
     re.IGNORECASE,
 )
 
@@ -167,8 +167,8 @@ def clean_name(name: str | None) -> str | None:
     if not name:
         return None
     share_class = re.search(r"\bClass ([A-C])\b", name)
-    short = _NAME_NOISE.sub("", name).strip()
-    short = re.sub(r"\s+Class [A-C]$", "", short)
+    short = _NAME_NOISE.sub("", _NAME_NOISE.sub("", name)).strip()  # "Inc. New Common Stock"
+    short = re.sub(r"\s*Class [A-C]$", "", short)
     return f"{short} Class {share_class.group(1)}" if share_class else short
 
 

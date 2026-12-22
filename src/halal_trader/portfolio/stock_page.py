@@ -30,7 +30,9 @@ from halal_trader.compliance.aaoifi import (
     RECEIVABLES_LIMIT,
     grade,
 )
+from halal_trader.compliance.plain import read
 from halal_trader.compliance.sectors import company_sector
+from halal_trader.compliance.securities import COMPANY, kind_of
 from halal_trader.data.alpaca_market import AlpacaMarketData, DailyBar, IntradayFrame
 from halal_trader.halal import strict
 from halal_trader.market_hours import MARKET_OPEN, MARKET_TZ, effective_close_time
@@ -212,13 +214,18 @@ LIMITS: Final = (
 
 
 def halal_view(row: Any) -> dict[str, Any]:
-    """The screen's verdict and grade, each ratio beside its limit, and the share
-    of a dividend to give away (the interest share of revenue; 5% when unknown)."""
+    """The screen's verdict and grade, in plain words too (compliance/plain.py), what the
+    halal funds say, each ratio beside its limit, and the share of a dividend to give
+    away (the interest share of revenue; 5% when unknown)."""
     m = row.metrics or {}
     impure = m.get("impure_income_ratio")
     graded = grade(row.verdict, m)
+    said = read(row.verdict, row.reasons or [], m, row.name)
     return {
         "verdict": row.verdict,
+        "state": said.state,
+        "why": said.why,
+        "funds": m.get("funds") if kind_of(row.name) in COMPANY else None,
         "grade": graded.letter if graded else None,
         "grade_use": round(graded.use, 4) if graded else None,
         "tightest": graded.tightest if graded else None,
@@ -228,6 +235,8 @@ def halal_view(row: Any) -> dict[str, Any]:
             {"key": key, "label": label, "value": m.get(key), "limit": limit}
             for key, label, limit in LIMITS
         ],
+        # The interest income is ours, not the company's: cash times an assumed yield.
+        "estimated": bool(m.get("impure_income_estimated")),
         "purify_share": impure if impure is not None else IMPURE_INCOME_LIMIT,
     }
 

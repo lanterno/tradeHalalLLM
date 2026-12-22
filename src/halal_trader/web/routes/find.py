@@ -1,5 +1,7 @@
 """The phone's Find and Watch (find/).
 
+GET  /api/market/names — every name on the newest screen, halal or not, with where it
+     stands and why in plain words: what the phone's search reads.
 GET  /api/market/find — every halal stock with the figures the lenses read, what
      each lens holds, joined and left since the session before, and the stars.
 GET  /api/market/find/record — each lens's evenings and how they did.
@@ -34,7 +36,7 @@ FRESH_S: Final = 300
 def register(app: FastAPI) -> None:
     kept: dict[str, tuple[float, tuple[int, ...], dict[str, Any]]] = {}
     # a lock each: a record being worked out must not hold the table back
-    locks = {"table": asyncio.Lock(), "record": asyncio.Lock()}
+    locks = {"names": asyncio.Lock(), "table": asyncio.Lock(), "record": asyncio.Lock()}
 
     def _shelf(ctx: DashboardContext) -> Any:
         from halal_trader.find.shelf import Shelf
@@ -57,9 +59,16 @@ def register(app: FastAPI) -> None:
                 logger.warning("find: %s not made: %r", key, exc)
                 if hit is not None:
                     return JSONResponse(hit[2])
-                return JSONResponse({"unavailable": "the halal stocks could not be read"})
+                return JSONResponse({"unavailable": "the screen could not be read"})
             kept[key] = (time.monotonic(), version, value)
             return JSONResponse(value)
+
+    @app.get("/api/market/names")
+    async def api_names(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
+        from halal_trader.find import names
+        from halal_trader.market_hours import today_eastern
+
+        return await _kept(ctx, "names", lambda _: names.build(ctx.engine, today=today_eastern()))
 
     @app.get("/api/market/find")
     async def api_find(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
