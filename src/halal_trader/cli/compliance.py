@@ -17,29 +17,43 @@ def compliance() -> None:
 
 
 @compliance.command("screen")
-@click.option("--symbols", default="", help="Comma-separated; default = every stock in daily_bars.")
+@click.option("--symbols", default="", help="Comma-separated: look at these alone, store nothing.")
 def screen_cmd(symbols: str) -> None:
-    """Screen symbols against AAOIFI business-activity and financial-ratio rules."""
+    """Screen the liquid stocks as the evening run does, and store the verdicts.
+
+    With --symbols: how the next screen would judge those, and nothing is stored.
+    """
 
     async def _run(engine: Any, settings: Any) -> list[Any]:
-
-        from halal_trader.compliance.runner import run_screen
+        from halal_trader.compliance.boards import boards_today
+        from halal_trader.compliance.fund_lists import FundHouses, Kept
+        from halal_trader.compliance.preview import look
+        from halal_trader.compliance.runner import StalePrices, run_screen
         from halal_trader.compliance.sec import SecClient
-        from halal_trader.data.store import BENCHMARKS
         from halal_trader.market_hours import today_eastern
+        from halal_trader.research.daily import stocks_to_screen
 
-        sec = SecClient(settings.edgar.user_agent)
+        few = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+        every = await stocks_to_screen(engine, today_eastern())
+        if not every:
+            fail("no stored bars: run `data backfill`")
+        kept = Kept(settings.resolve_data_dir())
+        sec, houses = SecClient(settings.edgar.user_agent), FundHouses()
         try:
-            chosen = [s.strip().upper() for s in symbols.split(",") if s.strip()]
-            if not chosen:
-                from halal_trader.data.store import stored_symbols
-
-                chosen = [s for s in await stored_symbols(engine) if s not in BENCHMARKS]
-            if not chosen:
-                fail("no symbols: pass --symbols or run `data backfill`")
-            return await run_screen(sec, engine, chosen, today_eastern())
+            if few:
+                results, problems = await look(sec, houses, engine, kept, few)
+            else:
+                today = today_eastern()
+                boards, problems = await boards_today(sec, houses, engine, today, kept)
+                results = await run_screen(sec, engine, every, today, boards=boards)
+        except StalePrices as exc:
+            fail(f"{exc}: update the bars first (`data backfill`); the last screen stands")
         finally:
+            await houses.aclose()
             await sec.aclose()
+        for problem in problems:
+            console.print(f"[yellow]{problem}[/yellow]")
+        return results
 
     results = run_db(_run)
     counts = Counter(r.verdict for r in results)
@@ -47,11 +61,39 @@ def screen_cmd(symbols: str) -> None:
         f"screened {len(results)}: [green]{counts['halal']} halal[/green], "
         f"[red]{counts['not_halal']} not halal[/red], "
         f"[yellow]{counts['doubtful']} doubtful[/yellow]"
+        + (" (nothing stored)" if symbols.strip() else "")
     )
     for r in results:
         if len(results) <= 40 or r.verdict != "halal":
             reason = "; ".join(r.reasons) or "passes"
             console.print(f"  {r.symbol:6} {r.verdict:9} {reason}")
+
+
+@compliance.command("preview")
+def preview_cmd() -> None:
+    """Which stocks of the newest screen this code would judge otherwise; stores nothing."""
+
+    async def _run(engine: Any, settings: Any) -> Any:
+        from halal_trader.compliance.fund_lists import FundHouses, Kept
+        from halal_trader.compliance.preview import preview
+        from halal_trader.compliance.sec import SecClient
+
+        sec, houses = SecClient(settings.edgar.user_agent), FundHouses()
+        try:
+            return await preview(sec, houses, engine, Kept(settings.resolve_data_dir()))
+        finally:
+            await houses.aclose()
+            await sec.aclose()
+
+    p = run_db(_run)
+    for problem in p.problems:
+        console.print(f"[yellow]{problem}[/yellow]")
+    for c in p.changes:
+        console.print(f"  {c.symbol:6} {c.before} -> {c.after}: {c.now}  [dim]was: {c.was}[/dim]")
+    console.print(
+        f"{len(p.changes)} of {p.screened} change on the screen of {p.as_of}; "
+        f"{p.halal[0]} halal before, {p.halal[1]} after"
+    )
 
 
 @compliance.command("screen-history")
@@ -121,7 +163,11 @@ def map_delisted_cmd() -> None:
 
 @compliance.command("rescreen")
 def rescreen_cmd() -> None:
-    """Re-screen every stored verdict made under an older screening method (resumable)."""
+    """Re-screen the past verdicts made under an older screening method (resumable).
+
+    Not the newest screen: the evening run makes that one again, on the funds' lists of
+    the day, and so does `compliance screen`.
+    """
 
     async def _run(engine: Any, settings: Any) -> dict[Any, int]:
         from halal_trader.compliance.history import rescreen_stale
@@ -199,7 +245,7 @@ def validate_cmd() -> None:
 
         from halal_trader.compliance.etf_holdings import HALAL_ETFS, latest_holdings
         from halal_trader.compliance.sec import SecClient
-        from halal_trader.compliance.validate import compare, verdict_of
+        from halal_trader.compliance.validate import COLUMNS, compare, verdict_of
 
         sec = SecClient(settings.edgar.user_agent)
         try:
@@ -207,9 +253,7 @@ def validate_cmd() -> None:
             async with engine.connect() as conn:
                 rows = await conn.execute(
                     text(
-                        "SELECT symbol, verdict, reasons, metrics->>'market_cap' AS mc, "
-                        "metrics->>'implied_debt_ratio' AS implied, "
-                        "metrics->>'debt_ratio' AS debt FROM halal_screen_current "
+                        f"SELECT {COLUMNS} FROM halal_screen_current "
                         "WHERE as_of = (SELECT max(as_of) FROM halal_screen_results)"
                     )
                 )

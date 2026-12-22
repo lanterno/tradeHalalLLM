@@ -144,14 +144,15 @@ two market boxes) reads Alpaca's 16-minute-late SIP daily bars for the
 newest screen's halal names, and keeps one answer for five minutes. One
 stock's page, `/api/market/history/{symbol}` (its chart, 1D to 5Y) and
 `/api/market/stock/{symbol}` (`portfolio/stock_page.py`: the quote, risk
-against SPUS, the halal ratios beside their limits and the grade they earn
+against SPUS, the halal verdict in plain words (`compliance/plain.py`), its ratios beside
+their limits and the grade they earn
 (A+ to C: the tightest ratio's share of its limit, `compliance/aaoifi.py:grade`;
 shown only, no order reads it; the board's lines carry it too), and the filings' numbers
 beside the sector's halal median), reads Alpaca the same way and the SEC when
 a company's numbers (`stock_numbers`, `portfolio/stock_numbers.py`) are
 missing or a week old; the agent's night reads the 60 stalest. Its
 `deep_dive` (`portfolio/stock_reading.py`) is written in the web's process the
-first time a page is opened, and again once the company files a newer report
+first time a halal stock's page is opened, and again once the company files a newer report
 or it is 90 days old: a session of the agent's loop (book `reading`) with only
 the read-only news and filings tools, paid from its own pool ("readings", $8 a
 month, $2 a day), ending in a stance against the average halal stock over a
@@ -163,6 +164,10 @@ sooner on an 8% jump; same pool). Its `record` (`portfolio/stock_record.py`)
 scores each deep dive, and each note that changed the stance, 3, 6 and 12
 months on against the equal-weight average of the names halal that day, from
 the stored adjusted closes.
+
+`/api/market/names` (`find/names.py`) is what the phone's search reads: every
+name on the newest screen, funds too, with one of six states (passes, unsettled,
+left out, fails, unknown, fund), its grade and a sentence saying why.
 
 The rule lab (`lab/`, `web/routes/lab.py`) keeps files, not tables, in the
 data folder (`lab/days`, `lab/rules`, `lab/results`), so it needs no migration
@@ -200,9 +205,13 @@ Separate from the live path; nothing here trades.
   delisted stock (the point-in-time universe), and annual SEC
   fundamentals, all from free sources (`halal-trader data`).
 - `compliance/`: an in-house AAOIFI-style screen from SEC data with a
-  point-in-time verdict history, validated against SPUS and HLAL holdings
-  from their N-PORT filings (`halal-trader compliance`). Delisted tickers
-  are matched to their filer by name. Not yet a gate.
+  point-in-time verdict history, and the word of the halal funds: SPUS and
+  HLAL as their houses publish them each day and as they file them, and
+  which companies each could hold (`halal-trader compliance`; the lists of the
+  three other funds it reads are kept in the data folder, `fund_lists/`). It is the gate
+  both strategies trade behind (`halal/strict.py`). Delisted tickers are
+  matched to their filer by name. `compliance preview` screens the newest
+  names again and lists whose answer a change would change, storing nothing.
 - `research/`: point-in-time backtests (eligible = liquid then x halal
   then) and paper-forward books. Every backtest is a trial in
   `quant_trials`, judged by the Deflated Sharpe Ratio of its returns over

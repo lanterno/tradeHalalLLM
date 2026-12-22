@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 
 import pytest
 
+from halal_trader.compliance import businesses_read
 from halal_trader.compliance.aaoifi import ScreenResult, mixed_activity, prohibited_activity
 from halal_trader.compliance.index_veto import IndexView, name_key, require_board
 from halal_trader.compliance.validate import Verdict, rejection_kind
@@ -34,6 +36,13 @@ def test_bars_and_tobacco_stores_are_excluded(sic: int, word: str) -> None:
         (5912, True),  # drug stores
         (5141, True),  # grocery wholesale
         (2015, True),  # poultry and processed food
+        (5810, True),  # Shake Shack's code
+        (5541, True),  # fuel stations
+        (2711, True),  # newspapers
+        (3721, True),  # aircraft, civil and military
+        (3812, True),  # navigation, radar, missile guidance
+        (3760, True),  # missiles and rockets
+        (3711, False),  # cars
         (2086, False),  # soft drinks carry no pork
         (7372, False),  # software
         (None, False),
@@ -64,7 +73,27 @@ def test_other_sectors_and_other_verdicts_are_left_alone() -> None:
     software = _halal("ADBE")
     failed = ScreenResult("CASY", "not_halal", ["debt"], {})
     out = require_board([software, failed], {"ADBE": 7372, "CASY": 5412}, {}, [])
-    assert out == [software, failed]
+    assert [(r.verdict, r.reasons) for r in out] == [("halal", []), ("not_halal", ["debt"])]
+    # What it may earn is noted all the same: it is often why a fund left it out.
+    assert [r.activity for r in out] == [None, "grocery and convenience stores (alcohol, tobacco)"]
+
+
+def test_a_pass_nobodys_board_or_eyes_have_seen_is_doubtful() -> None:
+    since = businesses_read.SINCE
+    seen, unseen = next(iter(businesses_read.READ)), 1  # no filer has CIK 1
+
+    def judged(cik: int | None, as_of: date | None, **funds: str) -> ScreenResult:
+        result = replace(_halal("CO"), funds=funds)
+        return require_board([result], {"CO": 7372}, {}, [], ciks={"CO": cik}, as_of=as_of)[0]
+
+    assert judged(seen, since).verdict == "halal"
+    no = judged(unseen, since)
+    assert no.verdict == "doubtful"
+    assert no.reasons[-1].startswith("business activity unverified: nobody has read what it does")
+    assert judged(unseen, since, SPWO="holds").verdict == "halal"  # a Shariah board looked
+    assert judged(unseen, since, HLAL="silent").verdict == "doubtful"
+    # Nobody had read any company before: a past screen is not made to say so.
+    assert judged(unseen, since - timedelta(days=1)).verdict == "halal"
 
 
 def test_validation_counts_it_as_an_activity_rejection() -> None:

@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import threading
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from halal_trader.core.files import write_json
 from halal_trader.find import lenses
 from halal_trader.find.lenses import Lens, LensError
 
@@ -47,15 +47,6 @@ class Shelf:
 
     def __init__(self, data_dir: Path) -> None:
         self.root = data_dir / "find"
-
-    def _write(self, path: Path, value: Any) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        with tmp.open("w") as f:
-            f.write(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
-            f.flush()
-            os.fsync(f.fileno())  # or a power cut may leave the name on an empty file
-        tmp.replace(path)
 
     @staticmethod
     def _read(path: Path, kind: type) -> Any:
@@ -85,7 +76,7 @@ class Shelf:
                 if len(now) >= MAX_STARS:
                     raise Full(f"at most {MAX_STARS} stars")
                 now.append(symbol)
-            self._write(path, now)
+            write_json(path, now)
             return now
 
     # ── lenses of one's own ───────────────────────────────────────────
@@ -129,7 +120,7 @@ class Shelf:
                     raise Full("no more lenses can be written down")
                 last = int(files[-1].stem.removeprefix("own-")) if files else 0
                 lens_id = f"own-{last + 1}"
-            self._write(
+            write_json(
                 self.root / "lenses" / f"{lens_id}.json",
                 {
                     "name": name,
@@ -146,7 +137,7 @@ class Shelf:
             if lens_id not in {x.id for x in self.own()}:
                 raise NoLens(lens_id)
             path = self.root / "lenses" / f"{lens_id}.json"
-            self._write(path, {**json.loads(path.read_text()), "removed": True})
+            write_json(path, {**json.loads(path.read_text()), "removed": True})
 
     # ── the evenings ──────────────────────────────────────────────────
 
@@ -166,7 +157,7 @@ class Shelf:
         with self._lock:
             if path.exists():
                 return False
-            self._write(path, value)
+            write_json(path, value)
             return True
 
     def version(self) -> tuple[int, ...]:

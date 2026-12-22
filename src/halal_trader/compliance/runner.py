@@ -104,6 +104,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -112,13 +113,20 @@ from typing import TYPE_CHECKING
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.compliance.aaoifi import Fundamentals, ScreenResult, screen
+from halal_trader.compliance.aaoifi import (
+    IMPLAUSIBLE_RATIO,
+    Fundamentals,
+    ScreenResult,
+    screen,
+)
 from halal_trader.compliance.sec import Company, Fact, SecClient, SecUnavailable
+from halal_trader.compliance.securities import kind_of
 from halal_trader.compliance.successors import lineage
 from halal_trader.core.num import to_float
-from halal_trader.data.store import last_closes
+from halal_trader.data.store import BENCHMARKS, last_closes
 
 if TYPE_CHECKING:
+    from halal_trader.compliance.boards import Boards
     from halal_trader.compliance.index_veto import Peer
 
 logger = logging.getLogger(__name__)
@@ -155,7 +163,22 @@ MAX_FAILED_SHARE = 0.02
 #      day it took it; a placeholder CUSIP ("N/A") recovers no ticker.
 # v15: interest and revenue of a fiscal year that ended inside this calendar year
 #      are read once its report is due; until then they were a year behind.
-METHOD = "aaoifi-sec-v15"
+# v16: weapons makers are excluded, by name, and in the industries that mix them with
+#      civil work a pass needs a Shariah index's inclusion (so do fuel stations and the
+#      restaurants filed under 5810); a pass no halal fund holds needs somebody to have
+#      read what the company does; SPUS judges the S&P 500's companies whatever their
+#      size and no others, a company the halal world funds hold is not a US one, and a
+#      company HLAL left out stays doubtful when it shrinks below its range; the funds'
+#      own daily lists before their filings; no price for ten days is no price; a
+#      depositary or preferred share is not read as common stock; a statement's share
+#      count in millions gives way to the cover page's.
+METHOD = "aaoifi-sec-v16"
+# A last close this much older than the market's: it no longer trades under that name.
+MAX_PRICE_AGE = timedelta(days=10)
+# Companies stop trading each on their own day: of 1,499 on 2026-12-18 ten had, no two on
+# the same one. More than this many on one day is an update of our prices that failed, and
+# doubting them all would empty the universe and sell what the bots hold.
+MAX_STOPPED_TOGETHER = 10
 # Every 10-K is due within 90 days of its year's end. The frames do not say when a
 # figure was first filed, so a screen of a past day waits that long to see it.
 ANNUAL_REPORT_DUE = timedelta(days=90)
@@ -268,21 +291,38 @@ def method_rank(method: str) -> int | None:
 
 
 SHARE_CONFLICT = 3.0  # cover-page and diluted counts further apart than this: a units error
+MOST_VALUABLE = 10e12  # no listed company is worth this much (the largest: about half)
 
 
-def share_count(cover: float | None, diluted: float | None) -> float | None:
+def share_count(
+    cover: float | None,
+    diluted: float | None,
+    *,
+    price: float | None = None,
+    balance: float | None = None,
+) -> float | None:
     """The cover-page share count, unless the diluted count says it is mis-scaled.
 
     Filers sometimes tag shares at the wrong scale (Alcoa once reported 185
     trillion shares, Woodward 62 billion). A count that large shrinks every
     ratio towards zero, so when the two sources disagree by more than
     ``SHARE_CONFLICT`` the smaller wins: the larger ratios fail closed.
+
+    Unless the smaller is the impossible one. McDonald's files its diluted
+    average as 708.3 (millions): at that count its ``balance`` (the largest
+    figure of its balance sheet the screen reads) would be more than
+    ``IMPLAUSIBLE_RATIO`` times its market value, and the cover page's 706
+    million gives a value a company can have.
     """
     if cover is None or diluted is None or diluted <= 0 or cover <= 0:
         return cover if cover is not None else diluted
-    if max(cover, diluted) / min(cover, diluted) > SHARE_CONFLICT:
-        return min(cover, diluted)
-    return cover
+    small, large = min(cover, diluted), max(cover, diluted)
+    if large / small <= SHARE_CONFLICT:
+        return cover
+    if price and balance and balance > IMPLAUSIBLE_RATIO * small * price:
+        if large * price < MOST_VALUABLE:
+            return large
+    return small
 
 
 def _sum(*values: float | None) -> float | None:
@@ -546,6 +586,20 @@ class _Rebase:
 Audit = dict[str, dict[str, float | None]]
 
 
+class StalePrices(RuntimeError):
+    """Our prices stopped, not the companies: a screen on them would say nothing."""
+
+
+def _stopped(priced: Mapping[str, tuple[date, float]], newest: date) -> dict[str, tuple[str]]:
+    """Symbol -> why its price cannot be used, for each that stopped trading: its last
+    close is old beside the market's own (``newest``), however old that is."""
+    last = {s: day for s, (day, _) in priced.items() if newest - day > MAX_PRICE_AGE}
+    for day, n in Counter(last.values()).most_common(1):
+        if n > MAX_STOPPED_TOGETHER:
+            raise StalePrices(f"the prices of {n} companies all stop on {day}")
+    return {s: (f"price (last traded on {day})",) for s, day in last.items()}
+
+
 async def gather(
     sec: SecClient, engine: AsyncEngine, symbols: Sequence[str], as_of: date
 ) -> tuple[list[Fundamentals], dict[str, tuple[int | None, str]], dict[str, str], Audit]:
@@ -583,9 +637,17 @@ async def gather(
         c: await _annual(sec, c, as_of)
         for c in (*_INTEREST, *_LENDER_INCOME, *_INTEREST_EXPENSE, *_REVENUE)
     }
-    priced = await last_closes(engine, [s.upper() for s in symbols], on_or_before=as_of)
+    asked = [s.upper() for s in symbols]
+    closes = await last_closes(engine, [*asked, *BENCHMARKS], on_or_before=as_of)
+    priced = {sym: closes[sym] for sym in asked if sym in closes}
     prices = {sym: close for sym, (_, close) in priced.items()}
+    unpriced = _stopped(priced, max((day for day, _ in closes.values()), default=as_of))
     async with engine.connect() as conn:
+        rows = await conn.execute(
+            text("SELECT symbol, name FROM market_assets WHERE symbol = ANY(:s)"),
+            {"s": [s.upper() for s in symbols]},
+        )
+        kinds = {r.symbol: kind_of(r.name) for r in rows}
         rows = await conn.execute(
             text(
                 """
@@ -645,8 +707,22 @@ async def gather(
     for symbol in symbols:
         sym = symbol.upper()
         company = company_of(companies, sym)
+        kind = kinds.get(sym, "common")
         if company is None:
-            out.append(Fundamentals(sym, None, None, prices.get(sym), None, None, None, None))
+            out.append(
+                Fundamentals(
+                    sym,
+                    None,
+                    None,
+                    prices.get(sym),
+                    None,
+                    None,
+                    None,
+                    None,
+                    data_issues=unpriced.get(sym, ()),
+                    kind=kind,
+                )
+            )
             meta[sym] = (None, UNMAPPED)
             continue
         cik = company.cik
@@ -689,14 +765,19 @@ async def gather(
             actions.splits.get(sym, []),
             priced[sym][0] if sym in priced else as_of,
         )
+        cash_and_securities = (cash + securities) if cash is not None else None
+        receivables = _largest(*(v(c) for c in _RECEIVABLES))
         # The cover page's count, else the diluted average, else the balance
         # sheet's (HSY tags the cover page per share class, which frames
         # omit; the balance-sheet count is its common stock alone, so the
         # market cap errs small: ratios fail closed).
         share_total = share_count(
-            on_basis.count(shares, cover=True), on_basis.count(diluted)
+            on_basis.count(shares, cover=True),
+            on_basis.count(diluted),
+            price=averages.get(sym) or prices.get(sym),
+            balance=_largest(debt, cash_and_securities, receivables),
         ) or on_basis.count(balance_shares)
-        issues = on_basis.issues
+        issues = (*(on_basis.issues if share_total is None else ()), *unpriced.get(sym, ()))
         cover_fact = _newest_fact(shares, cik)
         audit[sym] = {
             **readings,
@@ -704,7 +785,7 @@ async def gather(
             "lender_income": _largest(*yearly(_LENDER_INCOME)),
             "loans_receivable": _largest(*(v(c) for c in _LOANS_HELD)),
             "total_assets": v(_ASSETS),
-            "receivables": _largest(*(v(c) for c in _RECEIVABLES)),
+            "receivables": receivables,
             "shares_as_filed": cover_fact.val if cover_fact is not None else None,
         }
         out.append(
@@ -714,18 +795,19 @@ async def gather(
                 shares_outstanding=share_total,
                 price=prices.get(sym),
                 interest_bearing_debt=debt,
-                cash_and_securities=(cash + securities) if cash is not None else None,
+                cash_and_securities=cash_and_securities,
                 interest_income=interest,
                 revenue=revenue,
                 average_price=averages.get(sym),
-                foreign_filer=foreign,
-                receivables=audit[sym]["receivables"],
+                foreign_filer=foreign or kind == "depositary",
+                receivables=receivables,
                 cik=cik,
                 interest_expense=audit[sym]["interest_expense"],
                 lender_income=audit[sym]["lender_income"],
                 loans_receivable=audit[sym]["loans_receivable"],
                 total_assets=audit[sym]["total_assets"],
-                data_issues=tuple(issues) if share_total is None else (),
+                data_issues=issues,
+                kind=kind,
             )
         )
     mapped = sum(1 for cik, _ in meta.values() if cik is not None)
@@ -768,6 +850,67 @@ async def stored_peers(
     }
 
 
+@dataclass(frozen=True, slots=True)
+class Screened:
+    """One run's verdicts, and what each was read from."""
+
+    as_of: date
+    fundamentals: list[Fundamentals]
+    results: list[ScreenResult]  # one for each of ``fundamentals``, in order
+    meta: dict[str, tuple[int | None, str]]  # symbol -> CIK, SIC description
+    audit: Audit
+
+
+async def assess(
+    sec: SecClient,
+    engine: AsyncEngine,
+    symbols: Sequence[str],
+    as_of: date,
+    *,
+    peers: Mapping[str, Peer] | None = None,
+    boards: Boards | None = None,
+) -> Screened:
+    """Screen ``symbols`` as of ``as_of``; nothing is stored (``run_screen`` does that).
+
+    ``peers``: for a re-screen of a few names, the date's other screened
+    names, so the index veto sizes its range as the full run did
+    (``index_veto.apply_veto``). ``boards``: the lists the veto reads, when the
+    caller has today's from the funds' houses; else what was filed by ``as_of``.
+    """
+    from halal_trader.compliance.boards import boards_at, last_exclusions
+    from halal_trader.compliance.index_veto import SILENT, apply_veto, recall, require_board
+
+    fundamentals, meta, titles, audit = await gather(sec, engine, symbols, as_of)
+    boards = boards or await boards_at(sec, engine, as_of)
+    results = apply_veto(
+        [screen(f) for f in fundamentals],
+        titles,
+        boards.funds,
+        peers,
+        parents=boards.parents,
+        abroad=boards.abroad,
+        foreign={f.symbol for f in fundamentals if f.foreign_filer},
+        as_of=as_of,
+    )
+    unjudged = {
+        r.symbol: cik
+        for r in results
+        if r.verdict == "halal"
+        and set(r.funds.values()) <= {SILENT}
+        and (cik := meta[r.symbol][0]) is not None
+    }
+    results = recall(results, await last_exclusions(engine, as_of, unjudged))
+    results = require_board(
+        results,
+        {f.symbol: f.sic for f in fundamentals},
+        titles,
+        boards.funds,
+        ciks={f.symbol: f.cik for f in fundamentals},
+        as_of=as_of,
+    )
+    return Screened(as_of, fundamentals, results, meta, audit)
+
+
 async def run_screen(
     sec: SecClient,
     engine: AsyncEngine,
@@ -775,22 +918,13 @@ async def run_screen(
     as_of: date,
     *,
     peers: Mapping[str, Peer] | None = None,
+    boards: Boards | None = None,
 ) -> list[ScreenResult]:
-    """Screen ``symbols`` as of ``as_of`` and store every verdict with its inputs.
-
-    ``peers``: for a re-screen of a few names, the date's other screened
-    names, so the index veto sizes its range as the full run did
-    (``index_veto.apply_veto``).
-    """
-    from halal_trader.compliance.index_veto import apply_veto, require_board, views_at
-
-    fundamentals, meta, titles, audit = await gather(sec, engine, symbols, as_of)
-    views = await views_at(engine, as_of)
-    results = apply_veto([screen(f) for f in fundamentals], titles, views, peers)
-    results = require_board(results, {f.symbol: f.sic for f in fundamentals}, titles, views)
+    """``assess``, and store every verdict with its inputs."""
+    run = await assess(sec, engine, symbols, as_of, peers=peers, boards=boards)
     async with engine.begin() as conn:
-        for f, r in zip(fundamentals, results, strict=True):
-            cik, sic_desc = meta.get(r.symbol, (None, ""))
+        for f, r in zip(run.fundamentals, run.results, strict=True):
+            cik, sic_desc = run.meta.get(r.symbol, (None, ""))
             await conn.execute(
                 text(
                     """
@@ -814,20 +948,21 @@ async def run_screen(
                     "metrics": json.dumps(
                         {
                             **r.metrics,
-                            **audit.get(r.symbol, {}),
+                            **run.audit.get(r.symbol, {}),
                             "interest_bearing_debt": f.interest_bearing_debt,
                             "cash_and_securities": f.cash_and_securities,
                             "interest_income": f.interest_income,
                             "revenue": f.revenue,
                             "shares_outstanding": f.shares_outstanding,
                             "price": f.price,
+                            **r.said(),
                         }
                     ),
                     "method": METHOD,
                 },
             )
     counts = {
-        v: sum(1 for r in results if r.verdict == v) for v in ("halal", "not_halal", "doubtful")
+        v: sum(1 for r in run.results if r.verdict == v) for v in ("halal", "not_halal", "doubtful")
     }
     logger.info("halal screen %s: %s", as_of, counts)
-    return results
+    return run.results

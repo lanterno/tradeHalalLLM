@@ -230,6 +230,8 @@ it may hold real money.
 |---|---|
 | Deploy new code | `git pull && just build && just up` outside market hours; watch the next cycle |
 | Deploy a parser change | the same, then straight away `docker exec trader-stocks halal-trader events extract --drop-superseded` (see below) |
+| See what a screen change would change | `docker exec trader-stocks halal-trader compliance preview` (stores nothing; about six minutes). Deployed, a newer screen method is in force from the next evening run, which screens again whatever the day |
+| See how a few stocks would be judged | `docker exec trader-stocks halal-trader compliance screen --symbols KTOS,PINS` (stores nothing) |
 | Stop new entries now | `docker exec trader-stocks halal-trader halt --reason "..."` |
 | Status of every service | `just docker-status` |
 | A shell in the database | `just docker-psql` |

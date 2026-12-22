@@ -76,12 +76,19 @@ Companies whose primary revenue is from forbidden activities:
 - Conventional gambling and casinos
 - Tobacco
 - Conventional weapons (the bot does not exempt
-  defense-contractor primes)
+  defense-contractor primes): weapons, munitions, warships and combat
+  aircraft, and what is made for them. Ordinary goods an army also
+  buys, and purely protective gear, are not meant.
 
 The in-house screen (`compliance/aaoifi.py`) rejects these by the
 company's SEC SIC code, conservatively (casinos *and* general hotels,
 since SIC 7011 does not separate them), and every exclusion names its
-reason.
+reason. Where a code files a forbidden business beside a permissible
+one, the company is named instead, from its own annual report
+(`compliance/exclusions.py`), or needs a halal fund's word (Section 6).
+Until screen v16 (22 December 2026) weapons were on this list and in no
+rule: Kratos and AeroVironment passed. What was read then, company by
+company, is in [`halal_reads/2026-12-22.md`](halal_reads/2026-12-22.md).
 
 ---
 
@@ -151,7 +158,11 @@ filings:
 - Section 2 financial ratios.
 
 Its verdicts are checked weekly against the holdings of the SPUS and
-HLAL halal ETFs.
+HLAL halal ETFs. Half the companies that pass their numbers are held by no
+halal fund, and a SIC code cannot say what they do: from 18 December 2026
+such a pass counts only for a company somebody has read
+(`compliance/businesses_read.py`). A new one is `doubtful` until then, and
+the weekly check names it.
 
 ### 3.2 Commodities (gold, silver)
 
@@ -279,10 +290,36 @@ practice:
 - A REIT whose assets are mostly loans fails as a lender.
 - Where a company commonly earns impermissible revenue that SEC data
   does not separate (a restaurant's alcohol, a grocer's, convenience
-  store's or drugstore's alcohol and tobacco, pork in processed food),
-  passing the ratios is not enough: SPUS or HLAL, whose Shariah boards
+  store's or drugstore's alcohol and tobacco, pork in processed food, an
+  aircraft or instrument maker's weapons, a publisher's adverts),
+  passing the ratios is not enough: a halal fund, whose Shariah board
   reviewed the company's revenue, must hold it, or the verdict is
-  `doubtful`. Bars and tobacco stores are excluded outright.
+  `doubtful`. So for a company whose own report puts such a part at 5% of
+  revenue or more or names it without a size, and where the two funds'
+  boards are divided on its main business (`compliance/exclusions.py`).
+  Bars and tobacco stores are excluded outright.
+
+What a fund leaves out is an exclusion only if it could have held the
+company (`compliance/boards.py`):
+
+- SPUS chooses from the S&P 500, so its silence is a "no" for every
+  company of that index, whatever its size, and says nothing of others.
+  Where only an old list of the index is at hand, a company as large as
+  those SPUS holds is refused too: it may have joined since.
+- HLAL chooses from FTSE USA, a list nobody publishes freely: it is taken
+  to judge companies from the 20th percentile of the sizes it holds.
+- A company that a halal fund of the world outside the United States
+  holds (SPWO, UMMA) is not a US company to the index houses: neither
+  fund could hold it, and that fund's own Shariah board passed it.
+- A company a fund left out when it could have held it does not become
+  acceptable by shrinking out of its reach: it stays `doubtful` until a
+  halal fund holds it, also if it was failing one of our own numbers on
+  the day it was left out.
+
+The funds' lists are read as their houses publish them on the day of the
+screen, checked for being whole (`compliance/fund_lists.py`). Where one
+fails the check the last one that passed it stands, and with none their
+SEC filings, two to five months old.
 
 Only the newest screen counts, and only while it is fresh: a stale
 or missing screen makes nothing halal (`halal/strict.py`). Every
@@ -296,7 +333,7 @@ A `doubtful` verdict is treated as `not_halal` at the order boundary:
 neither strategy buys the name, and the core sells a holding whose
 verdict is no longer `halal`. There is no operator override. The
 weekly screen re-runs every name, so a doubt that resolves (filings
-arrive, or SPUS or HLAL comes to hold the company) clears on its own
+arrive, or a halal fund comes to hold the company) clears on its own
 at the next screen.
 
 An exception queue for operator approvals existed until 2026-10-08.

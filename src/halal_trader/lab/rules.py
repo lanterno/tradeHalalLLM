@@ -14,7 +14,6 @@ and kept with its results, good or bad: there is no delete.
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 from collections.abc import Callable
@@ -22,6 +21,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
+
+from halal_trader.core.files import write_json
 
 RANK_BY: Final = ("gain", "gap", "since_open", "volume")
 BUY_AT: Final = ("09:35", "09:40", "09:45", "09:50", "10:00", "10:15", "10:30", "11:00")
@@ -139,13 +140,6 @@ def _results(data_dir: Path) -> Path:
 _RESULTS = threading.Lock()  # one writer of a results file at a time, in this process
 
 
-def _write(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(value, separators=(",", ":")))
-    tmp.replace(path)
-
-
 def save(data_dir: Path, rule: Rule) -> Rule:
     """Write ``rule`` down; one without an id gets the next free one."""
     if not rule.id:
@@ -156,7 +150,7 @@ def save(data_dir: Path, rule: Rule) -> Rule:
         rule = Rule(**{**asdict(rule), "id": f"rule-{n}", "title": rule.title or f"Rule {n}"})
     if not _ID.match(rule.id):
         raise RuleError("a rule's id is lowercase letters, digits and dashes")
-    _write(_rules(data_dir) / f"{rule.id}.json", asdict(rule))
+    write_json(_rules(data_dir) / f"{rule.id}.json", asdict(rule))
     return rule
 
 
@@ -186,7 +180,7 @@ def results(data_dir: Path, rule_id: str) -> dict[str, Any]:
 
 def save_results(data_dir: Path, rule_id: str, value: dict[str, Any]) -> None:
     with _RESULTS:
-        _write(_results(data_dir) / f"{rule_id}.json", value)
+        write_json(_results(data_dir) / f"{rule_id}.json", value)
 
 
 def update_results(
@@ -197,7 +191,7 @@ def update_results(
     with _RESULTS:
         kept = results(data_dir, rule_id)
         change(kept)
-        _write(_results(data_dir) / f"{rule_id}.json", kept)
+        write_json(_results(data_dir) / f"{rule_id}.json", kept)
         return kept
 
 

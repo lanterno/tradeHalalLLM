@@ -43,7 +43,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
-from halal_trader.compliance.exclusions import NON_ALCOHOLIC_2080, denied
+from halal_trader.compliance.exclusions import NON_ALCOHOLIC_2080, denied, needs_a_board
+from halal_trader.compliance.securities import Kind
 
 Verdict = Literal["halal", "not_halal", "doubtful"]
 
@@ -69,6 +70,12 @@ LOANS_TO_ASSETS_LIMIT = 0.25
 # its market cap (a distressed one at 10x is already rare). Beyond it the
 # share count is mis-scaled and the verdict is doubtful, not a ratio failure.
 IMPLAUSIBLE_RATIO = 50.0
+
+# Securities with no company's common stock behind them: the ratios would mean nothing.
+NOT_SCREENED: Final[Mapping[Kind, str]] = {
+    "fund": "a fund, not a company",
+    "preferred": "a preferred share (the screen reads a company's common stock)",
+}
 
 # (low, high, reason): SIC ranges whose primary activity is impermissible.
 PROHIBITED_SIC: tuple[tuple[int, int, str], ...] = (
@@ -109,27 +116,43 @@ PROHIBITED_SIC: tuple[tuple[int, int, str], ...] = (
 
 # (low, high, reason): SIC ranges whose companies commonly earn impermissible
 # revenue that SEC data does not separate: a restaurant's alcohol, a grocer's
-# or a drugstore's alcohol and tobacco, pork in processed food. The ratios
-# cannot see it, so a pass there stands only if a Shariah board that looked
-# at the company's revenue (SPUS's or HLAL's) holds it; otherwise it is
-# doubtful (index_veto.require_board). Prohibited ranges above take
-# precedence.
+# or a drugstore's alcohol and tobacco, pork in processed food, an aircraft or
+# instrument maker's weapons, a publisher's adverts. The ratios cannot see it, so
+# a pass there stands only if a halal fund's Shariah board that looked at the
+# company's revenue holds it; otherwise it is doubtful (index_veto.require_board).
+# Prohibited ranges above take precedence, and exclusions.NEEDS_A_BOARD names
+# companies of other codes. The words in brackets are what compliance/plain.py
+# tells a person.
 MIXED_ACTIVITY_SIC: tuple[tuple[int, int, str], ...] = (
     # Food, not beverages (2080-2089): drink makers carry no pork, and the
     # alcoholic ones are prohibited above.
     (2000, 2079, "food manufacturing (pork products)"),
     (2090, 2099, "miscellaneous food preparations (pork products)"),
+    (2710, 2741, "newspapers, magazines and books (advertising, media)"),
+    # Weapons (docs/halal_jurisprudence.md, 1.4): the codes that file arms makers
+    # beside civil aircraft, boats and navigation. Lockheed Martin, General Dynamics,
+    # RTX and Northrop file under these, and so do Garmin and Joby.
+    (3480, 3489, "ordnance and firearms (weapons)"),
+    (3720, 3728, "aircraft, their engines and parts (weapons)"),
+    (3730, 3731, "ship and boat building (weapons)"),
+    (3760, 3769, "missiles and space vehicles (weapons)"),
+    (3795, 3795, "tanks (weapons)"),
+    (3812, 3812, "navigation and detection instruments (weapons)"),
     (5140, 5149, "grocery wholesale (alcohol, pork)"),
     (5331, 5331, "variety stores (alcohol, tobacco)"),
     (5399, 5399, "general merchandise and warehouse clubs (alcohol, tobacco)"),
     (5411, 5412, "grocery and convenience stores (alcohol, tobacco)"),
-    (5812, 5812, "restaurants (alcohol)"),
+    (5541, 5541, "fuel stations (alcohol, tobacco)"),
+    (5810, 5812, "restaurants (alcohol, pork)"),  # Shake Shack files as 5810
     (5912, 5912, "drug stores (alcohol, tobacco)"),
 )
 
 
-def mixed_activity(sic: int | None) -> str | None:
-    """The hidden impermissible revenue a company's SIC code suggests, or None."""
+def mixed_activity(sic: int | None, cik: int | None = None) -> str | None:
+    """The impermissible revenue a company may hide, by name (exclusions.NEEDS_A_BOARD)
+    or by what its SIC code suggests, or None."""
+    if (named := needs_a_board(cik)) is not None:
+        return named
     if sic is None:
         return None
     for low, high, reason in MIXED_ACTIVITY_SIC:
@@ -170,7 +193,9 @@ class Fundamentals:
     interest_income: float | None
     revenue: float | None
     average_price: float | None = None  # 36-month mean month-end close
-    foreign_filer: bool = False  # files 20-F/40-F: shares are ordinary shares, not the ADRs
+    # Files 20-F/40-F, or trades as depositary shares: the filed count is of
+    # ordinary shares, the price is of something worth some number of them.
+    foreign_filer: bool = False
     receivables: float | None = None  # accounts receivable; unreported counts as none
     cik: int | None = None
     # Annual interest expense: a debt figure the balance-sheet tags may miss
@@ -183,6 +208,7 @@ class Fundamentals:
     total_assets: float | None = None
     # Why an input could not be trusted; each makes the verdict doubtful.
     data_issues: tuple[str, ...] = ()
+    kind: Kind = "common"  # compliance/securities.py
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +217,15 @@ class ScreenResult:
     verdict: Verdict
     reasons: list[str] = field(default_factory=list)
     metrics: dict[str, float | None] = field(default_factory=dict)
+    # fund -> what it says of the company (index_veto.HOLDS, LEAVES_OUT, SILENT)
+    funds: dict[str, str] = field(default_factory=dict)
+    # What it may earn that its filings do not show (mixed_activity), whatever the verdict
+    activity: str | None = None
+
+    def said(self) -> dict[str, Any]:
+        """What stands beside the numbers in a stored verdict's metrics, and
+        compliance/plain.py reads there."""
+        return {"funds": self.funds, "activity": self.activity}
 
 
 def _ratio(num: float | None, den: float | None) -> float | None:
@@ -252,6 +287,10 @@ def screen(f: Fundamentals) -> ScreenResult:
             )
     if activity is not None:
         return ScreenResult(f.symbol, "not_halal", [f"business activity: {activity}"], metrics)
+    if f.kind in NOT_SCREENED:
+        return ScreenResult(
+            f.symbol, "doubtful", [f"not computable: {NOT_SCREENED[f.kind]}"], metrics
+        )
 
     failures: list[str] = []
     missing: list[str] = list(f.data_issues)

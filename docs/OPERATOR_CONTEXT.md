@@ -79,7 +79,12 @@ churn kills this bot.
 - **Halal screen: the strict option.** The in-house screen applies the
   stricter of AAOIFI and S&P Shariah on every axis (business activities,
   ratios), and treats an index Shariah board's exclusion as a veto. False
-  exclusions are acceptable; false passes are not.
+  exclusions are acceptable; false passes are not. On 2026-12-22 the operator
+  had its gaps repaired (screen v16): weapons makers, small companies whose
+  business the code hides, exclusions forgotten when a company shrinks, and fund
+  lists two to five months old. The strict rule itself did not change: where the
+  two funds differ, the "no" stands. It follows from it that a company no halal
+  fund holds waits, `doubtful`, until somebody has read what it does.
 - **LLM budget:** superseded on 2026-12-15 (see "LLM provider" below).
 - **News:** live news moves to Alpaca (Benzinga), the feed the research
   is backtested on; Finnhub stays as a fallback.

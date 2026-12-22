@@ -167,8 +167,8 @@ FILERS: dict[str, tuple[int, int, float, float, dict[str, float], dict[str, floa
         {"SecuredDebt": 0.591 * B, "UnsecuredDebt": 3.998 * B, "Assets": 10.77 * B},
         {"Revenues": 1.1 * B, "InterestExpenseNonoperating": 0.126 * B},
     ),
-    "STWD": (
-        1465128,
+    "LOANS": (  # Starwood Property Trust's figures; it is excluded by name since v16
+        9_999_001,
         6798,
         5.9,
         1e9,
@@ -252,7 +252,7 @@ async def test_v10_passes_that_the_new_reads_catch(engine: AsyncEngine) -> None:
 
     assert by["KRC"].verdict == "not_halal"
     assert by["KRC"].metrics["debt_ratio"] == pytest.approx(4.589 / 3.8)  # 121%, not 0%
-    assert by["STWD"].verdict == "not_halal" and "mortgage REIT" in by["STWD"].reasons[0]
+    assert by["LOANS"].verdict == "not_halal" and "mortgage REIT" in by["LOANS"].reasons[0]
     assert by["AES"].verdict == "doubtful" and "interest expense" in by["AES"].reasons[0]
     assert by["CAH"].metrics["receivables_ratio"] == pytest.approx(18.0 / 35.5)
     assert by["CAH"].verdict == "not_halal"  # 51% receivables; v10 read none

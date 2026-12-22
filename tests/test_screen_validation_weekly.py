@@ -8,6 +8,7 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.compliance.index_veto import UNREAD, UNVERIFIED
 from halal_trader.research.daily import _validate_screen
 
 TODAY = date(2026, 10, 9)
@@ -84,3 +85,37 @@ async def test_a_pass_whose_interest_expense_implies_heavy_debt_is_reported(
     beat = await _beat(engine)
     assert beat["implied_debt_suspects"] == ["SM"]
     assert beat["rejected_by"] == {"ratio": 1}  # BBB, held by the ETF and rejected
+
+
+async def test_a_large_foreign_company_a_world_fund_holds_is_no_regression(
+    engine: AsyncEngine,
+) -> None:
+    await _seed(engine, {"AAA": ("halal", 2e11), "SHOP": ("halal", 1.4e11)})
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE halal_screen_results SET metrics = metrics || "
+                """'{"funds": {"SPWO": "holds", "HLAL": "silent"}}' WHERE symbol = 'SHOP'"""
+            )
+        )
+    assert await _validate_screen(engine, TODAY) == []
+
+
+async def test_the_companies_waiting_to_be_read_are_named(engine: AsyncEngine) -> None:
+    waits = f"{UNVERIFIED}{UNREAD}; impermissible revenue is not in SEC data and no Shariah index"
+    await _seed(
+        engine, {"AAA": ("halal", 2e11), "NEW": ("doubtful", 1e9), "BAR": ("doubtful", 1e9)}
+    )
+    async with engine.begin() as conn:
+        for symbol, reason in (("NEW", waits), ("BAR", f"{UNVERIFIED}restaurants (alcohol, pork)")):
+            await conn.execute(
+                text(
+                    "UPDATE halal_screen_results SET reasons = CAST(:r AS JSONB) WHERE symbol = :s"
+                ),
+                {"s": symbol, "r": json.dumps([reason])},
+            )
+    assert await _validate_screen(engine, TODAY) == [
+        "screen: 1 pass on their numbers and wait for somebody to read what they do "
+        "(compliance/businesses_read.py): NEW"
+    ]
+    assert (await _beat(engine))["unread"] == ["NEW"]

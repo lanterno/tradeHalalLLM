@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from halal_trader.compliance.aaoifi import Fundamentals, prohibited_activity, screen
-from halal_trader.compliance.exclusions import DENIED, NON_ALCOHOLIC_2080
+from halal_trader.compliance.aaoifi import (
+    Fundamentals,
+    mixed_activity,
+    prohibited_activity,
+    screen,
+)
+from halal_trader.compliance.businesses_read import READ
+from halal_trader.compliance.exclusions import DENIED, NEEDS_A_BOARD, NON_ALCOHOLIC_2080
 
 
 def _f(**kw: object) -> Fundamentals:
@@ -35,6 +43,17 @@ def _f(**kw: object) -> Fundamentals:
         (884887, 4400, "casino operations"),  # RCL
         (1513761, 4400, "casino operations"),  # NCLH
         (815097, 4400, "bars and lounges"),  # CCL
+        (1069258, 3760, "military drones"),  # KTOS
+        (1501585, 3730, "warships"),  # HII
+        (26324, 3590, "weapons"),  # CW
+        (1671933, 7370, "adverts"),  # TTD
+        (1590955, 7372, "interest"),  # PAYC
+        (1573516, 5500, "nicotine"),  # MUSA
+        # These failed on a number alone, and would have passed the evening it moved.
+        (1635327, 7370, "betting"),  # FLUT
+        (840489, 5900, "pawnshops"),  # FCFS
+        (16058, 7373, "electronic warfare"),  # CACI
+        (748268, 7372, "drones"),  # RCAT
     ],
 )
 def test_named_companies_fail_on_activity_whatever_their_ratios(
@@ -68,6 +87,24 @@ def test_all_tobacco_manufacturing_codes_are_excluded() -> None:
         assert prohibited_activity(sic) == "tobacco products"
 
 
-def test_every_entry_names_its_company_and_reason_and_the_lists_do_not_overlap() -> None:
-    assert all(name and reason for name, reason in DENIED.values())
-    assert not set(DENIED) & set(NON_ALCOHOLIC_2080)
+def test_every_entry_names_its_company_and_reason_and_no_company_is_on_two_lists() -> None:
+    assert all(name and reason for name, reason in (*DENIED.values(), *NEEDS_A_BOARD.values()))
+    lists: list[set[int | None]] = [set(DENIED), set(NEEDS_A_BOARD), set(READ)]
+    assert sum(map(len, lists)) == len(set().union(*lists))
+    assert not set(NON_ALCOHOLIC_2080) & (set(DENIED) | set(NEEDS_A_BOARD))
+
+
+def test_every_named_company_can_be_looked_up_in_what_was_read() -> None:
+    read = Path(__file__).parents[1].joinpath("docs/halal_reads/2026-12-22.md").read_text()
+    # The lists are long and a report's year passes: each is found by its filer's number.
+    missing = {name for cik, (name, _) in NEEDS_A_BOARD.items() if f"/data/{cik}/" not in read}
+    assert not missing
+
+
+def test_a_company_with_a_forbidden_part_is_named_whatever_its_code() -> None:
+    assert "guided bombs" in (
+        mixed_activity(3620, 108312) or ""
+    )  # Woodward, "electrical apparatus"
+    assert "Taser" in (mixed_activity(3480, 1069183) or "")  # its own words before the code's
+    assert mixed_activity(3620, 1) is None
+    assert screen(_f(cik=108312, sic=3620)).verdict == "halal"  # a fund may still hold it

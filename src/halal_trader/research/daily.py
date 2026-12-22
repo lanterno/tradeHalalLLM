@@ -48,6 +48,43 @@ async def _screen_age(engine: AsyncEngine, today: date) -> timedelta | None:
     return None if newest is None else today - newest
 
 
+async def _again(engine: AsyncEngine) -> str | None:
+    """Why the newest screen is made again this evening whatever its age; None when it stands.
+
+    An older method made it, or some of its rows: a rule we changed is in force from the
+    evening after, not from the next weekly screen. Or it had no list of SPUS or HLAL from
+    their houses, and a filing two to five months old stood in: once the house answers, a
+    week is long to go on trading by it.
+    """
+    from halal_trader.compliance.etf_holdings import HALAL_ETFS
+    from halal_trader.compliance.fund_lists import MAX_LAG
+    from halal_trader.compliance.runner import METHOD, method_rank
+
+    newest = await strict.newest_screen(engine)
+    if newest is None:
+        return None
+    async with engine.connect() as conn:
+        rank = await conn.scalar(
+            text(
+                "SELECT min(halal_screen_method_rank(method)) FROM halal_screen_current "
+                "WHERE as_of = :d"
+            ),
+            {"d": newest},
+        )
+        if rank is None:
+            return None
+        if rank < (method_rank(METHOD) or 0):
+            return "an older method made it"
+        lists = await conn.scalar(
+            text(
+                "SELECT count(DISTINCT etf) FROM etf_holdings "
+                "WHERE filed = period_end AND filed BETWEEN :since AND :d"
+            ),
+            {"since": newest - MAX_LAG, "d": newest},
+        )
+    return None if lists == len(HALAL_ETFS) else "it had no recent list of SPUS or HLAL"
+
+
 async def _screened_at(engine: AsyncEngine) -> datetime | None:
     """When the newest screen ran: a filing accepted after it is not in it."""
     async with engine.connect() as conn:
@@ -71,6 +108,13 @@ async def _members(engine: AsyncEngine, today: date) -> list[str] | None:
 
     names = await universe_at(engine, today, top_n=UNIVERSE)
     return sorted(set(names) | set(BENCHMARKS)) if names else None
+
+
+async def stocks_to_screen(engine: AsyncEngine, today: date) -> list[str]:
+    """What a screen of today covers: the universe whose prices are kept current, not every
+    symbol ever stored; all of those before monthly bars exist."""
+    names = await _members(engine, today) or await stored_symbols(engine)
+    return [s for s in names if s not in BENCHMARKS]
 
 
 async def _lately_halal(engine: AsyncEngine, today: date) -> set[str]:
@@ -109,6 +153,8 @@ async def _refresh_monthly(
 
 
 async def run_research(engine: AsyncEngine, settings: Settings, *, today: date) -> ResearchRun:
+    from halal_trader.compliance.boards import boards_today
+    from halal_trader.compliance.fund_lists import FundHouses, Kept
     from halal_trader.compliance.runner import run_screen
     from halal_trader.compliance.sec import SecClient
     from halal_trader.data.store import update_bars
@@ -152,21 +198,24 @@ async def run_research(engine: AsyncEngine, settings: Settings, *, today: date) 
         if reported:
             logger.info("research: re-screening early, new reports from %s", reported)
             run.rescreen_for = reported
-    if age is None or age >= SCREEN_EVERY or reported:
+    again = await _again(engine)
+    if again:
+        logger.info("research: the screen is made again: %s", again)
+    if age is None or age >= SCREEN_EVERY or reported or again:
         sec = SecClient(settings.edgar.user_agent)
+        houses = FundHouses()
         try:
-            from halal_trader.compliance.etf_holdings import sync_holdings
-
-            # The index veto reads the halal ETFs' newest filed holdings.
-            await sync_holdings(sec, engine)
-            universe = await _members(engine, today) or await stored_symbols(engine)
-            stocks = [s for s in universe if s not in BENCHMARKS]
-            run.screened = len(await run_screen(sec, engine, stocks, today))
+            kept = Kept(settings.resolve_data_dir())
+            boards, problems = await boards_today(sec, houses, engine, today, kept)
+            run.errors += problems
+            stocks = await stocks_to_screen(engine, today)
+            run.screened = len(await run_screen(sec, engine, stocks, today, boards=boards))
             run.errors += await _validate_screen(engine, today)
         except Exception as exc:  # noqa: BLE001
             logger.error("research: halal screen failed: %r", exc)
             run.errors.append(f"screen: {exc!r}"[:300])
         finally:
+            await houses.aclose()
             await sec.aclose()
 
     try:
@@ -413,7 +462,8 @@ async def _calendar_check(settings: Settings, today: date) -> list[str]:
 async def _validate_screen(engine: AsyncEngine, today: date) -> list[str]:
     """After a weekly screen: agreement with SPUS/HLAL, kept for the digest. Reported:
     a large pass neither ETF holds (under the strict option it should not happen),
-    and any pass whose interest expense implies debt over the limit."""
+    any pass whose interest expense implies debt over the limit, and the companies that
+    would pass but for nobody having read what they do."""
     from halal_trader.compliance.validate import weekly_check
     from halal_trader.core.heartbeat import beat
 
@@ -431,6 +481,7 @@ async def _validate_screen(engine: AsyncEngine, today: date) -> list[str]:
             "large_passes_no_etf_holds": suspects,
             "implied_debt_suspects": implied,
             "missing_data": [x.symbol for x in v.missing_data],
+            "unread": v.unread,
         },
     )
     errors = []
@@ -440,6 +491,11 @@ async def _validate_screen(engine: AsyncEngine, today: date) -> list[str]:
         errors.append(
             "screen: passes whose interest expense implies debt over 30% of market cap: "
             f"{', '.join(implied[:8])}"
+        )
+    if v.unread:
+        errors.append(
+            f"screen: {len(v.unread)} pass on their numbers and wait for somebody to read what "
+            f"they do (compliance/businesses_read.py): {', '.join(v.unread[:8])}"
         )
     return errors
 

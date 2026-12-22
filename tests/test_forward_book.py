@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -214,6 +215,7 @@ def _settings():  # type: ignore[no-untyped-def]
         alpaca=SimpleNamespace(api_key="k", secret_key="s", paper_trade=True),
         edgar=SimpleNamespace(user_agent="test test@example.invalid"),
         core=SimpleNamespace(paper=True),
+        resolve_data_dir=lambda: Path("unused"),
     )
 
 
@@ -246,6 +248,63 @@ async def test_a_failed_bar_update_still_advances_books_and_skips_a_fresh_screen
     assert run.books == {"s1": 1}
     assert run.screened is None
     assert len(run.errors) == 1 and "alpaca down" in run.errors[0]
+
+
+async def test_a_screen_by_an_older_method_is_made_again_the_same_evening(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A new rule in force only at the next weekly screen would let the bots buy for a week
+    # what it was written to stop.
+    from types import SimpleNamespace
+
+    from halal_trader.compliance import boards, runner
+    from halal_trader.data import store
+    from halal_trader.research.daily import run_research
+
+    async def nothing(*args: object, **kwargs: object) -> dict[str, int]:
+        return {}
+
+    async def lists(*args: object) -> tuple[boards.Boards, list[str]]:
+        return boards.Boards(), []
+
+    async def screened(*args: object, **kwargs: object) -> list[object]:
+        return [SimpleNamespace()] * 3
+
+    monkeypatch.setattr(store, "update_bars", nothing)
+    monkeypatch.setattr(boards, "boards_today", lists)
+    monkeypatch.setattr(runner, "run_screen", screened)
+    k = _mid_month_index()
+    await _seed(engine, k + 1)
+    await _screen(engine, DAYS[k], ["UP", "MID", "FLAT"])
+    house = date(DAYS[k].year, DAYS[k].month, DAYS[k].day) - timedelta(days=1)
+    filed = [(house, house - timedelta(days=60)), (house, house)]  # the SEC's, the house's own
+    lists_on_file = [("SPUS", *filed[1]), ("HLAL", *filed[1])]
+    for method, only, lists_held, again in (
+        ("aaoifi-sec-v15", "%", lists_on_file, 3),
+        (runner.METHOD, "%", lists_on_file, None),
+        # One row made again by hand is not the whole screen made again.
+        ("aaoifi-sec-v15", "FLAT", lists_on_file, 3),
+        # A house did not answer, and August's filing stood in for HLAL's list.
+        (runner.METHOD, "%", [("SPUS", *filed[1]), ("HLAL", *filed[0])], 3),
+    ):
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE halal_screen_results SET method = :new"), {"new": runner.METHOD}
+            )
+            await conn.execute(
+                text("UPDATE halal_screen_results SET method = :m WHERE symbol LIKE :s"),
+                {"m": method, "s": only},
+            )
+            await conn.execute(text("DELETE FROM etf_holdings"))
+            await conn.execute(
+                text(
+                    "INSERT INTO etf_holdings (etf, filed, period_end, ticker, name, cusip, "
+                    "weight_pct) VALUES (:e, :f, :p, 'UP', 'Up Inc', 'N/A', 1.0)"
+                ),
+                [{"e": e, "f": f, "p": p} for e, f, p in lists_held],
+            )
+        run = await run_research(engine, _settings(), today=DAYS[k + 1])
+        assert run.screened == again, (method, only, run.errors)
 
 
 async def _cap_screen(engine: AsyncEngine, as_of: date, caps: dict[str, float]) -> None:

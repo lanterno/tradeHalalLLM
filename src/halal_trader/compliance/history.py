@@ -75,12 +75,18 @@ async def rescreen_stale(sec: SecClient, engine: AsyncEngine) -> dict[date, int]
     beside the new ones (the key includes the method). Resumable: a
     re-screened name has a current-method row and is skipped next time; a
     process running an older method than one already stored re-screens nothing.
+
+    Oldest first, because each date reads what the funds had refused before it
+    (``boards.last_exclusions``). The newest date is left alone: the bots trade on it, and
+    here it would be judged on filings months old. The evening run makes it again on the
+    funds' lists of the day (``research/daily.py``).
     """
     async with engine.connect() as conn:
         rows = await conn.execute(
             text(
                 "SELECT as_of, array_agg(symbol) AS symbols FROM halal_screen_current "
                 "WHERE coalesce(halal_screen_method_rank(method), -1) < :rank "
+                "AND as_of < (SELECT max(as_of) FROM halal_screen_results) "
                 "GROUP BY as_of ORDER BY as_of"
             ),
             {"rank": method_rank(METHOD)},

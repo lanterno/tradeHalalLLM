@@ -2,19 +2,35 @@
 
 The operator chose the strict option (2026-10-02). SPUS (S&P 500 Shariah)
 and HLAL (FTSE USA Shariah) hold every company their Shariah board passes
-within their parent index. A company our screen passes, large enough to
-be in that parent index, that the ETF does not hold was excluded by that
-board, often for an activity a SIC code cannot see (Meta's advertising,
-Mastercard's payments, a retailer's alcohol sales). Strict means the
-exclusion stands here as well.
+within their parent index. A company our screen passes, and the ETF could
+hold and does not, was excluded by that board, often for an activity a SIC
+code cannot see (Meta's advertising, Mastercard's payments, a retailer's
+alcohol sales). Strict means the exclusion stands here as well.
 
-* **Large enough** is the ETF's own size range: at or above the 20th
-  percentile market cap of the names it holds that this screen run also
-  priced. Below that the ETF has no opinion, and none is taken.
-* **Point in time:** holdings count from the day their N-PORT was filed
-  (when they became public) and lapse after ``MAX_AGE``. There are none
-  before mid-2020, so earlier screens carry no veto; backtests before then
-  are correspondingly less strict.
+* **Could hold** is known for SPUS: the companies of the S&P 500, whatever
+  their size (``parents``, compliance/boards.py). For HLAL it is the ETF's own
+  size range: at or above the 20th percentile market cap of the names it holds
+  that this screen run also priced. Outside it the ETF has no opinion, and none
+  is taken. Until v16 SPUS had only the size range too: it said nothing of the
+  smaller members it leaves out (NVR, Dollar Tree, FactSet), and "no" to large
+  companies it cannot hold.
+* **An old list of the S&P 500** (over ``PARENT_AGE``: a filing always is) says who
+  was in it, not who has joined since. Then SPUS's size range counts as well, as
+  it does where the list is not known at all: a company SPUS leaves out must not
+  pass because a file could not be read. Such a "no" is a guess, so it fails the
+  company that day and is not noted as the fund's word (``ScreenResult.funds``).
+* **Not a US company:** one that a halal fund of the world outside the United
+  States holds (``abroad``: SPWO, UMMA; ``held_abroad``), or that files as a
+  foreign issuer (``foreign``), is in neither parent index, however large
+  (Shopify, Waste Connections, Toyota). Its absence says nothing, and that fund's
+  own Shariah board passed it. A company on the S&P 500's own list is a US one
+  whatever else holds it: both funds' silence counts.
+* **Point in time:** holdings count from the day they became public (a
+  filing's date, or the day of a list the fund's house published itself) and
+  lapse after ``MAX_AGE``. Of the lists public by then the newest day's counts,
+  so a filing that comes out in January for October does not displace December's
+  daily list. There are none before mid-2020, so earlier screens carry no veto;
+  backtests before then are correspondingly less strict.
 * **Matching** is by ticker, else by company name: an N-PORT line without
   a ticker must not get a held company vetoed. A missing ticker is first
   recovered from the same CUSIP in any other filing (CUSIPs identify the
@@ -51,30 +67,56 @@ exclusion stands here as well.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 import numpy as np
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.compliance import businesses_read
 from halal_trader.compliance.aaoifi import ScreenResult, mixed_activity
+from halal_trader.compliance.etf_holdings import CUSIP, MAX_AGE, Holding
 from halal_trader.events.renames import ticker_history
 
-MAX_AGE = timedelta(days=200)
+PARENT_AGE = timedelta(days=14)  # an older list of the S&P 500 may miss who has joined since
 SIZE_PERCENTILE = 20.0
 MIN_PRICED = 30  # held names this run must price before the size range means anything
+
+# What a fund says of a company (ScreenResult.funds); one we cannot tell of is not there.
+HOLDS: Final = "holds"
+LEAVES_OUT: Final = "leaves out"  # it could hold it and does not
+SILENT: Final = "silent"  # it could not hold it: nothing follows
+
+PARENT_NAMES: Final = {"SPUS": "S&P 500"}  # the index a fund chooses from, where its list is known
+RECALLED: Final = "once excluded: "  # how ``recall``'s reason starts
+_SINCE: Final = "and no fund has held it since; it is now outside every fund's range"
+UNVERIFIED: Final = "business activity unverified: "  # how ``require_board``'s starts
+UNREAD: Final = "nobody has read what it does"
 
 
 def name_key(name: str) -> str:
     """A company name in a form N-PORT holdings and SEC company names share."""
     from halal_trader.compliance.delisted import normalize
 
+    return re.sub(r"\bcos\b", "companies", normalize(_base(name)))
+
+
+def _base(name: str) -> str:
     base = name.split("/")[0]  # "Cisco Systems Inc/Delaware", "TJX COMPANIES INC /DE/"
-    base = re.sub(r"\.com\b", "", base, flags=re.IGNORECASE).replace("'", "").replace("’", "")
-    return re.sub(r"\bcos\b", "companies", normalize(base))
+    return re.sub(r"\.com\b", "", base, flags=re.IGNORECASE).replace("'", "").replace("’", "")
+
+
+_FORMS: Final = {"incorporated": "inc", "corporation": "corp", "company": "co", "limited": "ltd"}
+
+
+def full_name_key(name: str) -> str:
+    """``name_key`` with the legal form and words like "Group" kept: "Compass Group PLC",
+    the caterer, is not "Compass, Inc.", the estate agent."""
+    words = re.sub(r"[^a-z0-9]+", " ", _base(name).lower().replace("&", " and ").replace(".", ""))
+    return " ".join(_FORMS.get(w, w) for w in words.split())
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +131,7 @@ class IndexView:
     # Today's symbols of the holdings the filing gives no ticker for,
     # recovered from their CUSIP.
     recovered: frozenset[str] = frozenset()
+    full_names: frozenset[str] = frozenset()  # ``full_name_key`` of each
 
 
 def held_by_ticker(view: IndexView, symbol: str) -> bool:
@@ -133,65 +176,113 @@ def held(view: IndexView, symbol: str, title: str) -> bool:
     return bool(key) and key in view.names
 
 
-async def views_at(engine: AsyncEngine, as_of: date) -> list[IndexView]:
-    """Each ETF's newest holdings filed on or before ``as_of`` and not older than MAX_AGE."""
+def held_abroad(view: IndexView, symbol: str, title: str, *, foreign: bool = False) -> bool:
+    """``held``, for a halal fund of the world outside the United States.
+
+    Most of its lines carry no US ticker, and there a likeness of names proves too
+    little: the match lifts both US funds' word. So the whole name must agree,
+    except for a company that files as a foreign issuer, which a US index does not
+    hold anyway (Alcon Inc on its filings is Alcon AG on the list).
+    """
+    if held_by_ticker(view, symbol) or held_as(view, symbol) is not None:
+        return True
+    if foreign:
+        return held(view, symbol, title)
+    key = full_name_key(title)
+    return bool(key) and key in view.full_names
+
+
+async def cusip_symbols(engine: AsyncEngine) -> dict[str, str]:
+    """CUSIP -> today's symbol of the security: the company the newest filing
+    reporting a ticker for it names on its day.
+
+    A CUSIP names one security for life; only reuse after a delisting could
+    mislead, and then towards "held", which a veto treats as no exclusion. Only
+    a real one (``etf_holdings.CUSIP``): both ETFs' filings since 2022 write "N/A"
+    for some foreign-registered names, and that placeholder would give every such
+    line without a ticker one arbitrary ticker of the others.
+    """
+    history = ticker_history()
     async with engine.connect() as conn:
-        # CUSIP -> today's symbol of the security: the company the newest
-        # filing reporting a ticker for it names on its day (a CUSIP names one
-        # security for life; only reuse after a delisting could mislead, and
-        # then towards "held", which a veto treats as no exclusion). Only a
-        # real CUSIP: both ETFs' filings since 2022 write "N/A" for some
-        # foreign-registered names, and that placeholder would give every
-        # such line without a ticker one arbitrary ticker of the others.
-        history = ticker_history()
-        known = {
-            r.cusip: symbol
-            for r in await conn.execute(
-                text(
-                    "SELECT DISTINCT ON (cusip) cusip, ticker, period_end FROM etf_holdings "
-                    "WHERE ticker IS NOT NULL AND cusip ~ '^[0-9A-Z]{9}$' "
-                    "ORDER BY cusip, filed DESC, period_end DESC, ticker"
-                )
-            )
-            if (symbol := history.owner(str(r.ticker).upper(), r.period_end, None)) is not None
-        }
         rows = await conn.execute(
             text(
-                "SELECT h.etf, h.filed, h.period_end, h.ticker, h.name, h.cusip "
+                "SELECT DISTINCT ON (cusip) cusip, ticker, period_end FROM etf_holdings "
+                "WHERE ticker IS NOT NULL AND cusip ~ :cusip "
+                "ORDER BY cusip, filed DESC, period_end DESC, ticker"
+            ),
+            {"cusip": CUSIP},
+        )
+        return {
+            r.cusip: symbol
+            for r in rows
+            if (symbol := history.owner(str(r.ticker).upper(), r.period_end, None)) is not None
+        }
+
+
+def view_of(
+    fund: str,
+    filed: date,
+    period_end: date | None,
+    holdings: Iterable[Holding],
+    cusips: Mapping[str, str],
+) -> IndexView:
+    """A fund's list as the screen reads it; ``cusips``: ``cusip_symbols``."""
+    tickers: set[str] = set()
+    recovered: set[str] = set()
+    names: set[str] = set()
+    full_names: set[str] = set()
+    for h in holdings:
+        if h.ticker:
+            tickers.add(h.ticker.upper())
+        elif found := cusips.get(h.cusip):
+            recovered.add(found)
+        if key := name_key(h.name):
+            names.add(key)
+            full_names.add(full_name_key(h.name))
+    return IndexView(
+        fund,
+        filed,
+        frozenset(tickers),
+        frozenset(names),
+        period_end,
+        frozenset(recovered),
+        frozenset(full_names),
+    )
+
+
+async def views_at(engine: AsyncEngine, as_of: date) -> list[IndexView]:
+    """Each ETF's newest holdings public on or before ``as_of`` and not older than MAX_AGE."""
+    cusips = await cusip_symbols(engine)
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT h.etf, h.filed, h.period_end, h.ticker, h.name, h.cusip, h.weight_pct "
                 "FROM etf_holdings h "
-                "JOIN (SELECT etf, max(filed) AS filed FROM etf_holdings "
-                "WHERE filed <= :d AND filed > :oldest GROUP BY etf) l "
+                "JOIN (SELECT DISTINCT ON (etf) etf, filed FROM etf_holdings "
+                "WHERE filed <= :d AND filed > :oldest GROUP BY etf, filed "
+                "ORDER BY etf, max(period_end) DESC, filed DESC) l "
                 "ON l.etf = h.etf AND l.filed = h.filed"
             ),
             {"d": as_of, "oldest": as_of - MAX_AGE},
         )
-        grouped: dict[tuple[str, date], tuple[set[str], set[str], set[str], set[date]]] = {}
+        lists: dict[tuple[str, date], dict[date, list[Holding]]] = {}
         for r in rows:
-            tickers, recovered, names, periods = grouped.setdefault(
-                (r.etf, r.filed), (set(), set(), set(), set())
+            lists.setdefault((r.etf, r.filed), {}).setdefault(r.period_end, []).append(
+                Holding(r.ticker, str(r.name), str(r.cusip), float(r.weight_pct))
             )
-            if r.ticker:
-                tickers.add(str(r.ticker).upper())
-            elif found := known.get(r.cusip):
-                recovered.add(found)
-            if key := name_key(str(r.name)):
-                names.add(key)
-            periods.add(r.period_end)
-    # One filing reports one period (true of every stored filing on 2026-10-11).
-    # One that reports several cannot say which period a holding is of, so it
-    # counts no old ticker rather than date every holding by the latest (IAC
-    # would then count for PPLI in holdings of before 2020-07-01).
-    return [
-        IndexView(
-            etf,
-            filed,
-            frozenset(t),
-            frozenset(n),
-            next(iter(p)) if len(p) == 1 else None,
-            recovered=frozenset(c),
+    views = []
+    for (etf, filed), periods in sorted(lists.items()):
+        if filed in periods:  # a house's own list, whatever filing came out that day
+            periods = {filed: periods[filed]}
+        # One filing reports one period (true of every stored filing on 2026-10-11).
+        # One that reports several cannot say which period a holding is of, so it
+        # counts no old ticker rather than date every holding by the latest (IAC
+        # would then count for PPLI in holdings of before 2020-07-01).
+        period_end = next(iter(periods)) if len(periods) == 1 else None
+        views.append(
+            view_of(etf, filed, period_end, (h for x in periods.values() for h in x), cusips)
         )
-        for (etf, filed), (t, c, n, p) in sorted(grouped.items())
-    ]
+    return views
 
 
 class Peer(NamedTuple):
@@ -206,39 +297,79 @@ def apply_veto(
     titles: Mapping[str, str],
     views: Sequence[IndexView],
     peers: Mapping[str, Peer] | None = None,
+    *,
+    parents: Mapping[str, IndexView] | None = None,
+    abroad: Sequence[IndexView] = (),
+    foreign: Collection[str] = (),
+    as_of: date | None = None,
 ) -> list[ScreenResult]:
-    """Fail every pass an index excluded within its size range.
+    """Fail every pass an index could hold and left out; note what each fund says of each name.
 
     ``peers`` serve a re-screen of a few names: the date's other screened
     names, which size each index's range as the full run did. Without them
     a handful of names prices too few held ones (MIN_PRICED) and nothing is
-    vetoed. They are never vetoed themselves.
+    vetoed on size. They are never vetoed themselves.
+
+    ``parents``: fund -> the list it chooses from, where that is known: its
+    members are what the fund could hold, whatever their size. By ``as_of``, the
+    screen's day, a list may be too old to say who is not in it (``PARENT_AGE``;
+    any list is, without ``as_of``). ``abroad``: the halal funds of the world
+    outside the United States, and ``foreign`` the symbols that file as foreign
+    issuers: neither index could hold those companies.
     """
     out = list(results)
     peers = peers or {}
     caps = {s: p.market_cap for s, p in peers.items()}
     caps.update({r.symbol: r.metrics.get("market_cap") for r in results})
     titles = {**{s: p.title for s, p in peers.items()}, **titles}
+    funds = [
+        {
+            w.etf: HOLDS
+            for w in abroad
+            if held_abroad(w, r.symbol, titles.get(r.symbol, ""), foreign=r.symbol in foreign)
+        }
+        for r in results
+    ]
+    elsewhere = [
+        (bool(f) or r.symbol in foreign)
+        and not any(held(p, r.symbol, titles.get(r.symbol, "")) for p in (parents or {}).values())
+        for r, f in zip(results, funds, strict=True)
+    ]
     for view in views:
-        priced = [c for s, c in caps.items() if c and held(view, s, titles.get(s, ""))]
-        if len(priced) < MIN_PRICED:
-            continue
-        floor = float(np.percentile(priced, SIZE_PERCENTILE))
+        parent = (parents or {}).get(view.etf)
+        current = parent is not None and _current(parent, as_of)
+        floor = None
+        if not current:
+            priced = [c for s, c in caps.items() if c and held(view, s, titles.get(s, ""))]
+            if len(priced) >= MIN_PRICED:
+                floor = float(np.percentile(priced, SIZE_PERCENTILE))
         for i, r in enumerate(out):
-            cap = caps.get(r.symbol)
-            if (
-                r.verdict != "halal"
-                or not cap
-                or cap < floor
-                or held(view, r.symbol, titles.get(r.symbol, ""))
-            ):
+            title, cap = titles.get(r.symbol, ""), caps.get(r.symbol)
+            if held(view, r.symbol, title):
+                funds[i][view.etf] = HOLDS
                 continue
-            reason = (
-                f"excluded by {view.etf}'s Shariah index (holdings filed {view.filed}) "
-                f"although within its size range (market cap >= {floor / 1e9:.1f}B)"
-            )
-            out[i] = replace(r, verdict="not_halal", reasons=[*r.reasons, reason])
-    return out
+            why = None
+            if parent is not None and held(parent, r.symbol, title):
+                funds[i][view.etf] = LEAVES_OUT
+                why = f"although in the {PARENT_NAMES[view.etf]}"
+            elif current or elsewhere[i]:
+                funds[i][view.etf] = SILENT
+            else:
+                if floor is not None and cap and cap >= floor:
+                    why = f"although within its size range (market cap >= {floor / 1e9:.1f}B)"
+                if view.etf not in PARENT_NAMES:  # else a guess: its parent index can be known
+                    funds[i][view.etf] = SILENT if why is None else LEAVES_OUT
+            if why is not None and r.verdict == "halal":
+                reason = (
+                    f"excluded by {view.etf}'s Shariah index (holdings filed {view.filed}) {why}"
+                )
+                out[i] = replace(r, verdict="not_halal", reasons=[*r.reasons, reason])
+    return [replace(r, funds=f) for r, f in zip(out, funds, strict=True)]
+
+
+def _current(parent: IndexView, as_of: date | None) -> bool:
+    """Whether a parent index's list still says who is not in it."""
+    return as_of is not None and as_of - (parent.period_end or parent.filed) <= PARENT_AGE
 
 
 def require_board(
@@ -246,29 +377,68 @@ def require_board(
     sics: Mapping[str, int | None],
     titles: Mapping[str, str],
     views: Sequence[IndexView],
+    *,
+    ciks: Mapping[str, int | None] | None = None,
+    as_of: date | None = None,
 ) -> list[ScreenResult]:
     """A pass in a mixed-activity sector stands only if a Shariah index holds it.
 
     In those sectors (aaoifi.MIXED_ACTIVITY_SIC) impermissible revenue, such
     as a restaurant's alcohol, is not in SEC data, so the ratios cannot rule
     it out. An index Shariah board reviewed the company's revenue; without
-    its inclusion (by either ETF, at any size) the verdict is doubtful. With
-    no index holdings on file for the date, every such pass is doubtful.
+    its inclusion (by any fund of ``views``, or one ``apply_veto`` noted, at any
+    size) the verdict is doubtful. With no index holdings on file for the date,
+    every such pass is doubtful. A company named in ``exclusions.NEEDS_A_BOARD``
+    (``ciks``) is treated the same whatever its code, and so is one whose business
+    nobody has read (``businesses_read``), from the day the others were (``as_of``).
+
+    What the activity is stays on every result (``ScreenResult.activity``), whatever
+    failed it: it is often why a fund left the company out.
     """
 
     out = []
     for r in results:
-        activity = mixed_activity(sics.get(r.symbol))
+        cik = (ciks or {}).get(r.symbol)
+        activity = mixed_activity(sics.get(r.symbol), cik)
+        r = replace(r, activity=activity)
         title = titles.get(r.symbol, "")
-        if (
-            r.verdict == "halal"
-            and activity is not None
-            and not any(held(v, r.symbol, title) for v in views)
-        ):
-            reason = (
-                f"business activity unverified: {activity}; impermissible revenue is not "
-                "in SEC data and no Shariah index (SPUS, HLAL) holds the company"
-            )
+        board = HOLDS in r.funds.values() or any(held(v, r.symbol, title) for v in views)
+        if r.verdict == "halal" and not board:
+            if activity is None and as_of is not None and not businesses_read.known(cik, as_of):
+                activity = UNREAD
+            if activity is not None:
+                reason = (
+                    f"{UNVERIFIED}{activity}; impermissible revenue is not "
+                    "in SEC data and no Shariah index (SPUS, HLAL) holds the company"
+                )
+                r = replace(r, verdict="doubtful", reasons=[*r.reasons, reason])
+        out.append(r)
+    return out
+
+
+class Exclusion(NamedTuple):
+    """The last time a fund that could hold a company left it out."""
+
+    etf: str
+    as_of: date
+
+
+def recall(
+    results: Sequence[ScreenResult], exclusions: Mapping[str, Exclusion]
+) -> list[ScreenResult]:
+    """A pass no fund can speak of any more, and one left out when it could, is doubtful.
+
+    HLAL holds the large companies its board passes. One it left out does not
+    become acceptable by shrinking below its range: Pinterest sells advertising
+    at any size. ``exclusions``: symbol -> the last of them, for the companies no
+    fund has held since (``boards.last_exclusions``). A fund holding the company
+    again clears it.
+    """
+    out = []
+    for r in results:
+        known = HOLDS in r.funds.values() or LEAVES_OUT in r.funds.values()
+        if r.verdict == "halal" and not known and (no := exclusions.get(r.symbol)) is not None:
+            reason = f"{RECALLED}{no.etf}'s Shariah index left it out on {no.as_of}, {_SINCE}"
             r = replace(r, verdict="doubtful", reasons=[*r.reasons, reason])
         out.append(r)
     return out

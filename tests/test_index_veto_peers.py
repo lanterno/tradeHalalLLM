@@ -30,7 +30,8 @@ def test_peers_are_never_vetoed_and_their_names_count_as_holdings() -> None:
     peers["NAMED"] = Peer(45e9, "Held By Name Inc.")  # the 30th held name, by its SEC name
     peers["OUT"] = Peer(500e9, "")  # excluded, but not part of this run
     few = [ScreenResult("SMALL", "halal", [], {"market_cap": 1e9})]
-    assert apply_veto(few, {}, [SPUS], peers) == few
+    (small,) = apply_veto(few, {}, [SPUS], peers)
+    assert (small.symbol, small.verdict, small.reasons) == ("SMALL", "halal", [])
     big = [ScreenResult("BIG", "halal", [], {"market_cap": 300e9})]
     assert apply_veto(big, {}, [SPUS], peers)[0].verdict == "not_halal"
 

@@ -43,10 +43,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.compliance.aaoifi import ScreenResult, Verdict
+from halal_trader.compliance.boards import Boards, boards_at, last_exclusions
 from halal_trader.compliance.index_veto import (
+    RECALLED,
+    UNVERIFIED,
+    Exclusion,
     IndexView,
     apply_veto,
     held_as,
+    recall,
     require_board,
     views_at,
 )
@@ -57,13 +62,12 @@ from halal_trader.events.renames import ticker_history
 
 logger = logging.getLogger(__name__)
 
-# The reasons index_veto.apply_veto and require_board give a pass they fail,
-# and the part of the veto's that quotes the size floor.
+# The reason index_veto.apply_veto gives a pass it fails, and the part of it that
+# quotes the size floor.
 VETO: Final = re.compile(r"excluded by (\w+)'s Shariah index ")
-BOARD: Final = "business activity unverified: "
 FLOOR: Final = re.compile(r" although within its size range \(.*\)$")
 
-Outcome = tuple[str, tuple[str, ...]]  # verdict, reasons without the size floor
+Outcome = tuple[str, tuple[str, ...]]  # verdict, reasons without the size floor or a past date
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +79,7 @@ class Stored:
     reasons: list[str]
     market_cap: float | None
     sic: int | None
+    cik: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +110,7 @@ class Rescreened(NamedTuple):
 
 
 def outcome(verdict: str, reasons: Sequence[str]) -> Outcome:
-    return verdict, tuple(FLOOR.sub("", r) for r in reasons)
+    return verdict, tuple(RECALLED if r.startswith(RECALLED) else FLOOR.sub("", r) for r in reasons)
 
 
 def describe(o: Outcome) -> str:
@@ -114,19 +119,21 @@ def describe(o: Outcome) -> str:
     only = reasons[0] if len(reasons) == 1 else ""
     if m := VETO.match(only):
         return f"{verdict} ({m.group(1)})"
-    if only.startswith(BOARD):
+    if only.startswith(UNVERIFIED):
         return f"{verdict} (board)"
+    if only.startswith(RECALLED):
+        return f"{verdict} (once excluded)"
     return verdict
 
 
 def pre_veto(row: Stored) -> ScreenResult:
-    """The row as the screen had it before the veto and the board rule: a pass
-    for a row that failed on one of them alone (a pass carries no reasons)."""
+    """The row as the screen had it before the funds' word was taken: a pass for a
+    row that failed on one of those rules alone (a pass carries no reasons)."""
     only = row.reasons[0] if len(row.reasons) == 1 else ""
     passed = (
         row.verdict == "halal"
         or (row.verdict == "not_halal" and VETO.match(only) is not None)
-        or (row.verdict == "doubtful" and only.startswith(BOARD))
+        or (row.verdict == "doubtful" and only.startswith((UNVERIFIED, RECALLED)))
     )
     metrics = {"market_cap": row.market_cap}
     if passed:
@@ -135,11 +142,29 @@ def pre_veto(row: Stored) -> ScreenResult:
 
 
 def replay(
-    rows: Sequence[Stored], titles: Mapping[str, str], views: Sequence[IndexView]
+    rows: Sequence[Stored],
+    titles: Mapping[str, str],
+    boards: Boards,
+    exclusions: Mapping[str, Exclusion] | None = None,
 ) -> dict[str, Outcome]:
-    """symbol -> outcome after the veto and the board rule, as run_screen applies them."""
-    results = apply_veto([pre_veto(r) for r in rows], titles, views)
-    results = require_board(results, {r.symbol: r.sic for r in rows}, titles, views)
+    """symbol -> outcome after the funds' word is taken, as ``runner.assess`` takes it;
+    ``exclusions``: ``boards.last_exclusions`` for the day."""
+    results = apply_veto(
+        [pre_veto(r) for r in rows],
+        titles,
+        boards.funds,
+        parents=boards.parents,
+        abroad=boards.abroad,
+        as_of=boards.as_of,
+    )
+    results = require_board(
+        recall(results, exclusions or {}),
+        {r.symbol: r.sic for r in rows},
+        titles,
+        boards.funds,
+        ciks={r.symbol: r.cik for r in rows},
+        as_of=boards.as_of,
+    )
     return {r.symbol: outcome(r.verdict, r.reasons) for r in results}
 
 
@@ -153,7 +178,7 @@ async def stored_rows(engine: AsyncEngine, as_of: date) -> list[Stored]:
     async with engine.connect() as conn:
         rows = await conn.execute(
             text(
-                "SELECT symbol, verdict, reasons, metrics->>'market_cap' AS cap, "
+                "SELECT symbol, verdict, reasons, cik, metrics->>'market_cap' AS cap, "
                 "metrics->>'sic' AS sic FROM halal_screen_current WHERE as_of = :d "
                 "ORDER BY symbol"
             ),
@@ -169,6 +194,7 @@ async def stored_rows(engine: AsyncEngine, as_of: date) -> list[Stored]:
                     [str(x) for x in r.reasons or []],
                     to_float(r.cap),
                     int(sic) if sic is not None else None,
+                    r.cik,
                 )
             )
         return out
@@ -187,14 +213,19 @@ def _titles(companies: Mapping[str, Company], rows: Sequence[Stored]) -> dict[st
 
 
 def changes(
-    as_of: date, rows: Sequence[Stored], titles: Mapping[str, str], views: Sequence[IndexView]
+    as_of: date,
+    rows: Sequence[Stored],
+    titles: Mapping[str, str],
+    boards: Boards,
+    exclusions: Mapping[str, Exclusion] | None = None,
 ) -> list[Affected]:
     """The rows of one screen date whose outcome the old-ticker match changes."""
-    renamed = {v.etf: renamed_holdings(v) for v in views}
+    renamed = {v.etf: renamed_holdings(v) for v in boards.funds}
     if not any(renamed.values()):
         return []
-    new = replay(rows, titles, views)
-    old = replay(rows, titles, [replace(v, period_end=None) for v in views])
+    new = replay(rows, titles, boards, exclusions)
+    undated = tuple(replace(v, period_end=None) for v in boards.funds)
+    old = replay(rows, titles, replace(boards, funds=undated), exclusions)
     out = []
     for r in rows:
         on_file = outcome(r.verdict, r.reasons)
@@ -202,7 +233,7 @@ def changes(
             continue
         holders = [
             f"{v.etf} holds it as {renamed[v.etf][r.symbol]} (holdings of {v.period_end})"
-            for v in views
+            for v in boards.funds
             if r.symbol in renamed[v.etf]
         ]
         why = "; ".join(holders) or "a renamed company moved an index's size range"
@@ -210,20 +241,24 @@ def changes(
     return out
 
 
-async def _affected(engine: AsyncEngine, companies: Mapping[str, Company]) -> list[Affected]:
+async def _affected(
+    sec: SecClient, engine: AsyncEngine, companies: Mapping[str, Company]
+) -> list[Affected]:
     out: list[Affected] = []
     for as_of in await _dates(engine):
-        views = await views_at(engine, as_of)
-        if not any(renamed_holdings(v) for v in views):
+        if not any(renamed_holdings(v) for v in await views_at(engine, as_of)):
             continue
         rows = await stored_rows(engine, as_of)
-        out.extend(changes(as_of, rows, _titles(companies, rows), views))
+        boards = await boards_at(sec, engine, as_of)
+        ciks = {r.symbol: r.cik for r in rows if r.cik is not None}
+        no = await last_exclusions(engine, as_of, ciks)
+        out.extend(changes(as_of, rows, _titles(companies, rows), boards, no))
     return out
 
 
 async def affected(sec: SecClient, engine: AsyncEngine) -> list[Affected]:
     """The stored rows whose outcome the old-ticker match changes, by date and symbol."""
-    return await _affected(engine, await company_map(sec, engine))
+    return await _affected(sec, engine, await company_map(sec, engine))
 
 
 async def rescreen_renamed(
@@ -231,7 +266,7 @@ async def rescreen_renamed(
 ) -> list[Rescreened]:
     """Re-screen every affected row; returns each with its new outcome (None on a dry run)."""
     companies = await company_map(sec, engine)
-    todo = await _affected(engine, companies)
+    todo = await _affected(sec, engine, companies)
     if dry_run:
         return [Rescreened(a, None) for a in todo]
     by_date: dict[date, list[Affected]] = defaultdict(list)

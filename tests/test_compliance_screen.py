@@ -152,6 +152,9 @@ class FakeSec:
     async def foreign_filer(self, cik: int) -> bool:
         return False
 
+    async def text(self, url: str) -> str | None:
+        return None  # no fund's filing
+
     async def frame(self, taxonomy: str, concept: str, unit: str, period: str) -> dict[int, Fact]:
         end = date(2026, 6, 30)
         if concept == "EntityCommonStockSharesOutstanding":
@@ -392,10 +395,9 @@ async def test_screen_history_screens_each_quarters_universe_once(engine: AsyncE
             await conn.execute(
                 text(
                     "INSERT INTO daily_bars (symbol, day, adjustment, open, high, low, close, "
-                    "volume, fetched_at) VALUES (:s, '2025-12-30', 'raw', 100, 100, 100, 100, "
-                    "1, now())"
+                    "volume, fetched_at) VALUES (:s, :d, 'raw', 100, 100, 100, 100, 1, now())"
                 ),
-                {"s": sym},
+                [{"s": sym, "d": d} for d in (date(2025, 12, 30), date(2026, 3, 30))],
             )
 
     first = await screen_history(
@@ -426,15 +428,19 @@ async def test_rescreen_redoes_rows_from_an_older_method_once(
             ),
             [{"s": s} for s in ("SOFT", "NODEBT")],
         )
-    as_of = date(2026, 7, 1)
-    await run_screen(FakeSec(), engine, ["SOFT", "NODEBT"], as_of)  # type: ignore[arg-type]
+    as_of, newest = date(2026, 7, 1), date(2026, 7, 8)
+    for day in (as_of, newest):
+        await run_screen(FakeSec(), engine, ["SOFT", "NODEBT"], day)  # type: ignore[arg-type]
     async with engine.begin() as conn:  # as if screened by an older method
         await conn.execute(text("UPDATE halal_screen_results SET method = 'aaoifi-sec-v3'"))
 
+    # The newest is the evening run's to make again, on the funds' lists of the day.
     assert await rescreen_stale(Foreign(), engine) == {as_of: 2}  # type: ignore[arg-type]
     assert await rescreen_stale(Foreign(), engine) == {}  # type: ignore[arg-type]  # resumable
     async with engine.connect() as conn:
-        rows = await conn.execute(text("SELECT symbol, verdict FROM halal_screen_current"))
+        rows = await conn.execute(
+            text("SELECT symbol, verdict FROM halal_screen_current WHERE as_of = :d"), {"d": as_of}
+        )
         verdicts = {r.symbol: r.verdict for r in rows}
         kept = (
             await conn.execute(
@@ -442,7 +448,35 @@ async def test_rescreen_redoes_rows_from_an_older_method_once(
             )
         ).scalar()
     assert verdicts == {"SOFT": "halal", "NODEBT": "doubtful"}
-    assert kept == 2  # the older method's verdicts are still there, unchanged
+    assert kept == 4  # the older method's verdicts are still there, unchanged
+
+
+async def test_a_rescreen_goes_forward_in_time(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each date reads what the funds had refused before it: backwards, September's refusal
+    # was written down after December had been judged without it.
+    from halal_trader.compliance import history
+
+    days = [date(2026, 9, 30), date(2026, 6, 30), date(2026, 12, 18), date(2026, 3, 31)]
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO halal_screen_results (as_of, symbol, sic_description, verdict, "
+                "reasons, metrics, method, screened_at) VALUES (:a, 'SOFT', '', 'halal', '[]', "
+                "'{}', 'aaoifi-sec-v15', now())"
+            ),
+            [{"a": d} for d in days],
+        )
+    seen: list[date] = []
+
+    async def screened(sec: object, engine: object, symbols: object, as_of: date) -> list[object]:
+        seen.append(as_of)
+        return []
+
+    monkeypatch.setattr(history, "run_screen", screened)
+    await history.rescreen_stale(FakeSec(), engine)  # type: ignore[arg-type]
+    assert seen == sorted(days)[:-1]
 
 
 def test_a_mis_scaled_share_count_gives_way_to_the_smaller() -> None:

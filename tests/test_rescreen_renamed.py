@@ -12,7 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from halal_trader.cli import cli
-from halal_trader.compliance.index_veto import IndexView
+from halal_trader.compliance.boards import Boards
+from halal_trader.compliance.index_veto import Exclusion, IndexView
 from halal_trader.compliance.renamed import (
     Affected,
     Rescreened,
@@ -95,7 +96,7 @@ def _spus(*tickers: str, period_end: date = PERIOD) -> IndexView:
 
 def test_a_company_held_under_its_old_ticker_passes() -> None:
     rows = [*_held_rows(), _row("META", "not_halal", _veto("SPUS"), cap=543e9)]
-    (a,) = changes(AS_OF, rows, {"META": "Meta Platforms, Inc."}, [_spus("FB")])
+    (a,) = changes(AS_OF, rows, {"META": "Meta Platforms, Inc."}, Boards((_spus("FB"),)))
     assert (a.as_of, a.symbol, a.stored, a.replayed) == (
         AS_OF,
         "META",
@@ -109,7 +110,17 @@ def test_the_other_indexs_exclusion_replaces_the_one_that_held_it() -> None:
     # HLAL held Corpay as FLT; SPUS held neither ticker. The stored row says HLAL.
     hlal = IndexView("HLAL", date(2020, 7, 7), frozenset({*HELD, "FLT"}), frozenset(), PERIOD)
     rows = [*_held_rows(), _row("CPAY", "not_halal", _veto("HLAL"), cap=19.8e9)]
-    (a,) = changes(AS_OF, rows, {}, [hlal, _spus()])
+    (a,) = changes(
+        AS_OF,
+        rows,
+        {},
+        Boards(
+            (
+                hlal,
+                _spus(),
+            )
+        ),
+    )
     assert (a.symbol, a.stored, a.replayed) == ("CPAY", "not_halal (HLAL)", "not_halal (SPUS)")
 
 
@@ -125,24 +136,43 @@ def test_a_name_the_moved_size_range_crosses_is_affected() -> None:
     view = IndexView(
         "SPUS", date(2021, 7, 29), frozenset({*held, "FBHS"}), frozenset(), date(2021, 5, 31)
     )
-    (a,) = changes(date(2021, 9, 30), rows, {}, [view])
+    (a,) = changes(date(2021, 9, 30), rows, {}, Boards((view,)))
     assert (a.symbol, a.stored, a.replayed) == ("NEAR", "halal", "not_halal (SPUS)")
     assert a.why == "a renamed company moved an index's size range"
 
 
 def test_a_row_already_at_its_new_outcome_and_a_date_without_old_tickers_are_left() -> None:
     rows = [*_held_rows(), _row("META", "halal", cap=543e9)]
-    assert changes(AS_OF, rows, {}, [_spus("FB")]) == []
+    assert changes(AS_OF, rows, {}, Boards((_spus("FB"),))) == []
     vetoed = [*_held_rows(), _row("META", "not_halal", _veto("SPUS"), cap=543e9)]
-    assert changes(AS_OF, vetoed, {}, [_spus()]) == []
+    assert changes(AS_OF, vetoed, {}, Boards((_spus(),))) == []
     late = _spus("FB", period_end=date(2022, 8, 31))  # FB's days ended 2022-06-15
-    assert changes(AS_OF, vetoed, {}, [late]) == []
+    assert changes(AS_OF, vetoed, {}, Boards((late,))) == []
 
 
 def test_a_mixed_activity_pass_held_under_an_old_ticker_loses_its_doubt() -> None:
     rows = [*_held_rows(), _row("META", "doubtful", BOARD, cap=5e9, sic=5812)]
-    (a,) = changes(AS_OF, rows, {}, [_spus("FB")])
+    (a,) = changes(AS_OF, rows, {}, Boards((_spus("FB"),)))
     assert (a.stored, a.replayed) == ("doubtful (board)", "halal")
+
+
+def test_a_refusal_remembered_is_an_outcome_like_the_others() -> None:
+    # Replayed without it, NEAR came out a pass each time and was re-screened for ever.
+    since = "and no fund has held it since; it is now outside every fund's range"
+    recalled = f"once excluded: HLAL's Shariah index left it out on 2020-06-30, {since}"
+    held = {f"H{i}": (10 + i) * 1e9 for i in range(30)}
+    rows = [
+        *(_row(s, "halal", cap=c) for s, c in held.items()),
+        _row("FBIN", "halal", cap=30e9),  # held as FBHS, it lifts the floor over NEAR's 15.9B
+        _row("NEAR", "doubtful", recalled, cap=15.9e9),
+    ]
+    view = IndexView(
+        "SPUS", date(2021, 7, 29), frozenset({*held, "FBHS"}), frozenset(), date(2021, 5, 31)
+    )
+    day, no = date(2021, 9, 30), {"NEAR": Exclusion("HLAL", date(2019, 3, 31))}
+    (a,) = changes(day, rows, {}, Boards((view,)))
+    assert (a.symbol, a.replayed) == ("NEAR", "halal")
+    assert changes(day, rows, {}, Boards((view,)), no) == []
 
 
 # ── the re-screen ─────────────────────────────────────────────
@@ -165,6 +195,9 @@ class RenamedSec:
 
     async def foreign_filer(self, cik: int) -> bool:
         return False
+
+    async def text(self, url: str) -> str | None:
+        return None  # no fund's filing
 
     async def frame(self, taxonomy: str, concept: str, unit: str, period: str) -> dict[int, Fact]:
         instant = period.endswith("I")
