@@ -54,6 +54,11 @@ churn kills this bot.
 - **Entries can be aggressive**: react to fresh news + a *confirming* price move
   within seconds. The whipsaw guard on entries is the **price-confirmation
   requirement** (must be moving up, not news alone).
+- **News contributes to a decision; it does not gate one** (operator, 2026-12-23,
+  for the scheduled day-trader). From 2026-10-17 its prompt had made fresh company
+  news the only setup, and it bought nothing in its first five live sessions. A
+  setup may come from price alone, news alone or both. The measurements against
+  chasing stay in the prompt.
 - **Exits must be patient**: default trailing stops WIDE (≈2–3% activation,
   1.5–2% trail). Don't tighten on small profits — that exits winners early.
 - **Momentum positions are LLM-untouchable.** A position entered on a reactor

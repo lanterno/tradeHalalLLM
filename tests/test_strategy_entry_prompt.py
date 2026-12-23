@@ -31,7 +31,7 @@ def test_the_prompt_sets_no_entry_quota() -> None:
 
 def test_the_prompt_does_not_name_momentum_as_a_setup() -> None:
     assert "intraday momentum (>0.5%" not in PROMPT
-    assert "Being up today is not a reason to buy" in PROMPT
+    assert "Being up today is not by itself a reason to buy" in PROMPT
 
 
 def test_an_empty_plan_is_a_valid_answer() -> None:
@@ -39,5 +39,10 @@ def test_an_empty_plan_is_a_valid_answer() -> None:
     assert "Cash is a position" in PROMPT
 
 
-def test_the_entry_setup_is_a_catalyst_with_confirming_price() -> None:
-    assert "fresh catalyst with a confirming price move" in PROMPT
+def test_news_informs_a_trade_and_never_gates_one() -> None:
+    """From 17 October to 23 December 2026 the prompt made fresh news the only setup;
+    the operator had meant it as one input (2026-12-23)."""
+    assert "News is ONE input among the others" in PROMPT
+    assert "the absence of news NEVER rules out a buy or a sell" in PROMPT
+    assert "the setup this strategy is built on" not in PROMPT
+    assert "the catalyst is the reason" not in PROMPT
