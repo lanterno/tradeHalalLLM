@@ -85,6 +85,10 @@ churn kills this bot.
   lists two to five months old. The strict rule itself did not change: where the
   two funds differ, the "no" stands. It follows from it that a company no halal
   fund holds waits, `doubtful`, until somebody has read what it does.
+  On 2026-12-23 the operator had the money read right too (screen v17), and
+  bonds and deposits of any term counted in the 30% cash limit, on the average
+  market value of 36 months as before, though it fails companies both halal
+  funds hold and whose price has risen fast (Micron).
 - **LLM budget:** superseded on 2026-12-15 (see "LLM provider" below).
 - **News:** live news moves to Alpaca (Benzinga), the feed the research
   is backtested on; Finnhub stays as a fallback.
