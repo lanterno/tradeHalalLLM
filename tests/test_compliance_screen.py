@@ -118,6 +118,44 @@ def test_unreported_interest_income_is_estimated_from_cash_not_taken_as_zero() -
     assert screen(_f(interest_income=0.0)).metrics["impure_income_estimated"] == 0.0
 
 
+def test_bonds_count_whatever_their_term() -> None:
+    """AAOIFI 3/4/3: deposits "whether short-, medium- or long-term". Micron on
+    3 December 2026, in billions: $71.4 of cash and bonds due within a year, $47.7 of
+    bonds due later, against an average market value of 368.1."""
+    micron = dict(cash_and_securities=71_404.0, shares_outstanding=1_131.4, price=325.33)
+    assert screen(_f(**micron)).verdict == "halal"
+    r = screen(_f(**micron, long_term_securities=47_729.0))
+    assert r.verdict == "not_halal" and "cash and interest-bearing" in r.reasons[0]
+    assert r.metrics["cash_ratio"] == pytest.approx(0.324, abs=0.001)
+    # They earn interest as well: the estimate is made on all of it.
+    r = screen(_f(interest_income=None, long_term_securities=5_000.0))
+    assert r.metrics["impure_income_ratio"] == pytest.approx(0.025)
+    # Without a cash figure the ratio cannot be told, bonds or no bonds.
+    assert screen(_f(cash_and_securities=None, long_term_securities=1.0)).verdict == "doubtful"
+
+
+def test_the_estimate_gives_way_to_what_was_earned_at_least() -> None:
+    """Capri in the year to March 2026: $77M in interest left after the $45M it paid, on
+    $3,474M of sales. The estimate on the $125M it had in September said 0.2%."""
+    capri = dict(interest_income=None, cash_and_securities=125.0, revenue=3_474.0)
+    r = screen(_f(**capri))
+    assert r.metrics["impure_income_ratio"] == pytest.approx(0.0018, abs=1e-4)
+    r = screen(_f(**capri, interest_at_least=122.0))
+    assert r.metrics["impure_income_ratio"] == pytest.approx(0.0351, abs=1e-4)
+    assert r.metrics["impure_income_estimated"] == 1.0  # it may have been more
+    # The larger of the two stands.
+    r = screen(_f(interest_income=None, interest_at_least=10.0))
+    assert r.metrics["impure_income_ratio"] == pytest.approx(0.02)
+
+
+def test_the_estimate_is_made_on_the_years_cash_when_that_was_more() -> None:
+    """Varonis held twice as much in the year it is judged on as it does now."""
+    r = screen(_f(interest_income=None, held_in_year=60_000.0))
+    assert r.verdict == "not_halal" and r.metrics["impure_income_ratio"] == pytest.approx(0.06)
+    r = screen(_f(interest_income=None, held_in_year=1.0))
+    assert r.metrics["impure_income_ratio"] == pytest.approx(0.02)
+
+
 def test_a_foreign_issuer_never_passes_on_ratios_but_still_fails_on_them() -> None:
     clean = _f(foreign_filer=True)
     result = screen(clean)
@@ -151,6 +189,9 @@ class FakeSec:
 
     async def foreign_filer(self, cik: int) -> bool:
         return False
+
+    def filed(self, accn: str) -> date | None:
+        return None  # as for a filing older than the company's recent ones
 
     async def text(self, url: str) -> str | None:
         return None  # no fund's filing
@@ -197,6 +238,32 @@ async def test_a_run_screens_and_stores_point_in_time_verdicts(engine: AsyncEngi
         ).all()
     assert [r[0] for r in rows] == ["BANK", "NODEBT", "SOFT", "ZZZZ"]
     assert float({r[0]: r[2] for r in rows}["SOFT"]) == pytest.approx(0.05)
+
+
+async def test_a_years_interest_is_estimated_on_that_years_balance_sheets(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO daily_bars (symbol, day, adjustment, open, high, low, close, "
+                "volume, fetched_at) VALUES ('SOFT', '2026-12-17', 'raw', 100, 100, 100, 100, "
+                "1, now())"
+            )
+        )
+
+    class Spent(FakeSec):
+        """$8,000 at the end of 2025, of its $10,000 of sales that year; $1,000 left."""
+
+        async def frame(
+            self, taxonomy: str, concept: str, unit: str, period: str
+        ) -> dict[int, Fact]:
+            if concept == "CashAndCashEquivalentsAtCarryingValue" and period == "CY2025Q4I":
+                return {1: Fact(8_000.0, date(2025, 12, 31), "k")}
+            return await super().frame(taxonomy, concept, unit, period)
+
+    (r,) = await run_screen(Spent(), engine, ["SOFT"], date(2026, 12, 18))  # type: ignore[arg-type]
+    assert r.metrics["impure_income_ratio"] == pytest.approx(0.04)  # 5% of 8,000, not of 1,000
 
 
 async def test_a_run_uses_the_36_month_average_when_there_is_a_year_of_history(
@@ -489,13 +556,19 @@ def test_a_mis_scaled_share_count_gives_way_to_the_smaller() -> None:
     assert share_count(None, None) is None
 
 
-async def test_a_fiscal_year_that_ended_this_summer_is_read_once_its_report_is_due() -> None:
+async def test_a_fiscal_year_that_ended_this_summer_is_read_once_its_report_is_in() -> None:
     """Micron's year ends in early September; its sales had tripled while the screen
     still divided its interest by last year's."""
     ended = date(2026, 9, 3)
     asked: list[str] = []
 
     class Sec:
+        def __init__(self, filed: date | None) -> None:
+            self.on = filed
+
+        def filed(self, accn: str) -> date | None:
+            return self.on if accn == "c" else None
+
         async def frame(self, taxonomy: str, concept: str, unit: str, period: str):  # type: ignore[no-untyped-def]
             asked.append(period)
             return {
@@ -503,9 +576,13 @@ async def test_a_fiscal_year_that_ended_this_summer_is_read_once_its_report_is_d
                 "CY2025": {1: Fact(37.0, date(2025, 8, 28), "b"), 2: Fact(5.0, ended, "b")},
             }.get(period, {})
 
-    async def revenue(as_of: date) -> float | None:
-        return _newest(await _annual(Sec(), "Revenues", as_of), 1)  # type: ignore[arg-type]
+    async def revenue(as_of: date, filed: date | None = None) -> float | None:
+        return _newest(await _annual(Sec(filed), "Revenues", as_of), 1)  # type: ignore[arg-type]
 
-    assert await revenue(date(2026, 12, 1)) == 37.0  # 89 days on: not due, so not assumed
+    # The day it was filed is known: it counts from then on.
+    assert await revenue(date(2026, 10, 8), filed=date(2026, 10, 9)) == 37.0
+    assert await revenue(date(2026, 10, 9), filed=date(2026, 10, 9)) == 133.0
+    # Not known (a screen of a day long past): from the day it was due.
+    assert await revenue(date(2026, 12, 1)) == 37.0  # 89 days on
     assert await revenue(date(2026, 12, 2)) == 133.0
     assert asked[:3] == ["CY2026", "CY2025", "CY2024"]

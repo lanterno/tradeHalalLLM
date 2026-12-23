@@ -94,11 +94,24 @@ def test_every_entry_names_its_company_and_reason_and_no_company_is_on_two_lists
     assert not set(NON_ALCOHOLIC_2080) & (set(DENIED) | set(NEEDS_A_BOARD))
 
 
+def _reports() -> str:
+    """Every page of docs/halal_reads/: a company is found there by its filer's number, in
+    the link to the report that was read."""
+    pages = sorted(Path(__file__).parents[1].joinpath("docs/halal_reads").glob("*.md"))
+    return "\n".join(page.read_text() for page in pages)
+
+
 def test_every_named_company_can_be_looked_up_in_what_was_read() -> None:
-    read = Path(__file__).parents[1].joinpath("docs/halal_reads/2026-12-22.md").read_text()
-    # The lists are long and a report's year passes: each is found by its filer's number.
+    read = _reports()
     missing = {name for cik, (name, _) in NEEDS_A_BOARD.items() if f"/data/{cik}/" not in read}
     assert not missing
+
+
+def test_no_company_counts_as_read_whose_report_nobody_opened() -> None:
+    """On 22 December 2026 the list held 299 companies that had only been looked at by
+    name and industry, and the operator was told their reports had been read."""
+    read = _reports()
+    assert not {name for cik, name in READ.items() if f"/data/{cik}/" not in read}
 
 
 def test_a_company_with_a_forbidden_part_is_named_whatever_its_code() -> None:

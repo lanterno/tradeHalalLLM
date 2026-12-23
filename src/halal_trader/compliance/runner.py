@@ -19,47 +19,57 @@ Concept choices (each a judgment call, recorded here):
     DebtLongtermAndShorttermCombinedAmount; DebtInstrumentCarryingAmount;
     NotesAndLoansPayable. Filers pick one family: CVX files only the
     IncludingCurrentMaturities total, and before v3 its $37B of debt read as
-    its $0.4B of short-term borrowings.
-  - **the sum of five kinds of borrowing**, each read as the largest of its
-    synonyms: notes (NotesPayable, SeniorNotes, SeniorLongTermNotes +
-    SeniorNotesCurrent, LongTermNotesPayable + NotesPayableCurrent,
-    UnsecuredDebt, UnsecuredLongTermDebt), secured debt (SecuredDebt,
-    SecuredLongTermDebt), credit lines (LineOfCredit, LongTermLineOfCredit +
-    LinesOfCreditCurrent), convertibles (ConvertibleDebt, its Noncurrent +
-    Current, ConvertibleNotesPayable, ConvertibleLongTermNotesPayable +
-    ConvertibleNotesPayableCurrent) and loans (LoansPayable, OtherLongTermDebt,
-    OtherBorrowings, OtherLoansPayable). REITs and homebuilders file their debt
-    only this way: KRC as SecuredDebt + UnsecuredDebt, BXP as SeniorNotes +
-    SecuredDebt, NNN as NotesPayable + LoansPayable. Before v11 none of these
-    were read, and 98 of 467 passes on 2026-10-05 read as debt-free.
+    its $0.4B of short-term borrowings. Convertible notes larger than that
+    total cannot be inside it and are added (Mirion: a $0.45B loan beside
+    $0.76B of convertibles).
+  - **the sum of six kinds of borrowing**, each read as the largest of its
+    synonyms (``DEBT_KINDS``): notes, secured debt, credit lines, convertibles,
+    subordinated debt and loans, a noncurrent tag added to its current one.
+    REITs and homebuilders file their debt only this way: KRC as SecuredDebt +
+    UnsecuredDebt, BXP as SeniorNotes + SecuredDebt, NNN as NotesPayable +
+    LoansPayable. Before v11 none of these were read, and 98 of 467 passes on
+    2026-10-05 read as debt-free.
   Synonyms within a kind are not added (MAA files the same notes as
   NotesPayable and UnsecuredDebt), kinds are, and the two readings are never
   added to each other. Where a filer tags one borrowing under two kinds the
   sum overstates (MAA's NotesPayable includes its $0.36B secured debt: +6%);
   the error is always upward, which the strict option accepts.
-  ShortTermBorrowings, CommercialPaper and FinanceLeaseLiability are added
-  on top, as before. Operating leases are excluded (not borrowing).
+  ShortTermBorrowings, CommercialPaper, WarehouseAgreementBorrowings and
+  FinanceLeaseLiability are added on top; where that last is filed only in
+  parts, the parts, unless the total holds them. Operating leases are
+  excluded (not borrowing).
   A company that tags none of it reads as debt-free, and is then held to its
   interest expense (InterestExpense, InterestExpenseNonoperating,
   InterestExpenseDebt, InterestPaidNet; the largest): debt implied at 6%
   over the limit, with the tags explaining under half, is doubtful
   (aaoifi.IMPLIED_RATE). AES files ~$20B of debt under its own elements.
+  Borrowing that no tag carries at all (a car dealer's loans on its stock of
+  cars, royalties sold for cash) is added from the company's report where it
+  matters (compliance/untagged_debt.py).
 * cash and interest-bearing securities = CashAndCashEquivalentsAtCarryingValue
   (else CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents, which
-  is larger, so strict, else Cash) plus the largest of ShortTermInvestments,
-  MarketableSecuritiesCurrent and AvailableForSaleSecuritiesDebtSecuritiesCurrent
+  is larger, so strict, else Cash) plus the largest of ``_SECURITIES``
   (companies often tag the same holding under more than one, so they are not
-  summed).
-* interest income = InvestmentIncomeInterest, else InterestIncomeOther, else
-  InvestmentIncomeInterestAndDividend; plus lending income, the largest of
-  InterestAndDividendIncomeOperating, InterestAndFeeIncomeLoansAndLeases (and
-  its Commercial, Consumer and RealEstate parts), InterestIncomeOperating,
-  InterestIncomeSecuritiesMortgageBacked and FinancialServicesRevenue: 82%
-  of STWD's revenue is InterestAndFeeIncomeLoansCommercial, which v10 did not
-  read. Revenue = Revenues, else RevenueFromContractWithCustomerExcluding-
-  AssessedTax, else the Including variant, else SalesRevenueNet. All from the
-  latest fiscal year that has them, this calendar year's included once its
-  report is due (``_annual``).
+  summed), plus what falls due after a year (``long_term``): bonds and
+  deposits count whatever their term (AAOIFI 3/4/3). Until v17 only the first
+  two were read: Micron's $48B of long-term bonds, two fifths of what it
+  holds, were not.
+* interest income (``interest_of``), of the same fiscal year as the revenue =
+  InvestmentIncomeInterest, else InterestIncomeOther, else
+  InvestmentIncomeInterestAndDividend, else the largest of the names it is
+  filed under when it is filed under none of these (``_INTEREST_WIDER``).
+  Where that is far below what the cash and bonds of the year would earn, or
+  only a line net of interest paid is filed, it is the least it can have been,
+  and the estimate (aaoifi.py) stands when larger. Plus lending income, the
+  largest of InterestAndDividendIncomeOperating, InterestAndFeeIncomeLoans-
+  AndLeases (and its Commercial, Consumer and RealEstate parts), Interest-
+  IncomeOperating, InterestIncomeSecuritiesMortgageBacked and Financial-
+  ServicesRevenue: 82% of STWD's revenue is InterestAndFeeIncomeLoans-
+  Commercial, which v10 did not read. Revenue = Revenues, else Revenue-
+  FromContractWithCustomerExcludingAssessedTax, else the Including variant,
+  else SalesRevenueNet, the first of them that has the latest fiscal year. A
+  year or a quarter that ended just now counts from the day its report is
+  filed (``_annual``, ``_instant``).
 * loans held = the largest of MortgageLoansOnRealEstate, LoansAndLeases-
   ReceivableNetReportedAmount, FinancingReceivableExcludingAccruedInterest-
   AfterAllowanceForCreditLoss and NotesReceivableNet, against Assets: a REIT
@@ -105,7 +115,7 @@ import json
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
@@ -114,6 +124,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.compliance.aaoifi import (
+    ESTIMATED_YIELD,
     IMPLAUSIBLE_RATIO,
     Fundamentals,
     ScreenResult,
@@ -122,6 +133,7 @@ from halal_trader.compliance.aaoifi import (
 from halal_trader.compliance.sec import Company, Fact, SecClient, SecUnavailable
 from halal_trader.compliance.securities import kind_of
 from halal_trader.compliance.successors import lineage
+from halal_trader.compliance.untagged_debt import untagged
 from halal_trader.core.num import to_float
 from halal_trader.data.store import BENCHMARKS, last_closes
 
@@ -172,7 +184,13 @@ MAX_FAILED_SHARE = 0.02
 #      own daily lists before their filings; no price for ten days is no price; a
 #      depositary or preferred share is not read as common stock; a statement's share
 #      count in millions gives way to the cover page's.
-METHOD = "aaoifi-sec-v16"
+# v17: bonds and deposits due after a year count as interest-bearing securities;
+#      interest income is read under eleven more names, and of the revenue's own year;
+#      a report counts from the day it is filed, not from the day it is due;
+#      borrowing no tag carries is added from the company's report; convertible notes
+#      larger than the filed total are added to it; subordinated debt, warehouse lines,
+#      finance leases filed in parts, and four more names of debt.
+METHOD = "aaoifi-sec-v17"
 # A last close this much older than the market's: it no longer trades under that name.
 MAX_PRICE_AGE = timedelta(days=10)
 # Companies stop trading each on their own day: of 1,499 on 2026-12-18 ten had, no two on
@@ -192,8 +210,8 @@ _DEBT_WITH_LEASES = "LongTermDebtAndCapitalLeaseObligations"
 _DEBT_WITH_LEASES_CURRENT = "LongTermDebtAndCapitalLeaseObligationsCurrent"
 _DEBT_CURRENT = "DebtCurrent"
 # Totals a filer may report instead of the families above.
+_DEBT_AND_LEASES = "DebtAndCapitalLeaseObligations"
 _DEBT_OTHER_TOTALS = (
-    "DebtAndCapitalLeaseObligations",
     "DebtLongtermAndShorttermCombinedAmount",
     "DebtInstrumentCarryingAmount",
     "NotesAndLoansPayable",
@@ -209,10 +227,10 @@ DEBT_KINDS: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
             ("SeniorLongTermNotes", "SeniorNotesCurrent"),
             ("LongTermNotesPayable", "NotesPayableCurrent"),
             ("UnsecuredDebt",),
-            ("UnsecuredLongTermDebt",),
+            ("UnsecuredLongTermDebt", "UnsecuredDebtCurrent"),
         ),
     ),
-    ("secured", (("SecuredDebt",), ("SecuredLongTermDebt",))),
+    ("secured", (("SecuredDebt",), ("SecuredLongTermDebt", "SecuredDebtCurrent"))),
     ("credit lines", (("LineOfCredit",), ("LongTermLineOfCredit", "LinesOfCreditCurrent"))),
     (
         "convertibles",
@@ -224,8 +242,22 @@ DEBT_KINDS: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
         ),
     ),
     (
+        "subordinated",
+        (
+            ("SubordinatedDebt",),
+            ("SubordinatedLongTermDebt", "SubordinatedDebtCurrent"),
+            ("JuniorSubordinatedDebentureOwedToUnconsolidatedSubsidiaryTrustNoncurrent",),
+        ),
+    ),
+    (
         "loans",
-        (("LoansPayable",), ("OtherLongTermDebt",), ("OtherBorrowings",), ("OtherLoansPayable",)),
+        (
+            ("LoansPayable",),
+            ("OtherLongTermDebt",),
+            ("OtherLongTermDebtNoncurrent", "OtherLongTermDebtCurrent"),
+            ("OtherBorrowings",),
+            ("OtherLoansPayable",),
+        ),
     ),
 )
 _DEBT_KIND_CONCEPTS = tuple(
@@ -233,7 +265,14 @@ _DEBT_KIND_CONCEPTS = tuple(
 )
 _CASH_WIDE = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
 _DILUTED_SHARES = "WeightedAverageNumberOfDilutedSharesOutstanding"
-_DEBT_EXTRA = ("ShortTermBorrowings", "CommercialPaper", "FinanceLeaseLiability")
+_LEASES = "FinanceLeaseLiability"
+_LEASE_PARTS = ("FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent")
+_DEBT_EXTRA = (
+    "ShortTermBorrowings",
+    "CommercialPaper",
+    "WarehouseAgreementBorrowings",  # JLL: lines that pay for loans it is about to sell
+    _LEASES,
+)
 _CASH = "CashAndCashEquivalentsAtCarryingValue"
 _CASH_PLAIN = "Cash"  # SLB tags its cash only as this
 _BALANCE_SHARES = "CommonStockSharesOutstanding"  # balance-sheet count, one class only
@@ -253,19 +292,45 @@ _SECURITIES = (
     "ShortTermInvestments",
     "MarketableSecuritiesCurrent",
     "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+    "DebtSecuritiesHeldToMaturityAmortizedCostAfterAllowanceForCreditLossCurrent",
 )
+# What falls due after a year, and every bond a company holds whatever its term.
+_SECURITIES_LONG = (
+    "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent",
+    "MarketableSecuritiesNoncurrent",
+    "DebtSecuritiesHeldToMaturityAmortizedCostAfterAllowanceForCreditLossNoncurrent",
+)
+_BONDS = "AvailableForSaleSecuritiesDebtSecurities"
+_BONDS_NEAR = ("AvailableForSaleSecuritiesDebtSecuritiesCurrent", "MarketableSecuritiesCurrent")
+_INVESTMENTS = "Investments"
 _INTEREST = (
     "InvestmentIncomeInterest",
     "InterestIncomeOther",
     "InvestmentIncomeInterestAndDividend",
 )
+# The names interest income is filed under by those that use none of the above. Some
+# hold a little else (a gain on a bond, "and other"), which errs high.
+_INTEREST_WIDER = (
+    "InvestmentIncomeNet",
+    "InvestmentIncomeNonoperating",
+    "InterestAndOtherIncome",
+    "InterestIncomeDepositsWithFinancialInstitutions",
+    "InterestIncomeInterestEarningAsset",
+    "InterestIncomeDomesticDeposits",
+    "InterestIncomeDebtSecuritiesOperating",
+    "InterestIncomeDebtSecuritiesAvailableForSaleOperating",
+)
+# A lender's interest, and also the name some file the interest on their own cash under.
+_INTEREST_OPERATING = "InterestIncomeOperating"
+# Interest earned less interest paid.
+_INTEREST_NET = ("InterestIncomeExpenseNonoperatingNet", "InterestIncomeExpenseNet")
 _LENDER_INCOME = (
     "InterestAndDividendIncomeOperating",
     "InterestAndFeeIncomeLoansAndLeases",
     "InterestAndFeeIncomeLoansCommercial",
     "InterestAndFeeIncomeLoansConsumer",
     "InterestAndFeeIncomeLoansRealEstate",
-    "InterestIncomeOperating",
+    _INTEREST_OPERATING,
     "InterestIncomeSecuritiesMortgageBacked",
     "FinancialServicesRevenue",
 )
@@ -290,6 +355,7 @@ def method_rank(method: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+SAME_YEAR = timedelta(days=20)  # two dates this near are one fiscal year's end
 SHARE_CONFLICT = 3.0  # cover-page and diluted counts further apart than this: a units error
 MOST_VALUABLE = 10e12  # no listed company is worth this much (the largest: about half)
 
@@ -343,24 +409,139 @@ def debt_of(v: Callable[[str], float | None]) -> tuple[float | None, dict[str, f
     the larger reading wins and what each can overstate.
     """
     noncurrent = v(_DEBT_PARTS[0])
-    totals = _largest(
+    read = {
+        kind: _largest(*(_sum(*(v(c) for c in alt)) for alt in alternatives))
+        for kind, alternatives in DEBT_KINDS
+    }
+    bare = _largest(
         v(_DEBT_TOTAL),
         _sum(noncurrent, v(_DEBT_PARTS[1])),
-        v(_DEBT_WITH_LEASES_TOTAL),
-        _sum(v(_DEBT_WITH_LEASES), v(_DEBT_WITH_LEASES_CURRENT)),
-        _sum(noncurrent if noncurrent is not None else v(_DEBT_WITH_LEASES), v(_DEBT_CURRENT)),
+        _sum(noncurrent, v(_DEBT_CURRENT)) if noncurrent is not None else None,
         *(v(c) for c in _DEBT_OTHER_TOTALS),
     )
-    kinds = _sum(
-        *(
-            _largest(*(_sum(*(v(c) for c in alt)) for alt in alternatives))
-            for _, alternatives in DEBT_KINDS
-        )
+    leased = _largest(
+        v(_DEBT_WITH_LEASES_TOTAL),
+        _sum(v(_DEBT_WITH_LEASES), v(_DEBT_WITH_LEASES_CURRENT)),
+        _sum(v(_DEBT_WITH_LEASES), v(_DEBT_CURRENT)) if noncurrent is None else None,
+        v(_DEBT_AND_LEASES),
     )
+    convertibles = read["convertibles"]
+    if bare is not None and convertibles is not None and convertibles > bare:
+        bare += convertibles  # they stand on a line of their own
+    # Finance leases some file only as a current and a noncurrent part (Ovintiv): added
+    # to what does not hold them, beyond the one figure for both that is an extra below.
+    parts = max((_sum(*(v(c) for c in _LEASE_PARTS)) or 0.0) - (v(_LEASES) or 0.0), 0.0)
+    totals = _largest(bare + parts if bare is not None else None, leased)
+    kinds = _sum(*read.values())
+    if kinds is not None:
+        kinds += parts
     extras = _sum(*(v(e) for e in _DEBT_EXTRA))
     core = _largest(totals, kinds)
     debt = None if core is None and extras is None else (core or 0.0) + (extras or 0.0)
     return debt, {"debt_from_totals": totals, "debt_from_kinds": kinds, "debt_extras": extras}
+
+
+def long_term(v: Callable[[str], float | None]) -> float | None:
+    """Bonds and deposits due after a year (``v``: concept -> value); None when nothing
+    is filed.
+
+    Some file no such line but every bond they hold as one sum. What is due within a year
+    comes off it where it has a line of its own. Where it has none, the bonds are either
+    among the short-term investments (Bio-Rad) or beside them: larger than those, or
+    adding up with them to a total it files, they are beside, and count whole (Argan's
+    are Treasury notes, beside bank deposits). That errs high.
+
+    ``LongTermInvestments`` is not read: it holds stakes in other companies too (Bio-Rad's
+    $6B are Sartorius shares).
+    """
+    after = _largest(*(v(c) for c in _SECURITIES_LONG))
+    every = v(_BONDS)
+    if every is None:
+        return after
+    near = _largest(*(v(c) for c in _BONDS_NEAR))
+    if near is None:
+        short = v("ShortTermInvestments") or 0.0
+        total = v(_INVESTMENTS) or 0.0
+        beside = every > short or abs(total - short - every) <= 0.01 * total
+        near = 0.0 if beside else every
+    return _largest(after, max(every - near, 0.0))
+
+
+@dataclass(frozen=True, slots=True)
+class Held:
+    """What one balance sheet holds in cash, deposits and bonds; None: it does not say."""
+
+    cash: float | None
+    near: float  # bonds and deposits due within a year
+    after: float | None  # and later
+
+    @property
+    def soon(self) -> float | None:
+        return None if self.cash is None else self.cash + self.near
+
+    @property
+    def all(self) -> float | None:
+        return None if self.soon is None else self.soon + (self.after or 0.0)
+
+
+def held_of(v: Callable[[str], float | None]) -> Held:
+    cash = next((x for c in (_CASH, _CASH_WIDE, _CASH_PLAIN) if (x := v(c)) is not None), None)
+    return Held(cash, _largest(*(v(s) for s in _SECURITIES)) or 0.0, long_term(v))
+
+
+def _near(frames: list[dict[int, Fact]], cik: int, day: date) -> float | None:
+    """``cik``'s value on the balance sheet of ``day``, or of a few days off."""
+    facts = (frame.get(filer) for filer in lineage(cik) for frame in frames)
+    return next((f.val for f in facts if f and abs(f.end - day) <= SAME_YEAR), None)
+
+
+def _mean(values: Iterable[float | None]) -> float | None:
+    present = [x for x in values if x is not None]
+    return sum(present) / len(present) if present else None
+
+
+def interest_of(
+    exact: Sequence[Fact | None],
+    wider: Sequence[Fact | None],
+    net: Sequence[Fact | None],
+    *,
+    paid: float | None = None,
+    expected: float = 0.0,
+    year: date | None = None,
+) -> tuple[float | None, float | None]:
+    """(interest income, the least it can have been) of the fiscal year ending ``year``;
+    one of the two at most, neither when nothing of that year is filed.
+
+    A ``wider`` name may hold a part of it: ImmunityBio files what its bonds gain until
+    they are repaid apart from the rest. So one that explains under a third of what the
+    cash and bonds held in that year were ``expected`` to earn is only the least it can
+    have been.
+
+    ``net`` is what a company earned in interest less what it ``paid``: all it earned
+    where it paid none (SiTime, Onto), else the least. Some file the interest they paid
+    there, without its minus sign: a line no larger than the interest paid says nothing.
+    """
+
+    def of_year(facts: Sequence[Fact | None]) -> list[float]:
+        return [f.val for f in facts if f and (year is None or abs(f.end - year) <= SAME_YEAR)]
+
+    if named := of_year(exact):
+        return named[0], None
+    cost = max(paid or 0.0, 0.0)
+    left = max(of_year(net), default=0.0)
+    most = max(of_year(wider), default=0.0)
+    if most <= 0 and cost == 0:
+        most = left
+    if most > 0:
+        return (None, most) if most < expected / 3 else (most, None)
+    return None, (left + cost if left > cost else None)
+
+
+def _latest(facts: Sequence[Fact | None]) -> Fact | None:
+    """The first of ``facts`` that has the newest fiscal year among them."""
+    present = [f for f in facts if f is not None]
+    newest = max((f.end for f in present), default=None)
+    return next((f for f in present if newest and newest - f.end <= SAME_YEAR), None)
 
 
 def recent_quarter_instants(as_of: date, n: int = 5) -> list[str]:
@@ -394,20 +575,51 @@ def _newest(frames: list[dict[int, Fact]], cik: int) -> float | None:
     return fact.val if fact is not None else None
 
 
+def _on_file(sec: SecClient, fact: Fact, as_of: date, *, unknown: bool = False) -> bool:
+    """Whether the filing that carries ``fact`` was in by ``as_of``. ``unknown``: the answer
+    for a company whose submissions were not read, or a filing older than they go."""
+    filed = sec.filed(fact.accn)
+    return unknown if filed is None else filed <= as_of
+
+
 async def _instant(
-    sec: SecClient, concept: str, periods: list[str], *, dei: bool = False
+    sec: SecClient,
+    concept: str,
+    as_of: date,
+    *,
+    taxonomy: str = "us-gaap",
+    unit: str = "USD",
+    span: bool = False,
 ) -> list[dict[int, Fact]]:
-    taxonomy, unit = ("dei", "shares") if dei else ("us-gaap", "USD")
-    return [await sec.frame(taxonomy, concept, unit, p) for p in periods]
+    """A concept at each recent quarter's end, newest first (``span``: over the quarter),
+    without what was filed after ``as_of``. The quarter still running holds the ends of
+    some fiscal quarters (Micron's was 3 December): there a filing must be known to be in."""
+    running = f"CY{as_of.year}Q{(as_of.month - 1) // 3 + 1}I"
+    first, *closed = [
+        await sec.frame(taxonomy, concept, unit, p.removesuffix("I") if span else p)
+        for p in (running, *recent_quarter_instants(as_of))
+    ]
+    return [
+        {cik: f for cik, f in first.items() if _on_file(sec, f, as_of)},
+        *(
+            {cik: f for cik, f in frame.items() if _on_file(sec, f, as_of, unknown=True)}
+            for frame in closed
+        ),
+    ]
 
 
 async def _annual(sec: SecClient, concept: str, as_of: date) -> list[dict[int, Fact]]:
     """The fiscal years a screen of ``as_of`` may read. Many end inside the calendar
-    year (Micron's in early September): those count once their report is due."""
+    year (Micron's in early September): those count from the day their report is filed,
+    or, where that day is no longer known, once it was due."""
     due = as_of - ANNUAL_REPORT_DUE
     this_year = await sec.frame("us-gaap", concept, "USD", f"CY{as_of.year}")
     return [
-        {cik: fact for cik, fact in this_year.items() if fact.end <= due},
+        {
+            cik: fact
+            for cik, fact in this_year.items()
+            if fact.end <= due or _on_file(sec, fact, as_of)
+        },
         await sec.frame("us-gaap", concept, "USD", f"CY{as_of.year - 1}"),
         await sec.frame("us-gaap", concept, "USD", f"CY{as_of.year - 2}"),
     ]
@@ -606,9 +818,12 @@ async def gather(
     """Fundamentals for each symbol, (cik, SIC description) for the record, company
     names, and the intermediate figures worth keeping beside each verdict."""
     companies = await company_map(sec, engine)
-    periods = recent_quarter_instants(as_of)
+    # One frame first: where EDGAR is down this stops the run in half a minute, before
+    # it is asked for every company's record.
+    await sec.frame("us-gaap", _ASSETS, "USD", recent_quarter_instants(as_of)[0])
+    records = await _records(sec, companies, symbols)
     frames = {
-        c: await _instant(sec, c, periods)
+        c: await _instant(sec, c, as_of)
         for c in (
             _DEBT_TOTAL,
             *_DEBT_PARTS,
@@ -616,26 +831,38 @@ async def gather(
             _DEBT_WITH_LEASES,
             _DEBT_WITH_LEASES_CURRENT,
             _DEBT_CURRENT,
+            _DEBT_AND_LEASES,
             *_DEBT_OTHER_TOTALS,
             *_DEBT_KIND_CONCEPTS,
             *_DEBT_EXTRA,
+            *_LEASE_PARTS,
             _CASH,
             _CASH_WIDE,
             _CASH_PLAIN,
             *_SECURITIES,
+            *_SECURITIES_LONG,
+            _BONDS,
+            _INVESTMENTS,
             *_RECEIVABLES,
             *_LOANS_HELD,
             _ASSETS,
         )
     }
-    shares = await _instant(sec, "EntityCommonStockSharesOutstanding", periods, dei=True)
-    diluted = [
-        await sec.frame("us-gaap", _DILUTED_SHARES, "shares", p.removesuffix("I")) for p in periods
-    ]
-    balance_shares = [await sec.frame("us-gaap", _BALANCE_SHARES, "shares", p) for p in periods]
+    shares = await _instant(
+        sec, "EntityCommonStockSharesOutstanding", as_of, taxonomy="dei", unit="shares"
+    )
+    diluted = await _instant(sec, _DILUTED_SHARES, as_of, unit="shares", span=True)
+    balance_shares = await _instant(sec, _BALANCE_SHARES, as_of, unit="shares")
     annual = {
         c: await _annual(sec, c, as_of)
-        for c in (*_INTEREST, *_LENDER_INCOME, *_INTEREST_EXPENSE, *_REVENUE)
+        for c in (
+            *_INTEREST,
+            *_INTEREST_WIDER,
+            *_INTEREST_NET,
+            *_LENDER_INCOME,
+            *_INTEREST_EXPENSE,
+            *_REVENUE,
+        )
     }
     asked = [s.upper() for s in symbols]
     closes = await last_closes(engine, [*asked, *BENCHMARKS], on_or_before=as_of)
@@ -703,7 +930,6 @@ async def gather(
     meta: dict[str, tuple[int | None, str]] = {}
     titles: dict[str, str] = {}
     audit: Audit = {}
-    failed: list[str] = []
     for symbol in symbols:
         sym = symbol.upper()
         company = company_of(companies, sym)
@@ -726,36 +952,63 @@ async def gather(
             meta[sym] = (None, UNMAPPED)
             continue
         cik = company.cik
-        try:
-            sic, sic_desc = await sec.sic(cik)
-            foreign = await sec.foreign_filer(cik)
-        except SecUnavailable as exc:
-            # One company's submissions record is not worth the night's
-            # screen: without its industry code it is doubtful, never halal.
-            logger.warning("halal screen: %s: %s", sym, exc)
-            failed.append(sym)
-            sic, sic_desc, foreign = None, SUBMISSIONS_UNAVAILABLE, False
+        sic, sic_desc, foreign = records[sym]
         meta[sym] = (cik, sic_desc)
         titles[sym] = company.title
 
         def v(concept: str, cik: int = cik) -> float | None:
             return _newest(frames[concept], cik)
 
-        def yearly(concepts: Sequence[str], cik: int = cik) -> list[float | None]:
-            return [_newest(annual[c], cik) for c in concepts]
+        def years(concepts: Sequence[str], cik: int = cik) -> list[Fact | None]:
+            return [_newest_fact(annual[c], cik) for c in concepts]
 
-        cash = v(_CASH)
-        if cash is None:
-            cash = v(_CASH_WIDE)
-        if cash is None:
-            cash = v(_CASH_PLAIN)
-        securities = _largest(*(v(s) for s in _SECURITIES)) or 0.0
-        files_xbrl = cash is not None or _newest(shares, cik) is not None
+        def yearly(concepts: Sequence[str]) -> list[float | None]:
+            return [f.val if f is not None else None for f in years(concepts)]
+
+        def on(day: date, cik: int = cik) -> Callable[[str], float | None]:
+            return lambda concept: _near(frames[concept], cik, day)
+
+        holds = held_of(v)
+        files_xbrl = holds.cash is not None or _newest(shares, cik) is not None
         debt, readings = debt_of(v)
         if debt is None and files_xbrl:
             debt = 0.0  # tags no debt at all; interest expense is the check (aaoifi)
-        interest = next((x for x in yearly(_INTEREST) if x is not None), None)
-        revenue = next((x for x in yearly(_REVENUE) if x is not None), None)
+        old: tuple[str, ...] = ()
+        if (more := untagged(cik, as_of)) is not None:
+            debt = (debt or 0.0) + more.usd
+            if more.too_old(as_of):
+                old = (f"borrowing its filings do not tag (last read for {more.end})",)
+        sales = _latest(years(_REVENUE))
+        in_year = (
+            _mean(held_of(on(day)).all for day in (sales.end, sales.end - timedelta(days=365)))
+            if sales is not None
+            else None
+        )
+        paid = _largest(*yearly(_INTEREST_EXPENSE))
+        interest, at_least = interest_of(
+            years(_INTEREST),
+            years(_INTEREST_WIDER),
+            years(_INTEREST_NET),
+            paid=paid,
+            expected=ESTIMATED_YIELD * ((in_year if in_year is not None else holds.all) or 0.0),
+            year=sales.end if sales is not None else None,
+        )
+        lent = dict(zip(_LENDER_INCOME, years(_LENDER_INCOME), strict=True))
+        loans = _largest(*(v(c) for c in _LOANS_HELD))
+        if (
+            interest is None
+            and not loans
+            and {k for k, f in lent.items() if f} == {_INTEREST_OPERATING}
+        ):
+            # It lends nothing: this is what its own cash earned (Credo, Duolingo).
+            own, least = interest_of(
+                (),
+                (lent.pop(_INTEREST_OPERATING),),
+                (),
+                expected=ESTIMATED_YIELD * ((in_year if in_year is not None else holds.all) or 0.0),
+                year=sales.end if sales is not None else None,
+            )
+            interest, at_least = own, _largest(at_least, least)
         # Each share count on the basis of the price it multiplies (see the
         # module docstring): the cover page's from its own date, the
         # statements' from their filing date.
@@ -765,7 +1018,6 @@ async def gather(
             actions.splits.get(sym, []),
             priced[sym][0] if sym in priced else as_of,
         )
-        cash_and_securities = (cash + securities) if cash is not None else None
         receivables = _largest(*(v(c) for c in _RECEIVABLES))
         # The cover page's count, else the diluted average, else the balance
         # sheet's (HSY tags the cover page per share class, which frames
@@ -775,15 +1027,19 @@ async def gather(
             on_basis.count(shares, cover=True),
             on_basis.count(diluted),
             price=averages.get(sym) or prices.get(sym),
-            balance=_largest(debt, cash_and_securities, receivables),
+            balance=_largest(debt, holds.all, receivables),
         ) or on_basis.count(balance_shares)
-        issues = (*(on_basis.issues if share_total is None else ()), *unpriced.get(sym, ()))
+        issues = (*(on_basis.issues if share_total is None else ()), *unpriced.get(sym, ()), *old)
         cover_fact = _newest_fact(shares, cik)
         audit[sym] = {
             **readings,
-            "interest_expense": _largest(*yearly(_INTEREST_EXPENSE)),
-            "lender_income": _largest(*yearly(_LENDER_INCOME)),
-            "loans_receivable": _largest(*(v(c) for c in _LOANS_HELD)),
+            "debt_untagged": more.usd if more is not None else None,
+            "long_term_securities": holds.after,
+            "held_in_year": in_year,
+            "interest_at_least": at_least,
+            "interest_expense": paid,
+            "lender_income": _largest(*(f.val for f in lent.values() if f)),
+            "loans_receivable": loans,
             "total_assets": v(_ASSETS),
             "receivables": receivables,
             "shares_as_filed": cover_fact.val if cover_fact is not None else None,
@@ -795,9 +1051,9 @@ async def gather(
                 shares_outstanding=share_total,
                 price=prices.get(sym),
                 interest_bearing_debt=debt,
-                cash_and_securities=cash_and_securities,
+                cash_and_securities=holds.soon,
                 interest_income=interest,
-                revenue=revenue,
+                revenue=sales.val if sales is not None else None,
                 average_price=averages.get(sym),
                 foreign_filer=foreign or kind == "depositary",
                 receivables=receivables,
@@ -808,17 +1064,42 @@ async def gather(
                 total_assets=audit[sym]["total_assets"],
                 data_issues=issues,
                 kind=kind,
+                long_term_securities=holds.after,
+                held_in_year=in_year,
+                interest_at_least=at_least,
+                debt_with=more.what if more is not None else None,
             )
         )
-    mapped = sum(1 for cik, _ in meta.values() if cik is not None)
-    if len(failed) > max(MAX_FAILED_NAMES, MAX_FAILED_SHARE * mapped):
-        # EDGAR is down, not one record missing: a screen with this many
-        # doubtful names would empty the universe. Abort; the last one stands.
-        raise SecUnavailable(
-            f"submissions unavailable for {len(failed)} of {mapped} companies "
-            f"({', '.join(failed[:5])}, ...)"
-        )
     return out, meta, titles, audit
+
+
+async def _records(
+    sec: SecClient, companies: Mapping[str, Company], symbols: Sequence[str]
+) -> dict[str, tuple[int | None, str, bool]]:
+    """Symbol -> SIC code, its description, and whether it files as a foreigner, for each
+    that SEC knows. Read before the figures: with these records come the days its reports
+    were filed (``SecClient.filed``), which say what a screen of the day may read."""
+    out: dict[str, tuple[int | None, str, bool]] = {}
+    failed: list[str] = []
+    mapped = {s: c for s in (x.upper() for x in symbols) if (c := company_of(companies, s))}
+    for sym, company in mapped.items():
+        try:
+            out[sym] = (*await sec.sic(company.cik), await sec.foreign_filer(company.cik))
+        except SecUnavailable as exc:
+            # One company's submissions record is not worth the night's
+            # screen: without its industry code it is doubtful, never halal.
+            logger.warning("halal screen: %s: %s", sym, exc)
+            failed.append(sym)
+            out[sym] = (None, SUBMISSIONS_UNAVAILABLE, False)
+            if len(failed) > max(MAX_FAILED_NAMES, MAX_FAILED_SHARE * len(mapped)):
+                # EDGAR is down, not one record missing: a screen with this many
+                # doubtful names would empty the universe. Abort now (each record
+                # takes half a minute to fail); the last screen stands.
+                raise SecUnavailable(
+                    f"submissions unavailable for {len(failed)} of the first {len(out)} "
+                    f"companies ({', '.join(failed[:5])}, ...)"
+                ) from exc
+    return out
 
 
 async def stored_peers(

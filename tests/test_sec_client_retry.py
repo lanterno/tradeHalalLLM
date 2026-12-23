@@ -139,11 +139,13 @@ class FlakySubmissions:
 
     def __init__(self, n: int, down: set[int]) -> None:
         self.n, self.down = n, down
+        self.asked: list[int] = []
 
     async def companies(self) -> dict[str, Company]:
         return {f"C{c}": Company(c, f"C{c}", f"C{c}") for c in range(1, self.n + 1)}
 
     async def sic(self, cik: int) -> tuple[int | None, str]:
+        self.asked.append(cik)
         if cik in self.down:
             raise SecUnavailable("submissions: HTTP 503 after 5 tries")
         return 7372, "Prepackaged software"
@@ -217,3 +219,24 @@ async def test_edgar_down_for_many_companies_aborts_the_run_and_writes_nothing(
     async with engine.connect() as conn:
         n = (await conn.execute(text("SELECT count(*) FROM halal_screen_results"))).scalar()
     assert n == 0  # the last screen stays in force
+
+
+async def test_an_outage_is_noticed_without_asking_for_every_company(engine: AsyncEngine) -> None:
+    """Each record takes the client half a minute to give up on: asked for 1,360 of them
+    one after the other, the evening run would have hung for eleven hours."""
+    symbols = [f"C{c}" for c in range(1, 1_361)]
+    records = FlakySubmissions(1_360, down=set(range(1, 1_361)))
+    with pytest.raises(SecUnavailable, match="28 of the first 28"):
+        await run_screen(records, engine, symbols, date(2026, 10, 1))  # type: ignore[arg-type]
+    assert len(records.asked) == 28  # 2% of them
+
+    class Down(FlakySubmissions):
+        async def frame(
+            self, taxonomy: str, concept: str, unit: str, period: str
+        ) -> dict[int, Fact]:
+            raise SecUnavailable("frames: HTTP 503 after 5 tries")
+
+    everything = Down(1_360, down=set())
+    with pytest.raises(SecUnavailable, match="frames"):
+        await run_screen(everything, engine, symbols, date(2026, 10, 1))  # type: ignore[arg-type]
+    assert everything.asked == []

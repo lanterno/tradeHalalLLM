@@ -87,8 +87,9 @@ reason. Where a code files a forbidden business beside a permissible
 one, the company is named instead, from its own annual report
 (`compliance/exclusions.py`), or needs a halal fund's word (Section 6).
 Until screen v16 (22 December 2026) weapons were on this list and in no
-rule: Kratos and AeroVironment passed. What was read then, company by
-company, is in [`halal_reads/2026-12-22.md`](halal_reads/2026-12-22.md).
+rule: Kratos and AeroVironment passed. What was read, company by company,
+is in [`halal_reads/2026-12-22.md`](halal_reads/2026-12-22.md) and
+[`2026-12-23.md`](halal_reads/2026-12-23.md).
 
 ---
 
@@ -117,16 +118,19 @@ sweep on operating cash, a sliver of revenue from a non-core
 unrelated subsidiary) is tolerated *if* the operator commits to
 purifying the proportionate share of any capital gain (Section 5).
 
-### 2.3 Cash and receivables ≤ 33% of market cap
+### 2.3 Interest-bearing deposits and securities ≤ 30% of market cap
 
-A company whose balance sheet is dominated by cash + receivables
-(rather than productive assets) starts to look like a fund holding
-debt rather than a business — outside the spirit of equity
-investing. AAOIFI 21 caps the ratio.
+AAOIFI 21, clause 3/4/3: "the total amount of interest-taking deposits,
+whether short-, medium- or long-term, shall not exceed 30% of the market
+capitalization of total equity". S&P held its Shariah indices to 33%, on a
+36-month average market value, and moved to 30% on 21 September 2026
+(announced on 20 August). A company already in an S&P index may stand up
+to two points over for a while; the bot's screen has no such slack.
 
-The bot's strict screen makes it a hard limit, and a stricter one:
-cash and interest-bearing securities at most 30% of market cap, and
-accounts receivable separately at most 49% (Section 6).
+The screen counts cash, deposits and bonds of any term. Until screen v17
+(December 2026) it left out what falls due after a year.
+
+Accounts receivable are held separately to 49% (Section 6).
 
 ### 2.4 Implementation in the bot
 
@@ -280,13 +284,19 @@ differ, the stricter rule applies, and an index Shariah board's
 exclusion of a company is a veto (`compliance/index_veto.py`). In
 practice:
 
-- Cash is held to 30% of market cap (S&P) rather than AAOIFI's 33%,
-  and accounts receivable to 49% (S&P's fourth ratio).
+- Cash, deposits and bonds of any term are held to 30% of market cap
+  (AAOIFI 3/4/3, and S&P since September 2026), and accounts receivable
+  to 49% (S&P's fourth ratio while it had one).
 - Market cap is shares outstanding times the 36-month average
   month-end price where that history exists (S&P's method), so a
   name near a limit does not flip verdict with every price swing.
 - Interest income a company does not report is estimated (cash and
-  securities at 5%) rather than taken as zero.
+  securities at 5%) rather than taken as zero, and never below what it
+  does report of it.
+- Borrowing that stands only in the text of a report (a car dealer's loans
+  on its stock of cars, royalties sold for cash) is added by hand where it
+  is 5% of the company's market value or more
+  (`compliance/untagged_debt.py`).
 - A REIT whose assets are mostly loans fails as a lender.
 - Where a company commonly earns impermissible revenue that SEC data
   does not separate (a restaurant's alcohol, a grocer's, convenience

@@ -128,8 +128,13 @@ def test_what_an_industry_may_hide_is_said_for_each_industry() -> None:
             "Debt: 41.0% of its market value. The limit is 30%.",
         ),
         (
+            {"interest_bearing_debt": 62_000.0, "debt_with": "the loans on its stock of cars"},
+            "Debt: 62.0% of its market value, with the loans on its stock of cars. "
+            "The limit is 30%.",
+        ),
+        (
             {"cash_and_securities": 35_000.0},
-            "Cash and deposits: 35.0% of its market value. The limit is 30%.",
+            "Cash and bonds: 35.0% of its market value. The limit is 30%.",
         ),
         (
             {"receivables": 60_000.0},
@@ -167,6 +172,10 @@ def test_a_number_over_its_limit_is_given_with_the_limit(kw: dict[str, object], 
         ({"revenue": None}, "could not read a number"),
         ({"shares_outstanding": 0.5}, "counts its shares in a way"),
         ({"interest_expense": 5_000.0}, "more interest than the debt"),
+        (
+            {"data_issues": ("borrowing its filings do not tag (last read for 2026-09-30)",)},
+            "the sum we have is from 30 September 2026",
+        ),
         (
             {"data_issues": ("price (last traded on 2026-10-30)",), "sic": None},
             "no price for it since 30 October 2026",

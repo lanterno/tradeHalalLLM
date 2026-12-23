@@ -97,6 +97,9 @@ class GoneSec:
     async def foreign_filer(self, cik: int) -> bool:
         return False
 
+    def filed(self, accn: str) -> date | None:
+        return None  # as for a filing older than the company's recent ones
+
     async def text(self, url: str) -> str | None:
         return None  # no fund's filing
 

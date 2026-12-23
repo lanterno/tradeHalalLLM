@@ -465,6 +465,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "partly defence: test and measuring tools for aerospace, defence and government customers "
         "are together about 20% of sales",
     ),
+    59527: (
+        "LINCOLN ELECTRIC HOLDINGS INC",
+        "partly defence: beside welding gear it builds machines for the factories of aerospace "
+        "and defence firms; its report does not say how much of its sales",
+    ),
     2000178: (
         "Loar Holdings Inc.",
         "partly armies: defence is about 25% of sales, with parts for military aircraft and "
@@ -489,6 +494,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "Motorola Solutions, Inc.",
         "partly armies: radios and networks for armed forces; the whole American government, "
         "military and civil, is about 8% of sales",
+    ),
+    1003078: (
+        "MSC INDUSTRIAL DIRECT CO INC",
+        "partly armies: ordinary tools and supplies; public bodies, the American defence "
+        "department and military bases among them, are 9% of sales",
     ),
     89439: (
         "MUELLER INDUSTRIES INC",
@@ -628,6 +638,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "partly armies: navigation and test gear for armed forces, and optics for guidance "
         "systems; the military share is not given",
     ),
+    751978: (
+        "VICOR CORP",
+        "partly defence: power modules for defence electronics, radar among them; its report "
+        "does not say how much of its sales",
+    ),
     108312: (
         "Woodward, Inc.",
         "partly weapons: defence is 19.6% of sales, with parts for guided bombs, missiles, "
@@ -673,6 +688,10 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "Apple Inc.",
         "partly adverts: they are counted with app sales, music, television and other services, "
         "which together make 25.8% of revenue",
+    ),
+    1562088: (
+        "Duolingo, Inc.",
+        "partly adverts: those shown to people who learn without paying bring 7.7% of its revenue",
     ),
     1065088: (
         "EBAY INC",

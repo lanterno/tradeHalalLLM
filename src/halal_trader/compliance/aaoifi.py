@@ -15,9 +15,11 @@ Two screens, both must pass (AAOIFI Shariah Standard No. 21):
    price when that history exists (S&P's Shariah methodology, which SPUS
    follows: a spot price makes a 30-40% name flip verdict with every
    swing), else x the latest price:
-   * interest-bearing debt < 30% of market cap;
-   * cash + interest-bearing securities < 30% of market cap;
-   * interest (impermissible) income < 5% of revenue (when not reported,
+   * interest-bearing debt < 30% of market cap, long-term or short-term (3/4/2);
+   * cash + interest-bearing securities < 30% of market cap, "whether short-,
+     medium- or long-term" (3/4/3). S&P holds the companies of its Shariah
+     indices to the same two limits since 21 September 2026 (33% before);
+   * interest (impermissible) income < 5% of revenue (3/4/4; when not reported,
      estimated as cash and securities x 5%), lending income included: a
      mortgage REIT's loan interest, a captive finance arm's revenue;
    * accounts receivable < 49% of market cap (S&P's fourth ratio).
@@ -40,7 +42,7 @@ dividend purification.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal
 
 from halal_trader.compliance.exclusions import NON_ALCOHOLIC_2080, denied, needs_a_board
@@ -189,7 +191,7 @@ class Fundamentals:
     shares_outstanding: float | None
     price: float | None
     interest_bearing_debt: float | None
-    cash_and_securities: float | None
+    cash_and_securities: float | None  # with what falls due within a year
     interest_income: float | None
     revenue: float | None
     average_price: float | None = None  # 36-month mean month-end close
@@ -209,6 +211,14 @@ class Fundamentals:
     # Why an input could not be trusted; each makes the verdict doubtful.
     data_issues: tuple[str, ...] = ()
     kind: Kind = "common"  # compliance/securities.py
+    long_term_securities: float | None = None  # bonds and deposits due after a year
+    # Cash, deposits and bonds of any term, on average at the ends of the fiscal year the
+    # revenue is of (of the two, those on file).
+    held_in_year: float | None = None
+    # What its interest income came to at least, when only a net line is reported: the
+    # line itself and the interest it paid. The estimate gives way to it when larger.
+    interest_at_least: float | None = None
+    debt_with: str | None = None  # what of its debt no tag carries (untagged_debt.py)
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,11 +231,13 @@ class ScreenResult:
     funds: dict[str, str] = field(default_factory=dict)
     # What it may earn that its filings do not show (mixed_activity), whatever the verdict
     activity: str | None = None
+    debt_with: str | None = None  # what its debt includes that no tag carries
 
     def said(self) -> dict[str, Any]:
         """What stands beside the numbers in a stored verdict's metrics, and
         compliance/plain.py reads there."""
-        return {"funds": self.funds, "activity": self.activity}
+        beside = {"debt_with": self.debt_with} if self.debt_with else {}
+        return {"funds": self.funds, "activity": self.activity, **beside}
 
 
 def _ratio(num: float | None, den: float | None) -> float | None:
@@ -236,6 +248,10 @@ def _ratio(num: float | None, den: float | None) -> float | None:
 
 def screen(f: Fundamentals) -> ScreenResult:
     """Apply both screens to one company's fundamentals."""
+    return replace(_judge(f), debt_with=f.debt_with)
+
+
+def _judge(f: Fundamentals) -> ScreenResult:
     price = f.average_price if f.average_price is not None else f.price
     market_cap = (
         f.shares_outstanding * price
@@ -243,18 +259,27 @@ def screen(f: Fundamentals) -> ScreenResult:
         else None
     )
     debt_ratio = _ratio(f.interest_bearing_debt, market_cap)
-    cash_ratio = _ratio(f.cash_and_securities, market_cap)
+    held = (
+        f.cash_and_securities + (f.long_term_securities or 0.0)
+        if f.cash_and_securities is not None
+        else None
+    )
+    cash_ratio = _ratio(held, market_cap)
     receivables_ratio = _ratio(f.receivables or 0.0, market_cap)
     # Unreported interest income is not zero: Microsoft has not tagged it under
     # a standard concept since 2013, nor Apple since 2023 (they use their own
-    # elements, which frames do not carry). It is then estimated as the cash and
-    # interest-bearing securities times ESTIMATED_YIELD, so a missing figure can
-    # only make the test, and purification, stricter.
+    # elements, which frames do not carry). It is then estimated as ESTIMATED_YIELD on
+    # the cash and interest-bearing securities: today's, or those of the year in question
+    # when larger. Varonis earned 8% of its sales in interest in 2025, and on what it had
+    # left by September 2026 the estimate said 4.8%. A net line it does report is a floor
+    # under the estimate.
     estimated = f.interest_income is None
     impure = (
         f.interest_income
         if f.interest_income is not None
-        else (f.cash_and_securities or 0.0) * ESTIMATED_YIELD
+        else max(
+            max(held or 0.0, f.held_in_year or 0.0) * ESTIMATED_YIELD, f.interest_at_least or 0.0
+        )
     ) + max(f.lender_income or 0.0, 0.0)
     impure_ratio = _ratio(impure, f.revenue) if f.revenue else None
     implied_debt = (

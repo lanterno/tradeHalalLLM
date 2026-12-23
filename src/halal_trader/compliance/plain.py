@@ -124,7 +124,7 @@ _HIDDEN: Final[tuple[tuple[str, str], ...]] = (
 )
 _RATIOS: Final = {
     "debt_ratio": "Debt",
-    "cash_ratio": "Cash and deposits",
+    "cash_ratio": "Cash and bonds",
     "receivables_ratio": "Money owed to it",
     "impure_income_ratio": "Interest earned",
 }
@@ -239,6 +239,8 @@ def _over(metrics: Mapping[str, Any], funds: Mapping[str, str]) -> str | None:
     if much == f"{limit:.1%}":  # just over: at one decimal it would read as the limit itself
         much = f"{value:.2%}"
     of = f"its sales{guess}" if key == "impure_income_ratio" else "its market value"
+    if key == "debt_ratio" and (beside := metrics.get("debt_with")):
+        of += f", with {beside}"
     return f"{_RATIOS[key]}: {much} of {of}. The limit is {limit:.0%}.{funds_say}"
 
 
@@ -300,6 +302,11 @@ def _missing(said: str, *, alone: bool) -> str:
         return (
             f"It split off or paid out a large part of itself on {_day(m[1])}, and its share "
             "count does not match yet."
+        )
+    if m := re.search(r"filings do not tag \(last read for (\S+)\)", said):
+        return (
+            "Part of its debt stands only in the text of its reports, and the sum we have "
+            f"is from {_day(m[1])}."
         )
     if "interest expense implies" in said:
         return "It pays more interest than the debt we can see explains."
