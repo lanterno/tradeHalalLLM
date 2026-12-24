@@ -168,6 +168,10 @@ the stored adjusted closes.
 `/api/market/names` (`find/names.py`) is what the phone's search reads: every
 name on the newest screen, funds too, with one of six states (passes, unsettled,
 left out, fails, unknown, fund), its grade and a sentence saying why.
+`/api/market/closes` (`find/closes.py`) is the same names' newest closes, their
+year week by week, the splits since 2024 and around when each next reports. It is
+one answer for the whole screen, never for one name: whoever keeps a list of
+shares works on it where the list is, and this server is not told the list.
 
 The rule lab (`lab/`, `web/routes/lab.py`) keeps files, not tables, in the
 data folder (`lab/days`, `lab/rules`, `lab/results`), so it needs no migration

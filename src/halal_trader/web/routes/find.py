@@ -2,6 +2,8 @@
 
 GET  /api/market/names — every name on the newest screen, halal or not, with where it
      stands and why in plain words: what the phone's search reads.
+GET  /api/market/closes — every name's newest close, its last year week by week, the
+     splits since 2024 and around when each next reports: the whole screen in one answer.
 GET  /api/market/find — every halal stock with the figures the lenses read, what
      each lens holds, joined and left since the session before, and the stars.
 GET  /api/market/find/record — each lens's evenings and how they did.
@@ -10,7 +12,7 @@ POST /api/market/find/lens {id?, name, rules, sort, cloth} — save a lens of on
      own, new (201) or changed; answers it as the table lists it.
 POST /api/market/find/lens/{id}/remove — take one down.
 
-The table is made from the database alone and kept until the stars or lenses change,
+All but the splits come from the database. An answer is kept until the stars or lenses change,
 or five minutes. The writes are gated by the token like every other.
 """
 
@@ -36,7 +38,12 @@ FRESH_S: Final = 300
 def register(app: FastAPI) -> None:
     kept: dict[str, tuple[float, tuple[int, ...], dict[str, Any]]] = {}
     # a lock each: a record being worked out must not hold the table back
-    locks = {"names": asyncio.Lock(), "table": asyncio.Lock(), "record": asyncio.Lock()}
+    locks = {
+        "names": asyncio.Lock(),
+        "closes": asyncio.Lock(),
+        "table": asyncio.Lock(),
+        "record": asyncio.Lock(),
+    }
 
     def _shelf(ctx: DashboardContext) -> Any:
         from halal_trader.find.shelf import Shelf
@@ -69,6 +76,21 @@ def register(app: FastAPI) -> None:
         from halal_trader.market_hours import today_eastern
 
         return await _kept(ctx, "names", lambda _: names.build(ctx.engine, today=today_eastern()))
+
+    @app.get("/api/market/closes")
+    async def api_closes(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
+        from halal_trader.data.alpaca_market import AlpacaMarketData
+        from halal_trader.find import closes
+        from halal_trader.market_hours import today_eastern
+
+        async def make(_: Any) -> dict[str, Any]:
+            market = AlpacaMarketData.from_settings(ctx.settings)
+            try:
+                return await closes.build(ctx.engine, market, today=today_eastern())
+            finally:
+                await market.aclose()
+
+        return await _kept(ctx, "closes", make)
 
     @app.get("/api/market/find")
     async def api_find(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
