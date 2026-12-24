@@ -77,7 +77,9 @@ def test_format_snapshots_reads_the_live_shape():
     assert "N/A" not in out
     assert "last $329.17" in out
     assert "-1.21% vs prev close $333.21" in out
-    assert "bid $329.13 ask $329.19" in out
+    # one small exchange's quote and volume: never shown as the market's
+    for ours_alone in ("bid", "ask", "vol", "329.13"):
+        assert ours_alone not in out
 
 
 def test_format_snapshots_survives_a_data_envelope():
@@ -100,4 +102,20 @@ def test_format_bars_renders_the_last_five_dated_bars_from_the_live_shape():
     assert lines[0] == "  AAPL:"
     assert len(lines) == 6  # header + 5 bars, not the whole 60-day envelope
     assert lines[-1].startswith("    2026-10-01: O=330.00")
+    assert "V=" in lines[-1] and "so far" not in out
     assert "{" not in out  # no raw dict dump
+
+
+def test_the_bar_of_a_session_still_open_does_not_pass_for_a_quiet_day(monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr("halal_trader.trading.strategy.today_eastern", lambda: date(2026, 10, 1))
+    *_, before, last = _format_bars({"AAPL": _recorded("bars_AAPL.json")}).splitlines()
+    assert last.startswith("    2026-10-01: O=330.00") and last.endswith("(today so far)")
+    assert "V=" not in last and "V=" in before
+
+
+def test_the_prompt_says_what_the_model_cannot_see():
+    from halal_trader.trading.strategy import USER_PROMPT_TEMPLATE
+
+    assert "no bid, no ask and no running volume" in USER_PROMPT_TEMPLATE

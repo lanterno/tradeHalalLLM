@@ -12,6 +12,7 @@ from halal_trader.core.strategy import BaseStrategy
 from halal_trader.db.repos import LlmDecisionRepo
 from halal_trader.domain.models import Account, Position, TradingPlan
 from halal_trader.domain.ports import LLMBackend
+from halal_trader.market_hours import today_eastern
 from halal_trader.trading.executor import MIN_FRACTIONAL_BUY_USD
 
 logger = logging.getLogger(__name__)
@@ -151,10 +152,14 @@ Today's P&L: ${today_pnl:+,.2f} ({today_pnl_pct:+.2%})
 === HALAL-COMPLIANT STOCK UNIVERSE ===
 {halal_symbols}
 
-=== MARKET DATA (Snapshots) ===
+=== MARKET DATA (last trade, and the move since the previous close) ===
+You are shown no bid, no ask and no running volume for today: the only ones we \
+can get live come from one small exchange and say nothing about the market. So \
+never call a spread wide, a fill poor or a session thin: you cannot see it. Every \
+name here is a large, heavily traded US stock.
 {snapshots_text}
 
-=== RECENT PRICE BARS (5-day daily) ===
+=== RECENT PRICE BARS (5-day daily; V is the whole market's volume) ===
 {bars_text}
 
 === RECENT PERFORMANCE (rolling) ===
@@ -583,7 +588,12 @@ def _format_symbol_headroom(
 
 
 def _format_snapshots(snapshots: dict[str, Any]) -> str:
-    """One line per symbol: last price, move vs previous close, quote, volume.
+    """One line per symbol: last price and move vs previous close.
+
+    Not the quote, nor the day's volume. The live snapshot is IEX's alone: on
+    2026-12-23 it had AAPL at 342.53 bid, 359.63 ask, and 2 to 6% of the shares
+    that traded, beside daily bars that carry the whole market's. Ten of that
+    day's 26 cycles gave wide quotes as a reason, and nearly all a thin session.
 
     This used to read ``latest_trade.price``/``latest_quote.bid_price`` -- keys
     the live server never sends -- so every live cycle showed the model
@@ -599,8 +609,7 @@ def _format_snapshots(snapshots: dict[str, Any]) -> str:
         if snap is None:
             lines.append(f"  {sym}: no snapshot")
             continue
-        price, bid, ask = snap.last_trade, snap.bid, snap.ask
-        vol, prev_close = snap.daily_volume, snap.prev_close
+        price, prev_close = snap.last_trade, snap.prev_close
         if price is None:
             lines.append(f"  {sym}: no last price in snapshot")
             continue
@@ -609,14 +618,14 @@ def _format_snapshots(snapshots: dict[str, Any]) -> str:
             if prev_close
             else ""
         )
-        quote_txt = f" bid ${bid:.2f} ask ${ask:.2f}" if bid and ask else ""
-        vol_txt = f" day vol {vol:,.0f}" if vol is not None else ""
-        lines.append(f"  {sym}: last ${price:.2f}{move}{quote_txt}{vol_txt}")
+        lines.append(f"  {sym}: last ${price:.2f}{move}")
     return "\n".join(lines)
 
 
 def _format_bars(bars: dict[str, Any], *, last_n: int = 5) -> str:
-    """The last ``last_n`` daily bars per symbol, one compact line each.
+    """The last ``last_n`` daily bars per symbol, one compact line each. The bar of
+    a session still open says so and leaves its volume out: a part of a day beside
+    whole ones reads as a quiet day.
 
     This used to dump the raw 60-day response envelope (about 5k characters
     per symbol, up to 20 symbols a cycle) under a "5-day" header, because the
@@ -626,6 +635,7 @@ def _format_bars(bars: dict[str, Any], *, last_n: int = 5) -> str:
 
     if not bars:
         return "No bar data available."
+    today = today_eastern().isoformat()
     lines = []
     for sym, data in bars.items():
         rows = extract_bar_dicts(data)[-last_n:]
@@ -642,7 +652,8 @@ def _format_bars(bars: dict[str, Any], *, last_n: int = 5) -> str:
             v = to_float(bar.get("v", bar.get("volume")))
             if None in (o, h, low, c):
                 continue
-            lines.append(f"    {day}: O={o:.2f} H={h:.2f} L={low:.2f} C={c:.2f} V={(v or 0):,.0f}")
+            tail = " (today so far)" if day == today else f" V={(v or 0):,.0f}"
+            lines.append(f"    {day}: O={o:.2f} H={h:.2f} L={low:.2f} C={c:.2f}{tail}")
     return "\n".join(lines)
 
 

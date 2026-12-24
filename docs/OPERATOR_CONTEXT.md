@@ -59,6 +59,10 @@ churn kills this bot.
   news the only setup, and it bought nothing in its first five live sessions. A
   setup may come from price alone, news alone or both. The measurements against
   chasing stay in the prompt.
+- **The bot is shown no live quote and no running volume** (operator, 2026-12-24):
+  the free live feed is one small exchange (IEX), 2 to 6% of the shares traded, and
+  its gaps read as a thin market with wide spreads. The daily bars are the whole
+  market's. Bring them back only from a feed that covers the market.
 - **Exits must be patient**: default trailing stops WIDE (≈2–3% activation,
   1.5–2% trail). Don't tighten on small profits — that exits winners early.
 - **Momentum positions are LLM-untouchable.** A position entered on a reactor
