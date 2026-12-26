@@ -138,5 +138,8 @@ async def test_readings_before_and_after_the_repair_are_counted_apart(engine: As
         got = await stock_record.record(engine, "AAA", today=date(2026, 6, 20), mark=Repair(mark))
         checked = {k: v[0]["checked"] for k, v in got["sides"].items()}
         assert checked == {"before": 0, "after": 0} | {side: 1}
+        assert got["repair"]["on"] == mark.isoformat() and "last close" in got["repair"]["line"]
     whole = await stock_record.record(engine, "AAA", today=date(2026, 6, 20), mark=Repair(None))
-    assert whole["sides"] == {} and whole["all"][0]["checked"] == 1
+    assert (
+        whole["repair"]["on"] is None and whole["sides"] == {} and whole["all"][0]["checked"] == 1
+    )

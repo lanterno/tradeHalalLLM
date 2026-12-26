@@ -167,9 +167,15 @@ def _print_part(part: Any) -> None:
         console.print(
             f"  {b.name:12} {_signed(b.return_pct)}   worst fall {b.worst_fall_pct:.2f}%, "
             f"{b.invested_pct:.0f}% invested, {_signed(b.on_invested_pct).strip()} on the money at "
-            f"work; SPUS held as much {_signed(b.spus_as_invested_pct).strip()}, held whole "
+            f"work; SPUS held as much {_signed(b.spus_as_invested_pct).strip()} to "
+            f"{_signed(b.spus_with_buys_pct).strip()}, held whole "
             f"{_signed(b.spus_pct).strip()} (since {b.since})"
         )
+    console.print(
+        "  SPUS held as much: first in the share a book held at the close before, then with each "
+        "day's buys counted from that morning. The fair figure lies between, so a gap inside "
+        "that range says nothing."
+    )
     for t in part.trades:
         mean = "-" if t.mean_pct is None else f"{t.mean_pct:+.2f}%"
         console.print(

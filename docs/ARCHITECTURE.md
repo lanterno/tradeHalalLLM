@@ -117,8 +117,10 @@ waits, and the copies stop at 85% of the month's agent budget.
 
 `agent status` compares the pairs from the first day all ten books sat, and
 gives each book's invested share, its return on the money at work, and SPUS held
-in the share it held: the risk limits keep a book about 50 to 70% invested, so
-its plain return against SPUS measures cash first. `--terms` adds what the
+in the share it held (a range, by whether a day's buys count from that morning):
+the risk limits let a book be about 50 to 70% invested at most, and to 24 December
+2026 the ten averaged 28 to 51%, so the plain return against SPUS measures cash
+first. `--terms` adds what the
 stored figures cannot show: the first agent pays Alpaca's paper fills and its
 twin does not, and dividends are credited to neither in full.
 
@@ -177,7 +179,9 @@ the price has moved 3% or news has named the company (at most every six hours,
 sooner on an 8% jump; same pool). Its `record` (`portfolio/stock_record.py`)
 scores each deep dive, and each note that changed the stance, 3, 6 and 12
 months on against the equal-weight average of the names halal that day, from
-the stored adjusted closes.
+the stored adjusted closes. Once the inputs' repair has its day, its `sides` count
+the readings before and after it; only this answer carries them, and no page shows
+them yet.
 
 `/api/market/names` (`find/names.py`) is what the phone's search reads: every
 name on the newest screen, funds too, with one of six states (passes, unsettled,

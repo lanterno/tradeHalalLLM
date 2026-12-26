@@ -185,7 +185,8 @@ async def record(
 ) -> dict[str, Any]:
     """This stock's scored readings, newest first, and how all readings have done
     (``sides``: those written before and after the repair of the inputs, once its
-    day is set; core/repair.py)."""
+    day is set, and ``repair`` its words; core/repair.py). The answer is the only
+    place that shows the sides: no page of the dashboard shows this record."""
     mark = mark or repair()
     bars = _Bars(engine)
     await bars.open()
@@ -204,5 +205,6 @@ async def record(
                 lambda r: datetime.fromisoformat(r["written_at"]).astimezone(MARKET_TZ).date(),
             ).items()
         },
+        "repair": mark.view("readings"),
         "next_check": min(pending) if pending else None,
     }

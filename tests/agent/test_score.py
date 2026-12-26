@@ -142,6 +142,8 @@ async def test_cash_is_told_apart_from_picking(engine: AsyncEngine) -> None:
     assert agent.on_invested_pct == round(100 * (51 / 50 * 50 / 51 * 53 / 50 - 1), 2)
     held = (1 + 51 / 101 * (56 / 53 - 1)) * (1 + 50 / 100 * (55 / 56 - 1))
     assert agent.spus_as_invested_pct == round(100 * (held - 1), 2)  # nothing held before D1
+    # The 50 bought on D1 as if held from that morning, when SPUS rose from 50 to 53.
+    assert agent.spus_with_buys_pct == round(100 * (held * (1 + 0.5 * (53 / 50 - 1)) - 1), 2)
     assert agent.spus_pct == 10.0
     twin = _book(whole.books, "agent-twin-2")  # in cash throughout
     assert (twin.invested_pct, twin.on_invested_pct, twin.spus_as_invested_pct) == (0.0, None, 0.0)

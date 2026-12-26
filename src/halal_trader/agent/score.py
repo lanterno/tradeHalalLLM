@@ -13,7 +13,11 @@ What the figures are and are not:
   always is. So beside the plain return each book has its invested share, the
   return on the money it had at work, and SPUS held in the share the book held
   at the close before. The last is the fair race for the picks; the plain one is
-  the race the operator cares about.
+  the race the operator cares about. The share at the close before gives SPUS
+  nothing on a day the book buys, though the book's own result that day counts;
+  ``spus_with_buys_pct`` counts the day's buys from the morning, which gives SPUS
+  too much. The fair figure lies between them, and a gap no wider than that is
+  not skill.
 * **The start.** SPUS is counted from the close before a book's first day, and
   no book could buy before 10:20. ``from_open_pct`` leaves that night out.
 * **Dividends.** The index funds' returns count theirs, and ``price_pct`` does
@@ -85,6 +89,7 @@ class Book:
     on_invested_pct: float | None  # the return on the money at work, day by day
     spus_pct: float | None  # SPUS over the same days
     spus_as_invested_pct: float | None  # SPUS in the share the book held the close before
+    spus_with_buys_pct: float | None  # the same, with each day's buys held from its morning
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,7 +227,7 @@ def _measured(
     """``name`` over ``window``, a run of its ``days``."""
     stocks = invested(days, moves)
     before = {d: p for p, d in zip([None, *sorted(days)], sorted(days), strict=False)}
-    at_work, index, scaled = 1.0, 1.0, 1.0
+    at_work, index, scaled, with_buys = 1.0, 1.0, 1.0, 1.0
     known = True
     for d in window:
         start, end = days[d]
@@ -238,6 +243,8 @@ def _measured(
             continue
         index *= now / then
         scaled *= 1 + (held / start) * (now / then - 1)
+        # Money sold and put back the same day is not held twice.
+        with_buys *= 1 + min(1.0, base / start) * (now / then - 1)
     whole = line(name, [days[window[0]][0], *(days[d][1] for d in window)])
     had = any(stocks[d] > 0 or moves.get(d, _Moves()).bought for d in window)
     return Book(
@@ -250,6 +257,7 @@ def _measured(
         _pct(at_work) if had else None,
         _pct(index) if known else None,
         _pct(scaled) if known else None,
+        _pct(with_buys) if known else None,
     )
 
 
