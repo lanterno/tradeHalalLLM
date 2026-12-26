@@ -103,13 +103,15 @@ is stricter, the stricter bar applies (Section 6).
 
 ### 2.1 Interest-bearing debt ≤ 30% of market cap
 
-Companies whose interest-bearing debt exceeds 30% of trailing
-12-month-average market capitalisation are **not halal**. Tightening
-this further is a scholar's prerogative; the bot keeps the 30% bar.
+Companies whose interest-bearing debt reaches 30% of their market
+capitalisation are **not halal**. Tightening this further is a
+scholar's prerogative; the bot keeps the 30% bar.
 
-The market-cap denominator is deliberately a backward-looking
-average rather than spot price — it makes the ratio less
-manipulable by a transient price spike on the screening day.
+Market capitalisation is the shares outstanding times the average
+month-end price of the last **36 months** (S&P's method), or today's
+price where there is under a year of history. It is deliberately a
+backward-looking average rather than spot price: a price spike on the
+screening day moves it little.
 
 ### 2.2 Non-permissible income ≤ 5% of total revenue
 
@@ -207,11 +209,44 @@ The in-house screen applies Section 2's ratios to a REIT like any
 other company, and fails one whose assets are mostly loans as a
 lender.
 
-### 3.5 International equities
+### 3.5 Foreign companies
 
-The framework extends naturally — local-currency company
-disclosures feed the same ratio engine. The bot does not
-currently support international equities.
+Only shares that trade in the United States are screened, the foreign
+companies among them included. A company is foreign here when it files a
+20-F or 40-F instead of a 10-K, trades as depositary shares, or keeps its
+accounts in another currency than dollars.
+
+**Judged on its own annual report, opened by a person**
+(`compliance/foreign.py`). The figures SEC shares as data are not used: a
+foreign company often files its debt under names they do not carry, and it
+then looks free of debt. So each has a row with what its report says, the
+exchange rate of the balance sheet's day, and the page and words of every
+figure in `halal_reads/`. Without a row, or with one figure missing, it is
+`doubtful`, whatever the rest says. A row ends fifteen months after its
+balance sheet, or when the company files another annual report.
+
+The rules are those of Section 2, with these differences:
+
+- **The value is the whole company's.** One US share may stand for several
+  ordinary shares or for part of one. The ordinary shares are divided by the
+  number the same report gives, then multiplied by the average US price.
+- **Leases.** Foreign accounts put every lease among the debts and do not say
+  which are borrowing. The company is judged with its leases and without: it
+  passes only if both pass and fails only if both fail. Otherwise it is
+  `doubtful`.
+- **A margin.** Its accounts come once a year and its share count with them,
+  so it must stay a tenth under each limit: 27% where the limit is 30%, 4.5%
+  where it is 5%, 44.1% where it is 49%. Between the two it is `doubtful`.
+- **Interest income** is never taken below the estimate of Section 6.
+- **Its business** must be vouched for as any other's: a halal fund holds it,
+  under its whole name, or somebody has read what it does. The world funds
+  hold a choice of companies, so what they leave out says nothing.
+
+**The bots do not buy foreign companies yet.** One that passes all of this is
+kept `doubtful` in the stored screen with that reason, so that no order and no
+list of halal stocks can take it. Somebody who looks it up is told that it
+passes, with its grade, and that the bots do not buy it. The operator decides
+when that changes (`FOREIGN_TRADED`), not before 30 January 2027.
 
 ---
 
@@ -223,7 +258,7 @@ audit row (`HalalScreening`) records which.
 | Decision | Meaning | Bot behaviour |
 |---|---|---|
 | `halal` | Compliant under the strict screen | Tradable |
-| `doubtful` | Insufficient data, edge case, or borderline | Not bought (Section 7) |
+| `doubtful` | Insufficient data, edge case, or borderline; or a foreign company that passes (Section 3.5) | Not bought (Section 7) |
 | `not_halal` | Fails one or more hard rules | Refused; never in the candidate set |
 
 The rule is conservative throughout: `doubtful` is not halal, and an
@@ -307,7 +342,10 @@ practice:
   `doubtful`. So for a company whose own report puts such a part at 5% of
   revenue or more or names it without a size, and where the two funds'
   boards are divided on its main business (`compliance/exclusions.py`).
-  Bars and tobacco stores are excluded outright.
+  Bars and tobacco stores are excluded outright. A company whose report
+  somebody has read and found nothing in (`compliance/businesses_read.py`) is
+  not doubted for its code: Dutch Bros sells coffee under the code of
+  restaurants that sell alcohol.
 
 What a fund leaves out is an exclusion only if it could have held the
 company (`compliance/boards.py`):
@@ -416,6 +454,7 @@ the ruleset's behaviour without a real-money commitment.
 
 ---
 
-_Last reviewed: 2026-10-08 (project-internal review). Pending
+_Last reviewed: 2026-10-08 (project-internal review); Sections 2.1 and 3.5
+rewritten on 2026-12-26. Pending
 external scholar sign-off; the handbook sections aim to be
 ready for review without further engineering work._

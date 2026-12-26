@@ -28,8 +28,8 @@ from halal_trader.compliance.aaoifi import (
     DEBT_LIMIT,
     IMPURE_INCOME_LIMIT,
     RECEIVABLES_LIMIT,
-    grade,
 )
+from halal_trader.compliance.foreign import grade_shown
 from halal_trader.compliance.plain import read
 from halal_trader.compliance.sectors import company_sector
 from halal_trader.compliance.securities import COMPANY, kind_of
@@ -219,7 +219,7 @@ def halal_view(row: Any) -> dict[str, Any]:
     away (the interest share of revenue; 5% when unknown)."""
     m = row.metrics or {}
     impure = m.get("impure_income_ratio")
-    graded = grade(row.verdict, m)
+    graded = grade_shown(row.verdict, row.reasons or [], m)
     said = read(row.verdict, row.reasons or [], m, row.name)
     return {
         "verdict": row.verdict,

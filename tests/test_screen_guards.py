@@ -157,8 +157,12 @@ async def test_closes_below_zero_say_nothing_of_a_companys_value(engine: AsyncEn
     past = [(date(2025 + (m > 11), (m % 12) + 1, 15), 40.0, -30.0) for m in range(1, 22)]
     await bars(engine, *past, (DAY, 30.0, 30.0))
     r = await _screened(engine, OneCompany(CLEAN))
-    assert r.verdict == "doubtful" and r.metrics["market_cap"] is None
-    assert "closes below zero" in r.reasons[0]
+    assert r.verdict == "doubtful" and "closes below zero" in r.reasons[0]
+    # Its size is still that of a real company: without one, or with one below zero, the
+    # range HLAL is taken to judge moves, and a company at its edge with it.
+    assert r.metrics["market_cap"] == pytest.approx(30_000.0)
+    owes = await _screened(engine, OneCompany({**CLEAN, "LongTermDebt": 20_000.0}))
+    assert owes.verdict == "not_halal"
 
 
 def test_a_nought_beside_a_real_revenue_is_passed_over() -> None:

@@ -142,3 +142,37 @@ async def test_a_whole_screen_covers_the_stocks_whose_prices_are_kept_current(
 
     monkeypatch.setattr("halal_trader.data.universe.universe_at", drawn)
     assert await daily.stocks_to_screen(engine, SCREEN) == ["BANK", "SOFT"]
+
+
+async def test_a_foreign_company_that_passes_is_listed_though_its_verdict_stays(
+    engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halal_trader.compliance.aaoifi import ScreenResult
+    from halal_trader.compliance.foreign import FOREIGN_HELD_BACK, hold_back
+    from halal_trader.compliance.runner import Screened
+
+    await _seed(engine)
+    adr = "not computable: market cap (foreign issuer: ADR ratio unknown)"
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE halal_screen_results SET verdict = 'doubtful', "
+                "reasons = jsonb_build_array(CAST(:r AS TEXT)) WHERE symbol IN ('SOFT', 'BANK')"
+            ),
+            {"r": adr},
+        )
+
+    async def judged(sec, engine, symbols, as_of, *, boards):  # type: ignore[no-untyped-def]
+        passes = [ScreenResult(s, "halal", [], {}, {"SPWO": "holds"}) for s in symbols]
+        waits = ScreenResult("BANK", "doubtful", [adr])
+        results = [waits if r.symbol == "BANK" else r for r in hold_back(passes, {"SOFT"})]
+        return Screened(as_of, [], results, {}, {})
+
+    monkeypatch.setattr(preview, "assess", judged)
+    served = houses({"HLAL": _csv("HLAL", HELD, day="12/23/2026")})
+    p = await preview.preview(Sec(), served, engine, Kept(tmp_path))  # type: ignore[arg-type]
+    (soft,) = p.changes
+    assert (soft.symbol, soft.before, soft.after) == ("SOFT", "doubtful", "passes, held back")
+    assert soft.now.endswith("Our bots do not buy foreign companies yet.")
+    assert p.held_back == (0, 1) and p.halal == (40, 40)
+    assert FOREIGN_HELD_BACK not in soft.now

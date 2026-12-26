@@ -42,6 +42,7 @@ _MIN_INTERVAL_S = 0.12  # under EDGAR's 10 requests/second
 _FRAME_MEMO = 640  # parsed frames kept per client; one screen reads about 590
 _FOREIGN_ANNUAL = {"20-F", "40-F"}
 _DOMESTIC_ANNUAL = {"10-K"}
+_ANNUAL = {f + end for f in ("10-K", "10-KT", "20-F", "40-F") for end in ("", "/A")}
 _RETRIES = 4  # after the first try: five in all
 _BACKOFF_S = 2.0  # 2, 4, 8, 16 s between tries, unless Retry-After asks for more
 _MAX_WAIT_S = 120.0  # the longest single wait, whatever Retry-After says
@@ -153,6 +154,7 @@ class SecClient:
         self._sics: dict[int, tuple[int | None, str]] = {}
         self._foreign: dict[int, bool] = {}
         self._filed: dict[str, date] = {}  # accession number -> filing date
+        self._annual: dict[int, list[tuple[str, date]]] = {}
 
     async def aclose(self) -> None:
         if self._owns_client:
@@ -278,13 +280,20 @@ class SecClient:
         recent = (payload.get("filings") or {}).get("recent") or {}
         forms = set(recent.get("form") or [])
         self._foreign[cik] = bool(forms & _FOREIGN_ANNUAL) and not forms & _DOMESTIC_ANNUAL
-        for accn, filed in zip(
-            recent.get("accessionNumber") or [], recent.get("filingDate") or [], strict=False
+        annual = self._annual[cik] = []
+        for accn, day, form in zip(
+            recent.get("accessionNumber") or [],
+            recent.get("filingDate") or [],
+            recent.get("form") or [],
+            strict=False,
         ):
             try:
-                self._filed[str(accn)] = date.fromisoformat(str(filed))
+                filed = date.fromisoformat(str(day))
             except ValueError:
                 continue
+            self._filed[str(accn)] = filed
+            if form in _ANNUAL:
+                annual.append((str(form), filed))
         return self._sics[cik]
 
     def filed(self, accn: str) -> date | None:
@@ -294,6 +303,13 @@ class SecClient:
         filer's recent filings: about a year or more for a large company.
         """
         return self._filed.get(accn)
+
+    async def annual_reports(self, cik: int) -> list[tuple[str, date]]:
+        """The (form, day filed) of a company's annual reports and of amendments to them,
+        from its submissions record: at least the last year's, usually many more."""
+        if cik not in self._annual:
+            await self.sic(cik)
+        return self._annual.get(cik, [])
 
     async def foreign_filer(self, cik: int) -> bool:
         """True for a foreign private issuer: annual reports on 20-F/40-F, never 10-K.

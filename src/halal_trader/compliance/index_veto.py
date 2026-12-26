@@ -296,7 +296,7 @@ async def views_at(engine: AsyncEngine, as_of: date) -> list[IndexView]:
 class Peer(NamedTuple):
     """A name screened on the same date but outside this run (its stored row)."""
 
-    market_cap: float | None
+    market_cap: float | None  # 0 for a foreign company whose size we do not know
     title: str  # SEC company name
 
 
@@ -329,6 +329,10 @@ def apply_veto(
     peers = peers or {}
     caps = {s: p.market_cap for s, p in peers.items()}
     caps.update({r.symbol: r.metrics.get("market_cap") for r in results})
+    # A foreign company whose report nobody has opened has no size. One a fund holds stays
+    # in its range, at the bottom: left out, it would move the range up, and the companies
+    # at its edge (Hubbell, on 2026-12-23) out of the fund's "no".
+    caps.update({s: 0.0 for s in foreign if s in caps and caps[s] is None})
     titles = {**{s: p.title for s, p in peers.items()}, **titles}
     funds = [
         {w.etf: HOLDS for w in abroad if held_exactly(w, r.symbol, titles.get(r.symbol, ""))}
@@ -344,7 +348,11 @@ def apply_veto(
         current = parent is not None and _current(parent, as_of)
         floor = None
         if not current:
-            priced = [c for s, c in caps.items() if c and held(view, s, titles.get(s, ""))]
+            priced = [
+                c
+                for s, c in caps.items()
+                if c is not None and c >= 0 and held(view, s, titles.get(s, ""))
+            ]
             if len(priced) >= MIN_PRICED:
                 floor = float(np.percentile(priced, SIZE_PERCENTILE))
         for i, r in enumerate(out):

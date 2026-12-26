@@ -6,7 +6,8 @@ where it stands and what is wrong with it. ``read`` turns the one into the other
 from what is stored with every verdict, so a screen of any method reads the same
 way: a sentence or two (``why``), and one of six states:
 
-* **passes**: the screen holds it halal;
+* **passes**: the screen holds it halal, or it is a foreign company that passes and only
+  the bots are held back from (compliance/foreign.py): the sentence then says so;
 * **unsettled**: its own numbers pass and the halal funds do not agree: one holds
   it and another leaves it out, or the one that left it out cannot judge it now;
 * **left_out**: its own numbers pass, and no halal fund that could hold it does;
@@ -16,10 +17,10 @@ way: a sentence or two (``why``), and one of six states:
 * **unknown**: something needed to tell is missing;
 * **fund**: not a company at all.
 
-Only the first is halal. The strict option (2026-10-02) makes no difference
-between the others; a person deciding for himself may. So both sides are told:
-the fund that leaves a company out beside the one that holds it, and what its own
-report names (``ScreenResult.activity``) whatever it failed on.
+Only the first is halal, and the bots go by the stored verdict, never by this. The strict
+option (2026-10-02) makes no difference between the others; a person deciding for himself
+may. So both sides are told: the fund that leaves a company out beside the one that holds
+it, and what its own report names (``ScreenResult.activity``) whatever it failed on.
 
 It says nothing the reasons do not: a phrase here is chosen by the reason's own
 words. A reason it does not know falls back to what can always be said (that the
@@ -35,7 +36,15 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Final, Literal
 
-from halal_trader.compliance.aaoifi import GRADED
+from halal_trader.compliance.aaoifi import (
+    BUSINESS,
+    DEBT_LIMIT,
+    GRADED,
+    LEASES_DECIDE,
+    NEAR,
+    TOO_NEAR,
+)
+from halal_trader.compliance.foreign import held_back
 from halal_trader.compliance.index_veto import (
     HOLDS,
     LEAVES_OUT,
@@ -56,7 +65,6 @@ class Plain:
 
 
 _US_FUNDS: Final = ("SPUS", "HLAL")
-_BUSINESS: Final = "business activity: "
 
 # A company named in ``exclusions`` has a reason of the form "kind: what its own report
 # says", which is shown as it stands behind these words.
@@ -221,6 +229,34 @@ def _left_out(reasons: Sequence[str], funds: Mapping[str, str]) -> Plain:
     return Plain("left_out", f"Its own numbers pass, but {out[0]} leaves it out.")
 
 
+def _with(key: str, metrics: Mapping[str, Any]) -> str:
+    """What a figure includes that a person would not expect in it."""
+    beside = metrics.get({"debt_ratio": "debt_with", "cash_ratio": "cash_with"}.get(key, ""))
+    return f", with {beside}" if beside else ""
+
+
+def _undecided(reasons: Sequence[str], metrics: Mapping[str, Any]) -> str | None:
+    """A foreign company whose numbers are all there and do not settle it."""
+    if any(r.startswith(LEASES_DECIDE) for r in reasons):
+        without, both = metrics.get("debt_ratio_without_leases"), metrics.get("debt_ratio")
+        much = f": {without:.1%} without them, {both:.1%} with them" if without and both else ""
+        return (
+            "A foreign company. Whether its debt passes depends on how its leases are counted"
+            f"{much}. The limit is {DEBT_LIMIT:.0%}."
+        )
+    if any(r.startswith(TOO_NEAR) for r in reasons):
+        use, key, limit = max(
+            (float(metrics.get(key) or 0.0) / limit, key, limit) for key, limit in GRADED
+        )
+        of = "its sales" if key == "impure_income_ratio" else "its market value"
+        return (
+            f"{_RATIOS[key]}: {use * limit:.1%} of {of}{_with(key, metrics)}. The limit is "
+            f"{limit:.0%}, and we pass a foreign company only under {NEAR * limit:.1%}: its "
+            "accounts reach us once a year."
+        )
+    return None
+
+
 def _over(metrics: Mapping[str, Any], funds: Mapping[str, str]) -> str | None:
     """The ratio furthest over its limit."""
     over = [
@@ -239,12 +275,16 @@ def _over(metrics: Mapping[str, Any], funds: Mapping[str, str]) -> str | None:
     if much == f"{limit:.1%}":  # just over: at one decimal it would read as the limit itself
         much = f"{value:.2%}"
     of = f"its sales{guess}" if key == "impure_income_ratio" else "its market value"
-    if key == "debt_ratio" and (beside := metrics.get("debt_with")):
-        of += f", with {beside}"
+    of += _with(key, metrics)
     return f"{_RATIOS[key]}: {much} of {of}. The limit is {limit:.0%}.{funds_say}"
 
 
-def _unknown(reasons: Sequence[str], funds: Mapping[str, str], activity: str | None) -> Plain:
+def _unknown(
+    reasons: Sequence[str],
+    funds: Mapping[str, str],
+    activity: str | None,
+    metrics: Mapping[str, Any],
+) -> Plain:
     """Why a verdict is doubtful."""
     said = " ".join(reasons)
     if "a fund, not a company" in said:
@@ -279,7 +319,7 @@ def _unknown(reasons: Sequence[str], funds: Mapping[str, str], activity: str | N
     if hidden:
         words = _first(_HIDDEN, hidden) or "It may earn from a business we do not accept"
         return Plain("unknown", f"{words}, and no halal fund holds it.")
-    missing = _missing(said, alone=len(reasons) == 1)
+    missing = _undecided(reasons, metrics) or _missing(said, alone=len(reasons) == 1)
     return Plain("unknown", missing + _said_by_funds(funds) + _beside(activity, funds))
 
 
@@ -293,7 +333,13 @@ def _missing(said: str, *, alone: bool) -> str:
     if "closes below zero" in said:
         return "The prices we stored for it are damaged, so we cannot tell yet."
     if "foreign issuer" in said:
-        if alone:
+        if m := re.search(r"those read are to ([\d-]+), over", said):
+            return f"A foreign company. The accounts we read are to {_day(m[1])}, too old to go by."
+        if "it filed newer ones" in said:
+            return "A foreign company. It has filed newer accounts than the ones we read."
+        if "gives no figure for" in said:
+            return "A foreign company. Its report does not give every number we need."
+        if alone and "ADR ratio" in said:  # a screen before v18
             return (
                 "A foreign company. We have its accounts, but not how many of its shares "
                 "one US share stands for."
@@ -336,10 +382,13 @@ def read(
         return Plain("passes", _passes(funds) + _beside(activity, funds))
     if kind_of(name) == "fund":
         return _FUND
+    if held_back(verdict, reasons):
+        passes = _passes(funds) + _beside(activity, funds)
+        return Plain("passes", f"{passes} Our bots do not buy foreign companies yet.")
     if verdict == "doubtful":
-        return _unknown(reasons, funds, activity)
-    if (business := next((r for r in reasons if r.startswith(_BUSINESS)), None)) is not None:
-        said = business.removeprefix(_BUSINESS)
+        return _unknown(reasons, funds, activity, metrics)
+    if (business := next((r for r in reasons if r.startswith(BUSINESS)), None)) is not None:
+        said = business.removeprefix(BUSINESS)
         words = _named(said) or _first(_ACTIVITIES, said) or "Its business is not one we accept."
         held = _said_by_funds(funds, "still ") if HOLDS in funds.values() else ""
         return Plain("fails", words + held)

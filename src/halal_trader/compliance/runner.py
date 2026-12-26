@@ -9,6 +9,9 @@ ones (an order that cited a screen can still be audited against what it
 said); readers take the newest method through the ``halal_screen_current``
 view. Re-running the same method for the same date replaces its own rows.
 
+A foreign company is not read from these concepts at all, but from a row somebody wrote
+from its annual report (``_foreign``, compliance/foreign.py).
+
 Concept choices (each a judgment call, recorded here):
 
 * interest-bearing debt is read two ways and the larger wins (``debt_of``):
@@ -116,7 +119,7 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
@@ -130,6 +133,7 @@ from halal_trader.compliance.aaoifi import (
     ScreenResult,
     screen,
 )
+from halal_trader.compliance.foreign import ACCOUNTS, accounts_at, hold_back, interest_income
 from halal_trader.compliance.sec import Company, Fact, SecClient, SecUnavailable
 from halal_trader.compliance.securities import DEPOSITARY_10K, kind_of
 from halal_trader.compliance.successors import lineage
@@ -190,7 +194,12 @@ MAX_FAILED_SHARE = 0.02
 #      borrowing no tag carries is added from the company's report; convertible notes
 #      larger than the filed total are added to it; subordinated debt, warehouse lines,
 #      finance leases filed in parts, and four more names of debt.
-METHOD = "aaoifi-sec-v17"
+# v18: a foreign company is judged on the figures somebody read in its annual report
+#      (compliance/foreign.py) and on nothing SEC's shared tags say, and is held back from
+#      the bots when it passes; accounts in another currency are foreign whatever the form;
+#      a fund holds a foreign company only under its whole name; a company somebody has
+#      read is not doubted for its industry code.
+METHOD = "aaoifi-sec-v18"
 # A last close this much older than the market's: it no longer trades under that name.
 MAX_PRICE_AGE = timedelta(days=10)
 # Companies stop trading each on their own day: of 1,499 on 2026-12-18 ten had, no two on
@@ -925,10 +934,15 @@ async def gather(
         adjusted_averages = {s: average for s, (average, _) in averaged.items()}
         for sym, (_, lowest) in averaged.items():
             if lowest <= 0:
-                # International Paper's adjusted closes before its spin-off: no price is below
-                # zero, so none of them is right, and no value can be told from the raw one.
-                logger.warning("halal screen: %s has closes below zero; re-fetch them", sym)
-                prices.pop(sym, None)
+                # International Paper's adjusted closes before its spin-off. The latest price
+                # stands in, as for bars never re-adjusted: the company still counts in the
+                # sizes a fund holds, and may fail, but it cannot pass on it.
+                logger.warning(
+                    "halal screen: %s has closes below zero: spot price used; re-fetch its "
+                    "adjusted bars",
+                    sym,
+                )
+                del adjusted_averages[sym]
                 unpriced.setdefault(sym, (BAD_PRICES,))
         rows = await conn.execute(
             text(
@@ -1014,10 +1028,26 @@ async def gather(
         def on(day: date, cik: int = cik) -> Callable[[str], float | None]:
             return lambda concept: _near(frames[concept], cik, day)
 
+        if foreign:
+            read, audit[sym] = await _foreign(
+                sec, cik, sym, as_of, actions.splits.get(sym, []), priced.get(sym, (as_of, 0.0))[0]
+            )
+            out.append(
+                replace(
+                    read,
+                    sic=sic,
+                    price=prices.get(sym),
+                    average_price=averages.get(sym),
+                    data_issues=(*unpriced.get(sym, ()), *read.data_issues),
+                    kind=kind,
+                )
+            )
+            continue
+
         holds = held_of(v)
         files_xbrl = holds.cash is not None or _newest(shares, cik) is not None
         debt, readings = debt_of(v)
-        if debt is None and files_xbrl and not foreign:
+        if debt is None and files_xbrl:
             debt = 0.0  # tags no debt at all; interest expense is the check (aaoifi)
         old: tuple[str, ...] = ()
         if (more := untagged(cik, as_of)) is not None:
@@ -1061,10 +1091,7 @@ async def gather(
         on_basis = _Rebase(
             sec,
             cik,
-            # A jump in a depositary share's price is often a change of how many ordinary
-            # shares it stands for (Embraer's went from four to one), and those are what a
-            # foreign company counts: their number did not change.
-            [] if foreign else actions.splits.get(sym, []),
+            actions.splits.get(sym, []),
             priced[sym][0] if sym in priced else as_of,
         )
         receivables = _largest(*(v(c) for c in _RECEIVABLES))
@@ -1104,7 +1131,6 @@ async def gather(
                 interest_income=interest,
                 revenue=sales.val if sales is not None else None,
                 average_price=averages.get(sym),
-                foreign_filer=foreign,
                 receivables=receivables,
                 cik=cik,
                 interest_expense=audit[sym]["interest_expense"],
@@ -1120,6 +1146,61 @@ async def gather(
             )
         )
     return out, meta, titles, audit
+
+
+async def _foreign(
+    sec: SecClient,
+    cik: int,
+    symbol: str,
+    as_of: date,
+    actions: list[tuple[date, float | None]],
+    through: date,
+) -> tuple[Fundamentals, dict[str, float | None]]:
+    """A foreign company's figures in dollars, from its row (compliance/foreign.py), and what
+    is worth keeping beside its verdict. Without a row it has none, whatever SEC serves."""
+    reports = (
+        [r for c in lineage(cik) for r in await sec.annual_reports(c)]
+        if any(c in ACCOUNTS for c in lineage(cik))
+        else []
+    )
+    a, why = accounts_at(cik, symbol, as_of, reports)
+    nothing = Fundamentals(symbol, None, None, None, None, None, None, None, foreign_filer=True)
+    if a is None:
+        return replace(nothing, cik=cik, data_issues=(why,) if why else ()), {}
+
+    def usd(amount: float | None) -> float | None:
+        return None if amount is None else a.usd(amount)
+
+    # The whole company in US shares: what one stands for changes like a split, and shows
+    # as one in the US price (Embraer's went from four ordinary shares to one).
+    shares = issue = None
+    if a.shares is not None and a.per_us_share:
+        count = Fact(a.shares * 1e6 / a.per_us_share, a.filed, "")
+        shares, issue = rescale(count, actions, known=a.filed, through=through)
+    interest, at_least = interest_income(a)
+    return replace(
+        nothing,
+        shares_outstanding=shares,
+        interest_bearing_debt=usd(a.debt),
+        leases=usd(a.leases),
+        cash_and_securities=usd(a.cash),
+        interest_income=interest,
+        interest_at_least=at_least,
+        revenue=usd(a.revenue),
+        receivables=usd(a.receivables),
+        cik=cik,
+        data_issues=(issue,) if issue else (),
+        debt_with="its leases" if a.leases else None,
+        cash_with=a.cash_with,
+        accounts=a.source,
+    ), {
+        "leases": usd(a.leases),
+        "interest_at_least": at_least,
+        "receivables": usd(a.receivables),
+        "shares_as_filed": None if a.shares is None else a.shares * 1e6,
+        "ordinary_per_us_share": a.per_us_share,
+        "currency_per_dollar": a.per_dollar,
+    }
 
 
 async def _records(
@@ -1170,14 +1251,19 @@ async def stored_peers(
         rows = (
             await conn.execute(
                 text(
-                    "SELECT symbol, metrics->>'market_cap' AS cap FROM halal_screen_current "
+                    "SELECT symbol, metrics->>'market_cap' AS cap, "
+                    "reasons::text LIKE '%foreign issuer%' AS foreign_issuer "
+                    "FROM halal_screen_current "
                     "WHERE as_of = :d ORDER BY symbol"
                 ),
                 {"d": as_of},
             )
         ).all()
     return {
-        r.symbol: Peer(to_float(r.cap), c.title if (c := company_of(companies, r.symbol)) else "")
+        r.symbol: Peer(
+            0.0 if r.cap is None and r.foreign_issuer else to_float(r.cap),
+            c.title if (c := company_of(companies, r.symbol)) else "",
+        )
         for r in rows
         if r.symbol not in symbols
     }
@@ -1243,6 +1329,7 @@ async def assess(
         foreign=foreigners,
         as_of=as_of,
     )
+    results = hold_back(results, foreigners)
     return Screened(as_of, fundamentals, results, meta, audit)
 
 

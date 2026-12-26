@@ -136,6 +136,27 @@ def test_a_foreign_issuer_was_never_in_a_us_funds_reach() -> None:
     assert r.funds == {"HLAL": "silent"}
 
 
+def test_a_held_company_of_unknown_size_does_not_lift_the_range() -> None:
+    # HLAL holds H0 to H39 and leaves out EDGE. Two that it holds are foreign, and nobody
+    # has opened their reports: without them its range would start above EDGE.
+    results = _passes(EDGE=17.8e9)
+    assert _by(apply_veto(results, {}, [HLAL]))["EDGE"].verdict == "not_halal"
+    away = {"H1", "H2"}
+    unread = [
+        ScreenResult(r.symbol, "doubtful", ["foreign issuer"], {"market_cap": None})
+        if r.symbol in away
+        else r
+        for r in results
+    ]
+    assert _by(apply_veto(unread, {}, [HLAL]))["EDGE"].verdict == "halal"
+    by = _by(apply_veto(unread, {}, [HLAL], foreign=away))
+    assert by["EDGE"].verdict == "not_halal"
+    # The same when only EDGE is screened again, beside the day's stored names.
+    peers = {r.symbol: Peer(r.metrics["market_cap"] or 0.0, "") for r in unread[:-1]}
+    (edge,) = apply_veto([results[-1]], {}, [HLAL], peers)
+    assert edge.verdict == "not_halal"
+
+
 def test_what_each_fund_says_is_noted_whatever_the_verdict() -> None:
     failed = ScreenResult("FDS", "not_halal", ["debt"], {"market_cap": 30e9})
     views = [HLAL, SPUS]

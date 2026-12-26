@@ -3,7 +3,9 @@ bots go on reading the screen on file.
 
 ``preview`` screens the names of the newest stored screen again, as of its own
 day, with the code and the fund lists of today, and compares. So a new rule, or a
-name added to ``exclusions``, can be read as a list of companies first.
+name added to ``exclusions``, can be read as a list of companies first. Listed is each
+whose verdict changes, and each whose answer to a person does though its verdict stays: a
+foreign company that passes is still ``doubtful`` to the bots (compliance/foreign.py).
 
 ``look`` judges a few names as the next screen would. A screen of a few names must
 never be stored: it would be the newest, and every stock not in it would stop being
@@ -15,13 +17,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.compliance.aaoifi import ScreenResult
 from halal_trader.compliance.boards import boards_at
+from halal_trader.compliance.foreign import held_back
 from halal_trader.compliance.fund_lists import FundHouses, Kept, read_lists
 from halal_trader.compliance.plain import read
 from halal_trader.compliance.runner import assess, company_map, stored_peers
@@ -29,11 +32,13 @@ from halal_trader.compliance.sec import SecClient
 from halal_trader.halal import strict
 from halal_trader.market_hours import today_eastern
 
+HELD_BACK: Final = "passes, held back"
+
 
 @dataclass(frozen=True, slots=True)
 class Change:
     symbol: str
-    before: str  # verdict on file
+    before: str  # verdict on file, or HELD_BACK
     after: str
     was: str  # each in plain words (compliance/plain.py)
     now: str
@@ -44,6 +49,7 @@ class Preview:
     as_of: date
     screened: int
     halal: tuple[int, int]  # passes before and after
+    held_back: tuple[int, int]  # foreign companies that pass and no bot buys, the same way
     changes: list[Change]  # by what they were, then what they become
     problems: list[str]  # fund lists that could not be taken
 
@@ -60,6 +66,10 @@ async def _on_file(engine: AsyncEngine, as_of: date) -> dict[str, Any]:
         return {r.symbol: r for r in rows}
 
 
+def _verdict(row: Any) -> str:
+    return HELD_BACK if held_back(row.verdict, row.reasons) else str(row.verdict)
+
+
 async def preview(sec: SecClient, houses: FundHouses, engine: AsyncEngine, kept: Kept) -> Preview:
     as_of = await strict.newest_screen(engine)
     if as_of is None:
@@ -74,22 +84,20 @@ async def preview(sec: SecClient, houses: FundHouses, engine: AsyncEngine, kept:
     changes = []
     for r in run.results:
         old = before[r.symbol]
-        if r.verdict != old.verdict:
-            changes.append(
-                Change(
-                    r.symbol,
-                    old.verdict,
-                    r.verdict,
-                    read(old.verdict, old.reasons, old.metrics).why,
-                    read(r.verdict, r.reasons, {**r.metrics, **r.said()}).why,
-                )
-            )
+        was = read(old.verdict, old.reasons, old.metrics)
+        now = read(r.verdict, r.reasons, {**r.metrics, **r.said()})
+        if _verdict(r) != _verdict(old) or now.state != was.state:
+            changes.append(Change(r.symbol, _verdict(old), _verdict(r), was.why, now.why))
     return Preview(
         as_of,
         len(run.results),
         (
             sum(1 for r in before.values() if r.verdict == "halal"),
             sum(1 for r in run.results if r.verdict == "halal"),
+        ),
+        (
+            sum(1 for r in before.values() if _verdict(r) == HELD_BACK),
+            sum(1 for r in run.results if _verdict(r) == HELD_BACK),
         ),
         sorted(changes, key=lambda c: (c.before, c.after, c.symbol)),
         problems,

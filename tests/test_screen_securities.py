@@ -98,7 +98,7 @@ async def test_common_stock_priced_this_week_passes(engine: AsyncEngine, read: N
 @pytest.mark.parametrize(
     ("name", "last", "why"),
     [
-        ("Soft Inc. American Depositary Shares", "2026-12-18", "ADR ratio unknown"),
+        ("Soft Inc. American Depositary Shares", "2026-12-18", "foreign issuer"),
         ("Soft Inc. Series B Preferred Stock", "2026-12-18", "a preferred share"),
         ("Soft Software ETF", "2026-12-18", "a fund, not a company"),
         ("Soft Inc. Common Stock", "2026-12-07", "last traded on 2026-12-07"),

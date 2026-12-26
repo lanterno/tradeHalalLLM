@@ -71,7 +71,7 @@ def screen_cmd(symbols: str) -> None:
 
 @compliance.command("preview")
 def preview_cmd() -> None:
-    """Which stocks of the newest screen this code would judge otherwise; stores nothing."""
+    """Which stocks of the newest screen this code would answer otherwise; stores nothing."""
 
     async def _run(engine: Any, settings: Any) -> Any:
         from halal_trader.compliance.fund_lists import FundHouses, Kept
@@ -92,7 +92,8 @@ def preview_cmd() -> None:
         console.print(f"  {c.symbol:6} {c.before} -> {c.after}: {c.now}  [dim]was: {c.was}[/dim]")
     console.print(
         f"{len(p.changes)} of {p.screened} change on the screen of {p.as_of}; "
-        f"{p.halal[0]} halal before, {p.halal[1]} after"
+        f"{p.halal[0]} halal before, {p.halal[1]} after; foreign companies that pass and "
+        f"no bot buys: {p.held_back[0]} before, {p.held_back[1]} after"
     )
 
 
