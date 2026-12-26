@@ -155,18 +155,16 @@ async def test_catalysts_stage_calls_feed_and_formats():
         return_value=[
             Catalyst(
                 symbol="AAPL",
-                kind="news",
-                title="Apple beats Q1",
+                kind="8-k:2.02",
+                title="8-K: results",
                 timestamp=datetime.now(UTC),
-                sentiment="positive",
-                source="Bloomberg",
             )
         ]
     )
     state = CycleState(halal_pairs=["AAPL"])
     out = await BuildCatalystsStage(feed=feed).run(state)
     assert "AAPL" in out.catalysts_text
-    assert "Apple beats Q1" in out.catalysts_text
+    assert "8-K: results" in out.catalysts_text
 
 
 @pytest.mark.asyncio
@@ -175,7 +173,7 @@ async def test_catalysts_stage_swallows_failure():
     feed.fetch_all = AsyncMock(side_effect=RuntimeError("alpaca down"))
     state = CycleState(halal_pairs=["AAPL"])
     out = await BuildCatalystsStage(feed=feed).run(state)
-    assert out.catalysts_text == ""
+    assert "not known" in out.catalysts_text  # and never "no filings"
 
 
 @pytest.mark.asyncio

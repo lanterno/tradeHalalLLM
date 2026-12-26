@@ -21,7 +21,6 @@ def test_cycle_state_defaults_construct_without_args():
     assert state.snapshots == {}
     assert state.bars == {}
     assert state.risk_text == ""
-    assert state.regime_text == ""
     assert state.timeframe_text == ""
     assert state.halt is False
     assert state.risk_state is None  # structured PortfolioRiskState slot
@@ -46,7 +45,6 @@ def test_cycle_state_carries_text_block_per_prompt_source():
     """One prompt-context source = one field on the state."""
     fields_for_prompt = {
         "risk_text",
-        "regime_text",
         "timeframe_text",
         "news_text",
         "catalysts_text",

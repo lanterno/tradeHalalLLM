@@ -1,53 +1,46 @@
 """SEC EDGAR 8-K material-event catalyst source.
 
-Public companies file an 8-K within 4 business days of any material
-event — acquisitions, executive departures, FDA decisions, profit
-warnings, restructuring, dividends, accounting irregularities, etc.
-The filings hit EDGAR within minutes and are free + unauthenticated;
-they predate most retail news aggregators by an hour or more.
+Public companies file an 8-K within 4 business days of any material event:
+results, acquisitions, executive departures, profit warnings, and so on. The
+filings reach EDGAR within minutes and are free.
 
-This source pulls each watched ticker's recent 8-Ks and emits one
-:class:`Catalyst` per filing, which the cycle renders into the
-prompt's catalysts block.
+This source reads each watched name's 8-Ks accepted since the last close and
+emits one :class:`Catalyst` per filing.
 
-Design choices:
-
-* **Ticker → CIK map** is loaded once from
-  ``https://www.sec.gov/files/company_tickers.json`` and cached for
-  24h. The map is small (~10k rows) and changes rarely.
-* **Per-CIK submissions endpoint**: ``data.sec.gov/submissions/CIK
-  {cik:010d}.json`` returns the company's recent filings. We keep the
-  last 100, filter for 8-K, and emit Catalysts for those filed in the
-  last ``look_back_hours`` (default 24).
-* **6h in-memory cache** per (ticker, look_back) so we don't hit
-  EDGAR more than once every 6 hours per symbol.
-* **User-Agent enforcement.** SEC will 403 a request without a real
-  contact. Empty user_agent → fetch returns []; the cycle degrades
-  cleanly.
-* **Item-classified kind.** 8-Ks have item numbers (1.01, 2.02, 5.02,
-  8.01, …); the ``kind`` field encodes "8-k:<item>" so the prompt can
-  show the operator which kind of event it was.
+* **The time is EDGAR's acceptance time**, from the filing's own header
+  (``compliance/sec.py``: the submissions list is hours late for a third of
+  them). Most companies report after the close; until 2026-12 the filing date,
+  read as midnight UTC with a 24-hour limit, dropped every such filing before the
+  next morning. When the header can't be read the list's time stands, and says so.
+* **CIKs come from the halal screen** (``ciks``), which holds one for every name it
+  passes; EDGAR's own ticker map is asked only for what is missing there.
+* **Asked again at each look**: the submissions are kept ten minutes, a filing's
+  acceptance time for good, the ticker map for a day. ``SecClient`` paces the
+  requests under EDGAR's limit.
+* **A name EDGAR did not answer for is in ``unread``**, never shown as "no filing".
+* An empty ``user_agent`` (SEC wants a contact) turns the source off.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import date, datetime
+from typing import Any, ClassVar
 
+import httpx
+
+from halal_trader.compliance.sec import SecClient, SecUnavailable, filed_at
+from halal_trader.market_hours import MARKET_TZ, last_close, now_eastern
 from halal_trader.trading.catalysts import Catalyst
 
 logger = logging.getLogger(__name__)
 
 
-_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
-_SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
-
-_FILINGS_CACHE_TTL_S = 6 * 60 * 60  # 6 hours
-_TICKER_MAP_TTL_S = 24 * 60 * 60  # 24 hours
+_FILINGS_TTL_S = 10 * 60
+_TICKER_MAP_TTL_S = 24 * 60 * 60
 
 # A small lookup that turns 8-K item numbers into a short label so the
 # prompt can flag the most-actionable event types directly. The full
@@ -75,168 +68,151 @@ ITEM_LABELS: dict[str, str] = {
 
 
 @dataclass
-class _CacheEntry:
-    fetched_at: float
-    catalysts: list[Catalyst]
-
-
-@dataclass
 class EDGAREightKSource:
-    """A :class:`CatalystSource` over the SEC EDGAR 8-K feed.
+    """A :class:`CatalystSource` over the SEC EDGAR 8-K feed."""
 
-    Required: a non-empty ``user_agent`` (SEC contact). When unset,
-    ``fetch`` quietly returns ``[]`` and the cycle continues on its
-    other catalyst sources.
-    """
+    label: ClassVar[str] = "SEC filings"
 
     user_agent: str
-    look_back_hours: int = 24
-    _client: Any | None = None
-    _ticker_map: dict[str, str] = field(default_factory=dict)  # symbol(upper) → cik(10-digit)
-    _ticker_map_fetched_at: float = 0.0
-    _filings_cache: dict[str, _CacheEntry] = field(default_factory=dict)
+    ciks: Callable[[list[str]], Awaitable[dict[str, int]]] | None = None
+    unread: list[str] = field(default_factory=list)
+    _client: httpx.AsyncClient | None = None
+    _sec: SecClient | None = None
+    _ciks: dict[str, int] = field(default_factory=dict)  # symbol -> CIK
+    _map_at: float | None = None  # when EDGAR's ticker map was read
+    _filings: dict[int, tuple[float, dict[str, Any]]] = field(default_factory=dict)
+    _accepted: dict[str, datetime] = field(default_factory=dict)  # accession -> when
 
     async def fetch(self, symbols: Sequence[str]) -> list[Catalyst]:
+        self.unread = []
         if not symbols or not self.user_agent:
             return []
         try:
-            await self._ensure_ticker_map()
+            await self._ensure_ciks([s.upper() for s in symbols])
         except Exception as exc:  # noqa: BLE001
-            logger.debug("EDGAR ticker-map fetch failed: %r", exc)
+            logger.warning("EDGAR ticker-map fetch failed: %r", exc)
+            self.unread = [self.label]
             return []
 
+        since = last_close(now_eastern())
         out: list[Catalyst] = []
-        for symbol in symbols:
-            sym = symbol.upper()
-            cik = self._ticker_map.get(sym)
-            if cik is None:
-                continue
+        missed = []
+        for symbol in (s.upper() for s in symbols):
+            cik = self._ciks.get(symbol)
             try:
-                cats = await self._fetch_8k_for_cik(sym, cik)
+                if cik is None:
+                    raise LookupError("not in EDGAR's list of tickers")
+                out += await self._filed_since(symbol, cik, since)
             except Exception as exc:  # noqa: BLE001
-                logger.debug("EDGAR 8-K fetch failed for %s: %r", sym, exc)
-                continue
-            out.extend(cats)
+                logger.warning("EDGAR 8-K fetch failed for %s: %r", symbol, exc)
+                missed.append(symbol)
+        if missed:
+            self.unread = [f"{self.label} of {', '.join(missed)}"]
         return out
 
-    # ── Ticker map ────────────────────────────────────────────────
-
-    async def _ensure_ticker_map(self) -> None:
-        if (
-            self._ticker_map
-            and (time.monotonic() - self._ticker_map_fetched_at) < _TICKER_MAP_TTL_S
-        ):
+    async def _ensure_ciks(self, symbols: list[str]) -> None:
+        if self.ciks is not None and not all(s in self._ciks for s in symbols):
+            self._ciks.update(await self.ciks(symbols))
+        if all(s in self._ciks for s in symbols):
             return
-        client = await self._get_client()
-        resp = await client.get(_TICKERS_URL)
-        if resp.status_code != 200:
-            raise RuntimeError(f"ticker map returned {resp.status_code}")
-        # SEC ships the table as ``{"0": {"cik_str": ..., "ticker": ..., "title": ...}, ...}``
-        data = resp.json()
-        out: dict[str, str] = {}
-        for row in data.values():
-            ticker = str(row.get("ticker", "")).upper()
-            cik = row.get("cik_str")
-            if not ticker or cik is None:
-                continue
-            out[ticker] = f"{int(cik):010d}"
-        self._ticker_map = out
-        self._ticker_map_fetched_at = time.monotonic()
+        if self._map_at is not None and time.monotonic() - self._map_at < _TICKER_MAP_TTL_S:
+            return
+        companies = await self._get_sec().companies()
+        self._ciks = {ticker: c.cik for ticker, c in companies.items()} | self._ciks
+        self._map_at = time.monotonic()
 
-    # ── Per-CIK filings ───────────────────────────────────────────
+    async def _filed_since(self, symbol: str, cik: int, since: datetime) -> list[Catalyst]:
+        cached = self._filings.get(cik)
+        if cached and time.monotonic() - cached[0] < _FILINGS_TTL_S:
+            recent = cached[1]
+        else:
+            payload = await self._get_sec().submissions(cik)
+            if payload is None:
+                raise LookupError("EDGAR has no filings under this company")
+            recent = payload["filings"]["recent"]
+            self._filings[cik] = (time.monotonic(), recent)
 
-    async def _fetch_8k_for_cik(self, symbol: str, cik: str) -> list[Catalyst]:
-        cache_key = f"{symbol}:{self.look_back_hours}"
-        cached = self._filings_cache.get(cache_key)
-        if cached and (time.monotonic() - cached.fetched_at) < _FILINGS_CACHE_TTL_S:
-            return list(cached.catalysts)
+        def cell(name: str, i: int) -> str:
+            column = recent.get(name) or []
+            return str(column[i]) if i < len(column) else ""
 
-        client = await self._get_client()
-        resp = await client.get(_SUBMISSIONS_URL.format(cik=cik))
-        if resp.status_code != 200:
-            logger.debug("EDGAR submissions %s returned %d", cik, resp.status_code)
-            return []
-        data = resp.json()
-        recent = data.get("filings", {}).get("recent", {})
-        forms = recent.get("form", []) or []
-        dates = recent.get("filingDate", []) or []
-        primaries = recent.get("primaryDocument", []) or []
-        accessions = recent.get("accessionNumber", []) or []
-        items_lists = recent.get("items", []) or []
-
-        cutoff = datetime.now(UTC) - timedelta(hours=self.look_back_hours)
-        out: list[Catalyst] = []
-        for i, form in enumerate(forms):
+        out = []
+        for i, form in enumerate(recent.get("form") or []):
             if form != "8-K":
                 continue
-            ts = _parse_filing_date(dates[i] if i < len(dates) else "")
-            if ts is None or ts < cutoff:
+            try:
+                filed = date.fromisoformat(cell("filingDate", i))
+            except ValueError:
                 continue
-            items_str = items_lists[i] if i < len(items_lists) else ""
-            items = [it.strip() for it in str(items_str).split(",") if it.strip()]
+            # One accepted after 17:30 carries the next business day's date, never an
+            # earlier one, so the day alone rules out everything older.
+            if filed < since.astimezone(MARKET_TZ).date():
+                continue
+            accession = cell("accessionNumber", i)
+            at, sure = await self._accepted_at(cik, accession, filed, cell("acceptanceDateTime", i))
+            if at < since:
+                continue
+            items = [it.strip() for it in cell("items", i).split(",") if it.strip()]
             label = _summarize_items(items)
-            kind = f"8-k:{items[0]}" if items else "8-k"
-            accession = accessions[i] if i < len(accessions) else ""
-            primary = primaries[i] if i < len(primaries) else ""
-            if accession and primary:
-                acc = accession.replace("-", "")
-                url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc}/{primary}"
-            else:
-                url = ""
+            document = cell("primaryDocument", i)
             out.append(
                 Catalyst(
                     symbol=symbol,
-                    kind=kind,
-                    title=f"8-K filed: {label}" if label else "8-K filed",
-                    timestamp=ts,
+                    kind=f"8-k:{items[0]}" if items else "8-k",
+                    title=f"8-K: {label}" if label else "8-K",
+                    timestamp=at,
                     source="edgar",
-                    url=url,
-                    extra={"items": items, "accession": accession},
+                    url=(
+                        f"https://www.sec.gov/Archives/edgar/data/{cik}/"
+                        f"{accession.replace('-', '')}/{document}"
+                        if accession and document
+                        else ""
+                    ),
+                    extra={"items": items, "accession": accession}
+                    | ({} if sure else {"about": "or up to 5 h earlier"}),
                 )
             )
-        self._filings_cache[cache_key] = _CacheEntry(
-            fetched_at=time.monotonic(), catalysts=list(out)
-        )
         return out
 
-    # ── HTTP client ───────────────────────────────────────────────
+    async def _accepted_at(
+        self, cik: int, accession: str, filed: date, listed: str
+    ) -> tuple[datetime, bool]:
+        """When it was accepted, and whether that is certain (the filing's header).
 
-    async def _get_client(self) -> Any:
-        if self._client is None:
-            import httpx
+        Without a header it is the list's time, which for a third of filings is
+        late by New York's offset from UTC. One still to come is certainly so.
+        """
+        if accession in self._accepted:
+            return self._accepted[accession], True
+        try:
+            at = await self._get_sec().acceptance(cik, accession) if accession else None
+        except (SecUnavailable, httpx.HTTPError) as exc:
+            logger.warning("EDGAR header of %s not read: %r", accession, exc)
+            at = None
+        if at is not None:
+            self._accepted[accession] = at
+            return at, True
+        now = now_eastern()
+        at = filed_at(filed, listed or None)
+        if listed and at > now and (offset := now.utcoffset()) is not None:
+            return at + offset, True
+        return min(at, now), False
 
-            # SEC requires a User-Agent with contact info; failing that
-            # they 403 every request. Set Accept-Encoding too so they
-            # don't gzip-bomb us with a misconfigured client.
-            self._client = httpx.AsyncClient(
-                timeout=10.0,
-                headers={
-                    "User-Agent": self.user_agent,
-                    "Accept": "application/json, application/atom+xml",
-                    "Accept-Encoding": "gzip, deflate",
-                },
-            )
-        return self._client
+    def _get_sec(self) -> SecClient:
+        if self._sec is None:
+            if self._client is None:
+                self._client = httpx.AsyncClient(timeout=10.0)
+            # One retry: a look waits for this, and the next look asks again.
+            self._sec = SecClient(self.user_agent, client=self._client, retries=1, backoff_s=1.0)
+        return self._sec
 
     async def aclose(self) -> None:
         if self._client is not None:
-            try:
-                await self._client.aclose()
-            except Exception:  # noqa: BLE001
-                pass
-            self._client = None
+            await self._client.aclose()
+            self._client = self._sec = None
 
 
 # ── Helpers ───────────────────────────────────────────────────────
-
-
-def _parse_filing_date(s: str) -> datetime | None:
-    if not s:
-        return None
-    try:
-        return datetime.fromisoformat(s).replace(tzinfo=UTC)
-    except ValueError:
-        return None
 
 
 def _summarize_items(items: list[str]) -> str:
@@ -244,9 +220,10 @@ def _summarize_items(items: list[str]) -> str:
     if not items:
         return ""
     parts: list[str] = []
-    for it in items[:3]:  # keep prompt-cheap: at most 3 items per filing
-        # EDGAR sometimes prefixes items as "Item 2.02"; strip that.
-        cleaned = it.replace("Item", "").strip()
-        label = ITEM_LABELS.get(cleaned, cleaned)
+    # EDGAR sometimes prefixes items as "Item 2.02"; strip that. 9.01 only says that
+    # something is attached.
+    numbers = [it.replace("Item", "").strip() for it in items]
+    for number in [n for n in numbers if n != "9.01"][:3]:  # keep prompt-cheap
+        label = ITEM_LABELS.get(number, f"item {number}")
         parts.append(label)
     return "; ".join(parts)

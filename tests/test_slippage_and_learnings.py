@@ -10,6 +10,8 @@ so they re-appear in tomorrow's system prompt.
 
 from __future__ import annotations
 
+from datetime import date
+
 from halal_trader.trading.executor import _compute_slippage_pct
 from halal_trader.trading.strategy import _format_learnings, _format_slippage
 
@@ -86,33 +88,29 @@ def test_learnings_empty_default():
     assert "No prior observations yet." in _format_learnings([])
 
 
-def test_learnings_rendered_as_bullets():
-    obs = ["pattern A: NVDA exits at a loss", "pattern B: too much Tech"]
-    out = _format_learnings(obs)
-    assert "factor them into today" in out
-    assert "pattern A" in out
-    assert "pattern B" in out
-    # Bulleted shape
+DAY = date(2026, 12, 22)
+
+
+def test_learnings_rendered_as_dated_bullets():
+    out = _format_learnings([(DAY, "pattern A: NVDA exits at a loss"), (DAY, "pattern B")])
+    assert "22 Dec: pattern A" in out
+    assert "22 Dec: pattern B" in out
     assert out.count("•") == 2
 
 
 def test_learnings_caps_at_six():
-    obs = [f"obs {i}" for i in range(20)]
-    out = _format_learnings(obs)
+    out = _format_learnings([(DAY, f"obs {i}") for i in range(20)])
     assert out.count("•") == 6
 
 
 def test_learnings_skips_empty_strings():
-    obs = ["real observation", "", "   ", "another real one"]
-    out = _format_learnings(obs)
+    out = _format_learnings([(DAY, "real observation"), (DAY, ""), (DAY, "   ")])
     assert "real observation" in out
-    assert "another real one" in out
-    assert out.count("•") == 2
+    assert out.count("•") == 1
 
 
 def test_learnings_truncates_long_text():
-    long = "x" * 500
-    out = _format_learnings([long])
+    out = _format_learnings([(DAY, "x" * 500)])
     # Each obs is capped at 240 chars in the rendered output.
     assert "x" * 240 in out
     assert "x" * 250 not in out

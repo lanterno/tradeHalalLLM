@@ -1,204 +1,155 @@
-"""FRED-driven macro-catalyst calendar.
+"""The economy's dates: scheduled data releases and the Fed's decisions.
 
-The St. Louis Fed's FRED API publishes scheduled release dates for
-every economic series it tracks. The four releases that move U.S.
-equity index volatility most are:
+* **CPI** (FRED release 10), **the jobs report** (50) and **GDP** (53) come from
+  the St. Louis Fed's release calendar, which gives a day and no hour; all three
+  are published at 08:30 New York time.
+* **The FOMC's decisions** are a fixed list (:data:`FOMC_DECISIONS`), extended
+  each year like the market holidays. FRED has no calendar of the meetings: its
+  release 326, used until 2026-12, is the Summary of Economic Projections, which
+  comes with only four of the eight.
 
-* **CPI** — Consumer Price Index (release_id 10), monthly.
-* **NFP** — Employment Situation (release_id 50), monthly.
-* **FOMC** — Federal Open Market Committee Statement (release_id 326),
-  ~8x/year.
-* **GDP** — Gross Domestic Product (release_id 53), quarterly + revisions.
-
-This module turns those into :class:`Catalyst` rows the existing
-``StockCatalystFeed`` consumes, so each release shows up in the
-prompt's catalysts block.
-
-Design choices:
-
-* **Single async client.** The class accepts an optional injected
-  ``httpx.AsyncClient`` so tests can use a transport mock; in
-  production it owns one.
-* **In-memory cache** keyed on ``(release_id, look_ahead_days)`` with a
-  6h TTL. FRED publishes release dates well in advance — burning a
-  request every cycle is wasteful and rate-limit-adjacent.
-* **Graceful failure.** A 401 (bad key), 429 (rate-limited), or any
-  other error degrades to ``[]`` so the cycle still runs on whatever
-  other catalyst sources are wired.
+The dates become :class:`Catalyst` rows, one per symbol asked for (the shadow
+engine keeps them per name); the prompt's formatter shows each once. A date stays
+until its own day is over in New York. A release FRED did not answer for is named
+in ``unread`` and asked for again at the next fetch.
 """
 
 from __future__ import annotations
 
 import logging
-import time
+import time as _time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import date, datetime, time, timedelta
+from typing import Any, ClassVar
 
 from halal_trader.core.http import redact
+from halal_trader.market_hours import MARKET_TZ, today_eastern
 from halal_trader.trading.catalysts import Catalyst
 
 logger = logging.getLogger(__name__)
 
 
-# Release IDs — verified against FRED's /releases endpoint. These are
-# the four that drive U.S. index vol on the highest-impact tier.
-FRED_RELEASE_IDS: dict[str, int] = {
-    "cpi": 10,
-    "nfp": 50,
-    "fomc": 326,  # FOMC Statement (the meeting, not the minutes)
-    "gdp": 53,
-}
+FRED_RELEASE_IDS: dict[str, int] = {"cpi": 10, "nfp": 50, "gdp": 53}
 
-# Each FRED release maps to a Catalyst ``kind``.
-RELEASE_KINDS: dict[str, str] = {
-    "cpi": "cpi",
-    "nfp": "nfp",
-    "fomc": "fomc",
-    "gdp": "gdp",
-}
+# The second day of each scheduled meeting, when the statement comes out.
+# https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm (read 2026-12-26;
+# the 2027 dates are tentative until the meeting before confirms each).
+FOMC_DECISIONS: tuple[date, ...] = (
+    date(2026, 1, 28),
+    date(2026, 3, 18),
+    date(2026, 4, 29),
+    date(2026, 6, 17),
+    date(2026, 7, 29),
+    date(2026, 9, 16),
+    date(2026, 10, 28),
+    date(2026, 12, 9),
+    date(2027, 1, 27),
+    date(2027, 3, 17),
+    date(2027, 4, 28),
+    date(2027, 6, 9),
+    date(2027, 7, 28),
+    date(2027, 9, 15),
+    date(2027, 10, 27),
+    date(2027, 11, 17),
+)
 
+_TITLES = {
+    "cpi": "CPI (consumer prices)",
+    "nfp": "Jobs report (nonfarm payrolls)",
+    "gdp": "GDP",
+    "fomc": "Fed (FOMC) rate decision",
+}
+_RELEASED_AT = {"cpi": time(8, 30), "nfp": time(8, 30), "gdp": time(8, 30), "fomc": time(14)}
 
 _CACHE_TTL_S = 6 * 60 * 60  # 6 hours
 _API_BASE = "https://api.stlouisfed.org/fred"
 
 
-@dataclass
-class _CacheEntry:
-    fetched_at: float
-    catalysts: list[Catalyst]
+class _Unanswered(RuntimeError):
+    """FRED did not give a release's dates."""
 
 
 @dataclass
 class FREDReleaseCalendarSource:
-    """A :class:`CatalystSource` backed by the FRED release calendar.
+    """A :class:`CatalystSource` of scheduled releases, applied to every symbol asked for."""
 
-    The fetch protocol matches every other source under
-    ``trading.catalysts`` — call ``await source.fetch(symbols)`` and you
-    get a list of :class:`Catalyst` rows.
-
-    Macro releases aren't tied to a single symbol; we apply each one to
-    *every* requested symbol. ``symbol`` is
-    therefore the ticker the operator passed in, not the issuer of the
-    release.
-    """
+    label: ClassVar[str] = "the calendar of economic releases"
 
     api_key: str
     look_ahead_days: int = 30
     enabled_releases: tuple[str, ...] = ("cpi", "nfp", "fomc", "gdp")
+    unread: list[str] = field(default_factory=list)
     _client: Any | None = None
-    _cache: dict[str, _CacheEntry] = field(default_factory=dict)
+    _cache: dict[str, tuple[float, date, list[date]]] = field(default_factory=dict)
 
     async def fetch(self, symbols: Sequence[str]) -> list[Catalyst]:
+        self.unread = []
         if not symbols or not self.api_key:
             return []
-        upcoming = await self._upcoming_release_dates()
-        out: list[Catalyst] = []
-        for symbol in symbols:
-            sym = symbol.upper()
-            for release, ts in upcoming:
-                kind = RELEASE_KINDS.get(release, "macro")
-                out.append(
-                    Catalyst(
-                        symbol=sym,
-                        kind=kind,
-                        title=f"{release.upper()} release",
-                        timestamp=ts,
-                        source="fred",
-                        extra={"release": release},
-                    )
-                )
-        return out
-
-    async def _upcoming_release_dates(self) -> list[tuple[str, datetime]]:
-        """Return [(release_name, timestamp)] for each enabled release."""
-        cache_key = ",".join(sorted(self.enabled_releases)) + f":{self.look_ahead_days}"
-        cached = self._cache.get(cache_key)
-        if cached and (time.monotonic() - cached.fetched_at) < _CACHE_TTL_S:
-            # Re-derive (release, ts) pairs from the cached Catalysts.
-            seen: list[tuple[str, datetime]] = []
-            for c in cached.catalysts:
-                rel = str(c.extra.get("release", "")) or c.kind
-                seen.append((rel, c.timestamp))
-            # Cache stores per-symbol Catalysts; collapse to unique (release, ts).
-            unique: dict[tuple[str, datetime], None] = dict.fromkeys(seen)
-            return list(unique.keys())
-
-        out: list[tuple[str, datetime]] = []
+        today = today_eastern()
+        last = today + timedelta(days=self.look_ahead_days)
+        dated: list[tuple[str, date]] = []
         for release in self.enabled_releases:
-            release_id = FRED_RELEASE_IDS.get(release)
-            if release_id is None:
+            if release == "fomc":
+                days = list(FOMC_DECISIONS)
+                if last > FOMC_DECISIONS[-1]:
+                    self.unread.append("the Fed's meetings after " + str(FOMC_DECISIONS[-1]))
+            elif release in FRED_RELEASE_IDS:
+                try:
+                    days = await self._release_dates(release, today)
+                except Exception as exc:  # noqa: BLE001
+                    # FRED takes its key in the query string, so the error's URL carries it.
+                    logger.warning(
+                        "FRED fetch failed for %s: %s", release, redact(repr(exc), self.api_key)
+                    )
+                    self.unread.append(f"the dates of the {_TITLES[release]}")
+                    continue
+            else:
                 continue
-            try:
-                dates = await self._fetch_release_dates(release_id)
-            except Exception as exc:  # noqa: BLE001
-                # FRED takes its key in the query string, so the error's URL carries it.
-                logger.debug(
-                    "FRED fetch failed for %s: %s", release, redact(repr(exc), self.api_key)
-                )
-                continue
-            for d in dates:
-                out.append((release, d))
-
-        # Cache as Catalysts so we don't redo the assembly above on the next call.
-        cached_catalysts = [
+            dated += [(release, d) for d in days if today <= d <= last]
+        return [
             Catalyst(
-                symbol="*",  # placeholder; per-symbol fan-out happens in fetch()
-                kind=RELEASE_KINDS.get(rel, "macro"),
-                title=f"{rel.upper()} release",
-                timestamp=ts,
-                source="fred",
-                extra={"release": rel},
+                symbol=symbol.upper(),
+                kind=release,
+                title=_TITLES[release],
+                timestamp=datetime.combine(d, _RELEASED_AT[release], MARKET_TZ),
+                source="fomc" if release == "fomc" else "fred",
+                extra={"release": release},
             )
-            for rel, ts in out
+            for symbol in symbols
+            for release, d in dated
         ]
-        self._cache[cache_key] = _CacheEntry(
-            fetched_at=time.monotonic(), catalysts=cached_catalysts
-        )
-        return out
 
-    async def _fetch_release_dates(self, release_id: int) -> list[datetime]:
-        """Pull future release dates for one release_id."""
+    async def _release_dates(self, release: str, today: date) -> list[date]:
+        cached = self._cache.get(release)
+        if cached and cached[1] == today and _time.monotonic() - cached[0] < _CACHE_TTL_S:
+            return cached[2]
         client = await self._get_client()
-        params = {
-            "release_id": release_id,
-            "api_key": self.api_key,
-            "file_type": "json",
-            "include_release_dates_with_no_data": "true",
-            # FRED returns historical dates; we only want upcoming.
-            "realtime_start": datetime.now(UTC).date().isoformat(),
-            "realtime_end": (
-                datetime.now(UTC).date() + timedelta(days=self.look_ahead_days)
-            ).isoformat(),
-            "sort_order": "asc",
-            "limit": 50,
-        }
-        resp = await client.get(f"{_API_BASE}/release/dates", params=params)
-        if resp.status_code != 200:
-            logger.debug(
-                "FRED %s returned %d: %s",
-                release_id,
-                resp.status_code,
-                resp.text[:200],
-            )
-            return []
-        data = resp.json()
-        rows = data.get("release_dates", []) or []
-        out: list[datetime] = []
-        now = datetime.now(UTC)
-        for row in rows:
-            d = row.get("date")
-            if not isinstance(d, str):
-                continue
+        response = await client.get(
+            f"{_API_BASE}/release/dates",
+            params={
+                "release_id": FRED_RELEASE_IDS[release],
+                "api_key": self.api_key,
+                "file_type": "json",
+                "include_release_dates_with_no_data": "true",
+                # FRED returns historical dates; we only want upcoming.
+                "realtime_start": today.isoformat(),
+                "realtime_end": (today + timedelta(days=self.look_ahead_days)).isoformat(),
+                "sort_order": "asc",
+                "limit": 50,
+            },
+        )
+        if response.status_code != 200:
+            raise _Unanswered(f"HTTP {response.status_code}: {response.text[:200]}")
+        days = []
+        for row in response.json().get("release_dates") or []:
             try:
-                # FRED returns YYYY-MM-DD; promote to UTC midnight.
-                ts = datetime.fromisoformat(d).replace(tzinfo=UTC)
-            except ValueError:
+                days.append(date.fromisoformat(row["date"]))
+            except KeyError, TypeError, ValueError:
                 continue
-            if ts >= now:
-                out.append(ts)
-        return out
+        self._cache[release] = (_time.monotonic(), today, days)
+        return days
 
     async def _get_client(self) -> Any:
         if self._client is None:

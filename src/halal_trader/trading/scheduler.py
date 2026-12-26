@@ -190,6 +190,7 @@ class TradingBot:
         self._trading_lock_conn: AsyncConnection | None = None
         # Lazy-built in ``_create_components``; closed in ``shutdown``.
         self._stocks_news: Any | None = None
+        self._market_data: Any | None = None  # the tape's client (trading/tape.py)
         # Stocks-side self-review — wired in ``_create_components`` and
         # called from ``end_of_day``. ``Any`` because the bot's typed
         # ``self_review`` slot on ``TradingCycleService`` is also ``Any``.
@@ -292,6 +293,16 @@ class TradingBot:
         # by the sink). The classifier already had this; the strategy
         # path stayed silent through the 2026-06 quota storm.
         strategy.attach_alert_sink(self._alerts)
+        from halal_trader.core.prompt_log import PromptLog, secrets_of
+        from halal_trader.portfolio.core_account import day_trader_account
+
+        strategy.attach_prompt_log(
+            PromptLog(
+                self.settings.resolve_data_dir(),
+                f"day-{day_trader_account(self.settings.alpaca.paper_trade)}",
+                secrets=secrets_of(self.settings),
+            )
+        )
         self.executor = TradeExecutor(
             self.broker,
             repo,
@@ -354,11 +365,10 @@ class TradingBot:
         )
 
         # Catalyst feed — wires whichever sources are configured; the
-        # cycle renders them into the prompt's RECENT CATALYSTS block.
-        # FRED supplies scheduled CPI/FOMC/NFP/GDP release dates, EDGAR
-        # the 8-K material events the SEC publishes within minutes of
-        # the filing. Empty keys disable each source cleanly. (Nothing
-        # sizes positions off catalysts.)
+        # cycle renders them into the prompt's FILINGS AND DATES block.
+        # FRED supplies the CPI/jobs/GDP dates beside the Fed's own meetings,
+        # EDGAR the 8-K filings since the last close. Empty keys disable each
+        # source cleanly. (Nothing sizes positions off catalysts.)
         catalyst_sources: list[Any] = []
         if self.settings.fred.api_key:
             from halal_trader.trading.fred_catalysts import (
@@ -371,16 +381,16 @@ class TradingBot:
                 EDGAREightKSource,
             )
 
-            catalyst_sources.append(EDGAREightKSource(user_agent=self.settings.edgar.user_agent))
+            catalyst_sources.append(
+                EDGAREightKSource(user_agent=self.settings.edgar.user_agent, ciks=self._ciks)
+            )
 
-        # Fed-speak is always-on (no key required).
+        # A Fed-speech score lived here until 2026-12: the Fed's feed gives a speech's
+        # title and venue, not its text, so it always said "balanced".
         # A Yahoo options-IV source lived here until Yahoo's auth change
         # 401'd every symbol; it was deleted on 2026-10-01 (the last tree
         # with it is 8b4be75: trading/options_iv.py and
         # options_catalyst_adapter.py). Start from there for a new IV provider.
-        from halal_trader.trading.fed_speak_adapter import FedSpeakCatalystSource
-
-        catalyst_sources.append(FedSpeakCatalystSource())
 
         catalyst_feed = StockCatalystFeed(sources=catalyst_sources) if catalyst_sources else None
 
@@ -400,7 +410,7 @@ class TradingBot:
         bundle = self._bundle
         assert bundle is not None  # built alongside repo by initialize()
         stocks_analytics = PerformanceAnalytics(repo)
-        # Yahoo Finance — no API key, 15-min cache inside the collector.
+        # Yahoo Finance — no API key, 10-min cache inside the collector.
         # Closed in :meth:`shutdown` so the underlying ``httpx`` client
         # doesn't leak past process exit.
         # Prefer Finnhub (free-tier 60 req/min, no IP rate-limit issues
@@ -517,6 +527,13 @@ class TradingBot:
                     self.settings.stocks.reactor_entry_size_fraction * 100,
                 )
 
+        # Market data only: no path to an order. The account's own keys read it.
+        from halal_trader.data.alpaca_market import AlpacaMarketData
+        from halal_trader.trading.tape import TapeReader
+
+        if use_alpaca:
+            self._market_data = AlpacaMarketData.from_settings(self.settings)
+
         # Cycle service — owns the intraday trading logic
         self.cycle_service = TradingCycleService(
             broker=self.broker,
@@ -531,6 +548,7 @@ class TradingBot:
             analytics=stocks_analytics,
             self_review=stocks_self_review,
             news_collector=self._stocks_news,
+            tape_reader=TapeReader(self._market_data) if self._market_data else None,
             # Multi-timeframe trend alignment (1H/1D/1W via Alpaca) — the strongest
             # signal in halabot's per-source attribution. Uses the shared
             # signals.timeframes math; errors degrade to an empty block (cycle-safe).
@@ -548,6 +566,18 @@ class TradingBot:
         )
 
         logger.info("Trading bot initialized successfully")
+
+    async def _ciks(self, symbols: list[str]) -> dict[str, int]:
+        """The SEC's number of each company on the newest halal screen."""
+        from halal_trader.halal import strict
+
+        if self._engine is None:
+            return {}
+        as_of = await strict.newest_screen(self._engine, on_or_before=today_eastern())
+        if as_of is None:
+            return {}
+        rows = await strict.screen_rows(self._engine, as_of, symbols=symbols)
+        return {r.symbol: r.cik for r in rows if r.cik is not None}
 
     async def recommend(self, *, is_retry: bool = False) -> None:
         """Pre-market job: generate the advisory halal stock-of-the-day.
@@ -675,6 +705,11 @@ class TradingBot:
                 await self._stocks_news.close()
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Stock news collector close failed: %r", exc)
+        if self._market_data is not None:
+            try:
+                await self._market_data.aclose()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Market data client close failed: %r", exc)
         await self._broker_client.disconnect()
         await self._release_trading_lock()
         self._running = False

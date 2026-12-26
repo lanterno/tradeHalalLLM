@@ -87,7 +87,7 @@ def test_level_3_is_the_configured_settings() -> None:
     assert lim.max_drawdown_pct == s.max_drawdown_pct
     assert lim.max_portfolio_heat_pct == s.max_portfolio_heat_pct
     assert lim.max_stop_distance_pct is None
-    assert "Default to 8–15% of portfolio_value" in SYSTEM_PROMPT
+    assert "Default to 8–15% of portfolio value" in SYSTEM_PROMPT
 
 
 def test_each_level_allows_at_least_as_much_risk_as_the_one_below() -> None:

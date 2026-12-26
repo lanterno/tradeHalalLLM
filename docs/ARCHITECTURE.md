@@ -52,14 +52,20 @@ template (`core/cycle.py`):
    first equity in `daily_pnl`.
 3. **Inputs**: the halal universe (`halal/cache.py`), account and positions,
    snapshots and 60 days of bars per symbol, the portfolio risk engine
-   (`portfolio/risk.py`), multi-timeframe alignment (`signals/timeframes.py`),
-   catalysts (FRED, SEC 8-K, Fed speak), the newest ticker-tagged headlines,
-   recent performance (`portfolio/analytics.py`) and active self-review
-   adjustments. Stages live in `core/cycle_stages.py`.
+   (`portfolio/risk.py`), today's tape of the whole market, 16 minutes late, for each
+   name and SPY (`trading/tape.py`), multi-timeframe alignment (`signals/timeframes.py`),
+   8-K filings since the last close and the dates of economic releases
+   (`trading/catalysts.py`), headlines since the last close (one line an article, two a
+   company), recent performance (`portfolio/analytics.py`) and this account's own
+   self-review observations. Stages live in `core/cycle_stages.py`. A source that did
+   not answer is shown as "not known", never as nothing.
 4. **One LLM call** (`trading/strategy.py`): Claude, told to
    answer through the `submit_decisions` tool. A reply without that call, or
    missing required fields, is a
-   *failed* call, recorded and alerted, never a silent hold.
+   *failed* call, recorded and alerted, never a silent hold. Each prompt is kept beside
+   its decision for 90 days (`core/prompt_log.py`: `prompts/<book>/<day>/<id>.json.gz` in
+   the data volume). No call is made when nothing is held and buys are already refused
+   for the day.
 5. **Execution** (`trading/executor.py`), then a heartbeat.
 
 ### Orders: where the invariants live

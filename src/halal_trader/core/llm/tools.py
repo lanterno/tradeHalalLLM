@@ -95,15 +95,17 @@ _DECISION_SCHEMA: dict[str, Any] = {
         "stop_loss": {
             "type": "number",
             "description": (
-                "Optional per-decision stop-loss price (USD, absolute). "
-                "Override the default — omit to use the configured percentage."
+                "Stop-loss price of a buy (USD, absolute), below the current price. "
+                "Always give one: without it only a crash stop rests 5% below the fill. Leave "
+                "it out for a sell or a hold."
             ),
         },
         "target_price": {
             "type": "number",
             "description": (
-                "Optional per-decision take-profit price (USD, absolute). "
-                "Override the default — omit to use the configured percentage."
+                "Take-profit price of a buy (USD, absolute). The whole position is sold as "
+                "soon as the price reaches it. There is no default: leave it out to let the "
+                "trade run to its stop, your own sale or the end of the day."
             ),
         },
         "thesis_tag": {

@@ -34,6 +34,7 @@ def _shutdown_ready(bot: TradingBot) -> TradingBot:
     bot._news_reactor_task = None
     bot._monitor_task = None
     bot._stocks_news = None
+    bot._market_data = None
     bot._broker_client = MagicMock(disconnect=AsyncMock())
     bot._release_trading_lock = AsyncMock()  # type: ignore[method-assign]
     return bot

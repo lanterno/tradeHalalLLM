@@ -4,24 +4,32 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import Any
 
+from halal_trader.core.heartbeat import DAILY_JOBS, STOCK_EOD
 from halal_trader.core.llm.prompts import register as _register_prompt
-from halal_trader.core.num import to_float
 from halal_trader.core.strategy import BaseStrategy
 from halal_trader.db.repos import LlmDecisionRepo
 from halal_trader.domain.models import Account, Position, TradingPlan
 from halal_trader.domain.ports import LLMBackend
-from halal_trader.market_hours import today_eastern
+from halal_trader.market_hours import MARKET_TZ, effective_close_time, now_eastern
+from halal_trader.research.intraday_entry import BENCHMARK
+from halal_trader.sentiment.events import SHARE_CLASSES
+from halal_trader.trading.bars import parse_snapshot
 from halal_trader.trading.executor import MIN_FRACTIONAL_BUY_USD
+from halal_trader.trading.tape import Tape, from_daily
 
 logger = logging.getLogger(__name__)
+
+_QUARTERS_SHOWN = 8  # the last two hours of quarter-hour prices
 
 
 SYSTEM_PROMPT = """\
 You are a disciplined stock trader AI running a FAST-IN, SLOW-OUT strategy. \
 Be FAST on a real setup, whether the price, the news or both make it. Be \
-PATIENT on exits: once a trade is working, let the winner run and exit only on \
+PATIENT on exits: once a trade is working, let the winner run and sell only on \
 a real structural break, not on noise or a small pullback. Cash is a position: \
 a cycle with no entry is a good answer when nothing clears the bar below.
 
@@ -30,38 +38,45 @@ WHAT THE MEASUREMENTS SAY (read before every entry):
 entry has no free edge to pay it: across 2016-2024, buying the largest halal \
 names at a random cycle and holding to the close matched SPY before costs and \
 lost the cost after them.
-- Chasing is worse than random: buying a name already up more than 0.5% on the \
-day with heavy volume trailed SPY to the close by about 0.17% per entry, net \
-(t below -9 in both test windows). Being up today is not by itself a reason \
-to buy: say why this name should go on from here.
-- Your own fills in October 2026, scored against SPY, trailed the market from \
-the buy to the close; your sells were right (what you sold kept falling). \
-Fewer, better entries is where the improvement is.
+- Chasing is worse than random: buying a name up more than 0.5% since that day's \
+open, on more volume than usual for that hour, trailed SPY to the close by about \
+0.17% per entry, net (t below -9 in both test windows). MARKET DATA marks the \
+names in that group now ("chased: YES"). The test says nothing about a gap \
+overnight: a name up since the last close but not since the open is outside it. \
+Being up today is not by itself a reason to buy: say why this name should go on \
+from here.
+- This strategy's fills on a paper account in October 2026 (another model decided \
+them), scored against SPY, trailed the market from the buy to the close; its \
+sells were right (what it sold kept falling). Fewer, better entries is where the \
+improvement is.
 
 RULES:
 1. You ONLY trade stocks from the provided halal-compliant list.
-2. You make ONLY intraday trades — all positions must be closeable by market close.
+2. You make ONLY intraday trades: the code sells whatever you still hold ten \
+minutes before the close.
 3. Enter only on a setup with a specific reason to expect this name to beat the \
-market from here to the close, and favorable risk/reward (target ≥2:1). The reason \
+market from here to the close, and favorable risk/reward (the gain you expect at \
+least twice the distance to your stop). The reason \
 may come from the price itself (a pullback that holds in an uptrend, a reversal off \
 support, a break of a prior high early in its move, holding up while its sector \
 falls), from news, or from both. News is ONE input among the others: a fresh \
 catalyst that price confirms raises conviction and size, and adverse news lowers \
 them, but the absence of news NEVER rules out a buy or a sell. "Momentum", \
 "strength" or "the sector is up" alone is not a specific reason.
-4. Each trade must have clear reasoning + a defined stop_loss + target_price.
+4. Every buy needs its reason and a stop_loss below the price. target_price is \
+optional, and it is an order, not a reference: see EXITS.
 5. Position size: no single position above {max_position_pct:.0%} of \
-**portfolio_value** (NOT buying_power — buying_power includes margin and is \
-2x portfolio_value by default; you must NOT use margin for position sizing). \
-Default to 8–15% of portfolio_value on typical entries. Size UP toward the cap \
+**portfolio value** (NOT buying power, which on some accounts includes margin: \
+never size from borrowed money). \
+Default to 8–15% of portfolio value on typical entries. Size UP toward the cap \
 only when several independent signals clearly agree. \
 {quantity_rule}
 6. Daily loss limit is {daily_loss_limit:.0%}. Only become defensive when you're \
 already past 60% of that floor — not preemptively on news headlines alone.
 7. Maximum simultaneous open positions: {max_positions}. There is no target \
 count: hold as many positions as there are real setups, often none or one.
-8. TRANSACTION COST AWARENESS: each round-trip eats ~0.1–0.3% in slippage + \
-spread. CURRENT POSITIONS shows the holding time on each line. A HARD \
+8. TRANSACTION COST AWARENESS: each round-trip eats about 0.1% in slippage + \
+spread, more when the price is moving fast. POSITIONS shows the holding time on each line. A HARD \
 EXECUTOR GATE rejects any SELL of a position younger than 30 min — the \
 "⚠ SELL BLOCKED (<30min)" tag flags this in the prompt. DO NOT waste a \
 decision slot on a SELL the executor will reject; pick a position that has \
@@ -71,7 +86,7 @@ SELL candidate — not the freshest one. Stop-loss exits go through the \
 monitor's separate code path and bypass this gate.
 
    ALSO: the RECENTLY CLOSED block lists symbols you EXITED in the last \
-60 min. Re-buying them on a similar macro thesis is the same whipsaw bug \
+two hours. Re-buying them on a similar macro thesis is the same whipsaw bug \
 viewed from the other side. Only re-enter a recently-closed symbol when \
 market structure has MEASURABLY changed since the exit — e.g. a fresh \
 breakout above the prior intraday high, a new catalyst headline, a regime \
@@ -84,126 +99,96 @@ POSITIONING PHILOSOPHY:
 - A missed trade costs nothing; a trade without an edge costs the round trip.
 - "Uncertain" macro context (FOMC, CPI, Fed speakers) is neither a reason to \
 trade nor a reason to hide: judge the setup, not the calendar.
-- Prefer liquid, large-cap stocks for easier fills.
-- Stops below entry to cap losers; on entry set a target as a reference, but \
-treat it as a milestone, NOT a hard ceiling — see EXIT DISCIPLINE below.
 
-EXIT DISCIPLINE — SLOW OUT (let winners run):
-- Do NOT reflexively sell a position just because it tagged its target_price \
-or is up a few percent. A winner that's still trending is your best position — \
-selling it to "lock in" a small gain and rotating into a fresh, unproven entry \
-is how edge leaks away to slippage.
-- Only SELL a WINNING position when its structure has actually broken: it loses \
-a key moving average / prior swing low, momentum clearly rolls over, or a fresh \
-adverse catalyst hits. "It's up and I'm nervous" is not a thesis.
-- Cut LOSERS quickly via the stop — patience is for winners, not for hope.
-- A separate position monitor enforces stop-loss, a WIDE trailing stop, and a \
-structural trend-break exit between your cycles. Some positions (news-momentum \
-reactor entries) are managed entirely by that monitor and are LOCKED from your \
-SELLs — don't waste a decision slot trying to close them; the monitor will exit \
-them on the trailing stop / trend-break.
+EXITS: WHAT THE CODE DOES, AND WHAT IS LEFT TO YOU:
+- The code sells the whole position when the price falls to your stop_loss (the \
+stop rests at the broker), and the whole position as soon as the price reaches \
+your target_price. So a near target cuts the winner you want to let run: set one \
+only where you want to be out, or leave it out and let the trade run.
+- There is NO trailing stop. Nothing protects a gain between your entry and your \
+target except your own SELL at a later look, and looks are 15 minutes apart.
+- SLOW OUT: only SELL a WINNING position when its structure has actually broken: \
+it loses a key moving average or a prior swing low, momentum clearly rolls over, \
+or a fresh adverse catalyst hits. "It's up and I'm nervous" is not a thesis. \
+Selling it to "lock in" a small gain and rotating into a fresh, unproven entry is \
+how edge leaks away to slippage.
+- Cut LOSERS quickly via the stop: patience is for winners, not for hope.
 
-You MUST respond with valid JSON matching this exact schema:
-{{
-  "decisions": [
-    {{
-      "action": "buy" | "sell" | "hold",
-      "symbol": "TICKER",
-      "quantity": <{quantity_type}>,
-      "confidence": <float 0-1>,
-      "reasoning": "<brief explanation>",
-      "target_price": <float or null>,
-      "stop_loss": <float or null>
-    }}
-  ],
-  "market_outlook": "<1-2 sentence market assessment>",
-  "risk_notes": "<any risk concerns>"
-}}
+WHAT YOU ARE SHOWN: a figure given as "not known" could not be read. It is not a \
+nought and not a sign that nothing happened; do not reason from it.
 
+Answer by calling submit_decisions once. `quantity` is in shares ({quantity_type}). \
 An empty decisions list is the right answer whenever no setup clears rule 3. \
 Do not fill a cycle with a trade to have traded.
 """
 
 USER_PROMPT_TEMPLATE = """\
-=== PORTFOLIO STATUS ===
-Buying Power: ${buying_power:,.2f}
-Portfolio Value: ${portfolio_value:,.2f}
-Cash: ${cash:,.2f}
-Today's P&L: ${today_pnl:+,.2f} ({today_pnl_pct:+.2%})
+=== NOW ===
+{clock_text}
 
-=== CURRENT POSITIONS ===
+=== ACCOUNT ===
+Portfolio value: ${portfolio_value:,.2f} | Cash: ${cash:,.2f} | \
+Buying power: ${buying_power:,.2f}
+P&L since this morning: ${today_pnl:+,.2f} ({today_pnl_pct:+.2%})
+
+=== POSITIONS ===
 {positions_text}
-
-=== CAPACITY STATUS ===
 {capacity_text}
-
-=== SECTOR EXPOSURE ===
 {sector_text}
 
-=== RECENTLY CLOSED (last 60 min) ===
+=== RECENTLY CLOSED (last two hours) ===
 {recent_closed_text}
 
-=== SLIPPAGE TRACKING (recent fills) ===
-{slippage_text}
+=== THIS ACCOUNT'S RESULTS ===
+Closed trades, last 7 days: {performance_text}
+Cost of the recent fills: {slippage_text}
+Reviews of its closed trades: {learnings_text}
 
-=== SELF-REVIEW LEARNINGS (from prior sessions) ===
-{learnings_text}
-
-=== HALAL-COMPLIANT STOCK UNIVERSE ===
+=== STOCKS YOU MAY BUY (halal-screened) ===
 {halal_symbols}
 
-=== MARKET DATA (last trade, and the move since the previous close) ===
-You are shown no bid, no ask and no running volume for today: the only ones we \
-can get live come from one small exchange and say nothing about the market. So \
-never call a spread wide, a fill poor or a session thin: you cannot see it. Every \
-name here is a large, heavily traded US stock.
-{snapshots_text}
+=== MARKET DATA ===
+{market_text}
 
-=== RECENT PRICE BARS (5-day daily; V is the whole market's volume) ===
-{bars_text}
+=== THE SESSIONS BEFORE TODAY (whole market; O open, H high, L low, C close, V volume) ===
+{days_text}
 
-=== RECENT PERFORMANCE (rolling) ===
-{performance_text}
-
-=== ACTIVE STRATEGY ADJUSTMENTS ===
-{active_adjustments}
-
-=== RECENT NEWS HEADLINES ===
-{news_text}
-
-=== SENTIMENT ANALYSIS ===
-{sentiment_text}
-
-=== PORTFOLIO RISK ===
-{risk_text}
-
-=== MARKET REGIME ===
-{regime_text}
-
-=== MULTI-TIMEFRAME ANALYSIS ===
+=== TREND, HOURLY TO WEEKLY ===
+From hourly, daily and weekly bars; the hourly ones are up to 45 minutes old, the \
+others up to a day. The \
+number is the agreement of the three, from -1 (all down) to +1 (all up). Levels are \
+the nearest below and above the last price (BB: 20-bar Bollinger band).
 {timeframe_text}
 
-=== RECENT CATALYSTS (news / earnings / insider) ===
+=== HEADLINES SINCE THE LAST CLOSE ===
+The newest only, at most two a company: a story from earlier today may be missing here \
+and still be what moves a stock. The time is the feed's, which can be later than the event.
+{news_text}
+
+=== FILINGS AND DATES ===
 {catalysts_text}
 
-Based on this data, what trades should I make right now? \
-Remember: optimize for 1%+ daily return with proper risk management.
+=== RISK ===
+{risk_text}
+
+What do you do now? Aim: beat SPY from the entry to the close by more than the 0.1% a \
+round trip costs. Otherwise return no decisions.
 """
 
 
 # How rule 5 turns a target size into an order. A small live account cannot buy
 # one whole share of anything in the universe, so it trades fractions.
 WHOLE_SHARES = (
-    "Quantity = floor((target_pct × portfolio_value) / current_price).",
-    "integer",
+    "Quantity = floor((target_pct × portfolio value) / last price).",
+    "whole shares only",
 )
 FRACTIONAL_SHARES = (
     "This is a small real-money account: buy FRACTIONS of a share. "
-    "Quantity = (target_pct × portfolio_value) / current_price, rounded DOWN to 6 decimals. "
+    "Quantity = (target_pct × portfolio value) / last price, rounded DOWN to 6 decimals. "
     f"An order must be worth at least ${MIN_FRACTIONAL_BUY_USD:.2f} or it is refused, so size "
     f"each buy between ${MIN_FRACTIONAL_BUY_USD:.2f} and the cap, even where that is more than "
-    "the default percentage or a risk-adjusted limit shown below.",
-    "number",
+    "the default percentage or a suggested limit in the RISK block.",
+    "fractions allowed, six decimals",
 )
 
 
@@ -286,25 +271,18 @@ def _format_slippage(rows: list[dict[str, Any]], *, limit: int = 20) -> str:
     )
 
 
-def _format_learnings(observations: list[str]) -> str:
-    """Render self-review observations from prior cycles as bullet
-    points so the LLM can incorporate learnings across sessions.
-
-    Yesterday's EOD self-review surfaced "NVDA trades show a pattern
-    of holding positions for several hours and exiting with losses,
-    indicating poten[tial issues]" — that insight was logged once and
-    forgotten. Persisting + re-injecting these turns the self-review
-    into a feedback loop.
-    """
-    if not observations:
+def _format_learnings(observations: list[tuple[date, str]]) -> str:
+    """Self-review observations on this account's trades, each with its date."""
+    lines = [
+        f"  • {day.day} {day:%b}: {text.strip()[:240]}"
+        for day, text in observations
+        if text.strip()
+    ]
+    if not lines:
         return "No prior observations yet."
-    lines = ["These patterns were flagged in earlier sessions — factor them into today:"]
-    for obs in observations[:6]:
-        text = obs.strip()
-        if not text:
-            continue
-        lines.append(f"  • {text[:240]}")
-    return "\n".join(lines)
+    return "\n".join(
+        ["patterns in a few trades, which prove little; weigh them, do not obey them:", *lines[:6]]
+    )
 
 
 def _gate_remaining_minutes(
@@ -396,7 +374,7 @@ def _format_recent_closed(
     stay authoritative (this rendering is advisory only).
     """
     if not rows:
-        return "No closed trades in the last 60 min."
+        return "No closed trades in the last two hours."
     from datetime import UTC, datetime
 
     now = datetime.now(UTC)
@@ -587,74 +565,199 @@ def _format_symbol_headroom(
     return "\n".join(lines)
 
 
-def _format_snapshots(snapshots: dict[str, Any]) -> str:
-    """One line per symbol: last price and move vs previous close.
-
-    Not the quote, nor the day's volume. The live snapshot is IEX's alone: on
-    2026-12-23 it had AAPL at 342.53 bid, 359.63 ask, and 2 to 6% of the shares
-    that traded, beside daily bars that carry the whole market's. Ten of that
-    day's 26 cycles gave wide quotes as a reason, and nearly all a thin session.
-
-    This used to read ``latest_trade.price``/``latest_quote.bid_price`` -- keys
-    the live server never sends -- so every live cycle showed the model
-    ``Price=$N/A`` for every symbol (assessment trading#2).
-    """
-    from halal_trader.trading.bars import parse_snapshot
-
-    if not snapshots:
-        return "No snapshot data available."
-    lines = []
-    for sym, data in snapshots.items():
-        snap = parse_snapshot(data, sym)
-        if snap is None:
-            lines.append(f"  {sym}: no snapshot")
-            continue
-        price, prev_close = snap.last_trade, snap.prev_close
-        if price is None:
-            lines.append(f"  {sym}: no last price in snapshot")
-            continue
-        move = (
-            f" ({price / prev_close - 1:+.2%} vs prev close ${prev_close:.2f})"
-            if prev_close
-            else ""
+def format_clock(now: datetime, *, lockout_minutes: int) -> str:
+    """The time, when the market closes, and what the code does before it."""
+    now = now.astimezone(MARKET_TZ)
+    close = datetime.combine(now.date(), effective_close_time(now.date()), MARKET_TZ)
+    early = close.hour < 16
+    flat = DAILY_JOBS[STOCK_EOD]
+    flat_at = flat.early_close_at if early and flat.early_close_at else flat.at
+    text = (
+        f"{now:%A} {now.day} {now:%B %Y}, {now:%H:%M} ET. The market closes at {close:%H:%M} "
+        f"today{' (early close)' if early else ''}, in {_span(close - now)}."
+    )
+    if lockout_minutes > 0:
+        text += (
+            f" The code refuses every new buy from "
+            f"{close - timedelta(minutes=lockout_minutes):%H:%M}"
         )
-        lines.append(f"  {sym}: last ${price:.2f}{move}")
-    return "\n".join(lines)
+        text += f" and sells whatever is still held at {flat_at:%H:%M}."
+    else:
+        text += f" The code sells whatever is still held at {flat_at:%H:%M}."
+    return text
 
 
-def _format_bars(bars: dict[str, Any], *, last_n: int = 5) -> str:
-    """The last ``last_n`` daily bars per symbol, one compact line each. The bar of
-    a session still open says so and leaves its volume out: a part of a day beside
-    whole ones reads as a quiet day.
+def _span(left: timedelta) -> str:
+    minutes = max(0, round(left.total_seconds() / 60))
+    hours, rest = divmod(minutes, 60)
+    return f"{hours} h {rest:02d} min" if hours else f"{rest} min"
 
-    This used to dump the raw 60-day response envelope (about 5k characters
-    per symbol, up to 20 symbols a cycle) under a "5-day" header, because the
-    live payload is a dict, not the list the formatter expected.
+
+def _move(price: float | None, base: float | None) -> float | None:
+    return price / base - 1 if price and base else None
+
+
+def _pct(move: float | None) -> str:
+    return f"{move:+.2%}" if move is not None else "not known"
+
+
+def _mean(moves: list[float | None]) -> str:
+    known = [m for m in moves if m is not None]
+    return f"{sum(known) / len(known):+.2%}" if known else "not known"
+
+
+@dataclass(frozen=True, slots=True)
+class _Line:
+    """One name as MARKET DATA shows it, with the two moves its sector averages."""
+
+    text: str
+    since_close: float | None = None
+    since_open: float | None = None
+
+
+def _market_line(symbol: str, snapshot: Any, tape: Tape, now: datetime) -> _Line:
+    snap = parse_snapshot(snapshot, symbol) if snapshot else None
+    price = snap.last_trade if snap else None
+    at = snap.last_trade_at if snap else None
+    close = tape.prev_close(symbol)
+    name = tape.of(symbol)
+    if price is None:
+        head = f"  {symbol}: last price not known"
+    elif at is not None and at.astimezone(MARKET_TZ).date() < tape.today:
+        # Yesterday's last trade: its move is not today's.
+        head = f"  {symbol}: no trade seen yet today"
+        price = None
+    else:
+        old = (now - at).total_seconds() / 60 if at else 0.0
+        head = f"  {symbol}: ${price:.2f}" + (f" ({old:.0f} min old)" if old >= 2 else "")
+    since_close, since_open = _move(price, close), _move(price, name.open)
+    base = f" (${close:.2f})" if close else ""
+    head += f" | since the last close{base}: {_pct(since_close)}"
+    if tape.through is None:
+        return _Line(head, since_close)
+    head += f" | since today's open: {_pct(since_open)}"
+    if symbol != BENCHMARK:
+        chased = tape.chased(symbol, price)
+        head += f" | chased: {'not known' if chased is None else 'YES' if chased else 'no'}"
+    if name.open is None:
+        return _Line(f"{head}\n    today's tape: not known", since_close)
+    volume = f"{name.volume_ratio:.2f}x" if name.volume_ratio is not None else "not known"
+    tail = (
+        f"    open {name.open:.2f}, high {name.high:.2f}, low {name.low:.2f}, last {name.last:.2f}"
+    )
+    if name.quarters:
+        shown = name.quarters[-_QUARTERS_SHOWN:]
+        tail += f"; volume {volume}; quarter hours: " + " ".join(
+            f"{q:.2f}" if q is not None else "-" for q in shown
+        )
+    return _Line(f"{head}\n{tail}", since_close, since_open)
+
+
+def _format_market(
+    symbols: list[str],
+    snapshots: dict[str, Any],
+    tape: Tape,
+    *,
+    sectors: dict[str, str],
+    now: datetime,
+) -> str:
+    """SPY, then the names by sector: the last trade, and the whole market's tape.
+
+    Not the live quote, nor the live volume. The live snapshot is IEX's alone: on
+    2026-12-23 it had AAPL at 342.53 bid, 359.63 ask, and 2 to 6% of the shares
+    that traded. Ten of that day's 26 looks gave wide quotes as a reason.
     """
-    from halal_trader.trading.bars import extract_bar_dicts
-
-    if not bars:
-        return "No bar data available."
-    today = today_eastern().isoformat()
-    lines = []
-    for sym, data in bars.items():
-        rows = extract_bar_dicts(data)[-last_n:]
-        if not rows:
-            lines.append(f"  {sym}: no bars")
-            continue
-        lines.append(f"  {sym}:")
-        for bar in rows:
-            day = str(bar.get("t", bar.get("timestamp", "")))[:10]
-            o, h, low, c = (
-                to_float(bar.get(k, bar.get(lk)))
-                for k, lk in (("o", "open"), ("h", "high"), ("l", "low"), ("c", "close"))
+    lines = [
+        "Each name's first line is live: its last trade on one exchange, seconds old unless an "
+        "age is shown."
+    ]
+    if tape.through is not None:
+        quarter = tape.quarter()
+        lines.append(
+            "The indented line under it is the whole market's tape, which reaches us late: it runs "
+            f"to {tape.through:%H:%M} ET."
+        )
+        if quarter is not None:
+            count = min(_QUARTERS_SHOWN, _quarters_done(tape))
+            first = quarter - timedelta(minutes=15 * (count - 1))
+            span = f"from {first:%H:%M} to {quarter:%H:%M}" if count > 1 else f"at {quarter:%H:%M}"
+            lines.append(
+                f"'volume' is the day's shares to {quarter:%H:%M} against the usual by that hour "
+                "(1.00x: the average of the last 20 full sessions). 'quarter hours' are the "
+                f"prices at each quarter hour {span}, oldest first."
             )
-            v = to_float(bar.get("v", bar.get("volume")))
-            if None in (o, h, low, c):
-                continue
-            tail = " (today so far)" if day == today else f" V={(v or 0):,.0f}"
-            lines.append(f"    {day}: O={o:.2f} H={h:.2f} L={low:.2f} C={c:.2f}{tail}")
+        lines.append(
+            "'chased: YES' is the group the test found to lose: now up more than 0.5% since "
+            "today's open, on more volume than usual."
+        )
+    elif tape.unread:
+        lines.append(
+            "The whole market's tape could not be read at this look: today's open, range, volume "
+            "and whether a name is chased are not known."
+        )
+    else:
+        lines.append(
+            "The whole market's tape reaches us 15 minutes late: today's open, range, volume and "
+            "whether a name is chased are not known yet."
+        )
+    lines.append(
+        "You are shown no bid and no ask: the only live ones come from one small exchange. So "
+        "never call a spread wide or a fill poor. Every name here is a large, heavily traded "
+        "US stock."
+    )
+    lines.append("The market:")
+    lines.append(_market_line(BENCHMARK, snapshots.get(BENCHMARK), tape, now).text)
+
+    groups: dict[str, list[str]] = {}
+    for symbol in symbols:
+        groups.setdefault(sectors.get(symbol.upper(), "Sector not known"), []).append(symbol)
+    for sector, names in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
+        rows = [_market_line(s, snapshots.get(s), tape, now) for s in names]
+        title = sector
+        if len(rows) > 1:
+            title += (
+                f" (average of the {len(rows)} names below: "
+                f"{_mean([r.since_close for r in rows])} since the last close"
+            )
+            if tape.through is not None:
+                title += f", {_mean([r.since_open for r in rows])} since the open"
+            title += ")"
+        lines.append(f"{title}:")
+        lines += [r.text for r in rows]
     return "\n".join(lines)
+
+
+def _quarters_done(tape: Tape) -> int:
+    """How many quarter hours of today the tape has finished."""
+    return max((len(n.quarters) for n in tape.names.values()), default=0)
+
+
+def _format_days(symbols: list[str], tape: Tape, *, last_n: int = 5) -> str:
+    """The last ``last_n`` sessions before today, one line a name."""
+    lines = []
+    for symbol in symbols:
+        days = tape.of(symbol).days[-last_n:]
+        lines.append(
+            f"  {symbol}: "
+            + (
+                " | ".join(
+                    f"{b.day.day} {b.day:%b} O{b.open:.2f} H{b.high:.2f} L{b.low:.2f} "
+                    f"C{b.close:.2f} V{b.volume / 1e6:.1f}M"
+                    for b in days
+                )
+                or "not known"
+            )
+        )
+    return "\n".join(lines)
+
+
+def _format_universe(symbols: list[str]) -> str:
+    text = ", ".join(symbols)
+    listed = {s.upper() for s in symbols}
+    twins = [(a, b) for b, a in SHARE_CLASSES.items() if a in listed and b in listed]
+    return text + "".join(
+        f"\n{a} and {b} are two share classes of one company: the same bet twice." for a, b in twins
+    )
 
 
 class TradingStrategy(BaseStrategy):
@@ -700,21 +803,29 @@ class TradingStrategy(BaseStrategy):
         snapshots: dict[str, Any],
         bars: dict[str, Any],
         today_pnl: float = 0.0,
-        sentiment_text: str = "Sentiment data: not available",
+        tape: Tape | None = None,
+        now: datetime | None = None,
+        lockout_minutes: int = 30,
         risk_text: str = "",
         catalysts_text: str = "",
-        regime_text: str = "",
         timeframe_text: str = "",
         performance_text: str = "",
         active_adjustments: str = "",
         news_text: str = "",
-        recent_closed_text: str = "No closed trades in the last 60 min.",
+        recent_closed_text: str = "No closed trades in the last two hours.",
         slippage_text: str = "No slippage data yet.",
         learnings_text: str = "No prior observations yet.",
         holding_minutes_by_symbol: dict[str, float] | None = None,
     ) -> TradingPlan:
         portfolio_value = account.portfolio_value or account.equity or 100000
         today_pnl_pct = today_pnl / portfolio_value if portfolio_value else 0
+        now = (now or now_eastern()).astimezone(MARKET_TZ)
+        tape = tape or from_daily(bars, today=now.date(), unread=True)
+        sectors = (
+            await self._sectors(sorted({*halal_symbols, *(p.symbol for p in positions)}))
+            if self._sectors
+            else None
+        )
 
         system = SYSTEM_PROMPT.format(
             max_position_pct=self._max_position_pct,
@@ -724,7 +835,9 @@ class TradingStrategy(BaseStrategy):
             quantity_type=self._quantity_type,
         )
 
+        reviews = "\n".join(part for part in (learnings_text, active_adjustments) if part)
         user_prompt = USER_PROMPT_TEMPLATE.format(
+            clock_text=format_clock(now, lockout_minutes=lockout_minutes),
             buying_power=account.buying_power,
             portfolio_value=portfolio_value,
             cash=account.cash,
@@ -743,22 +856,21 @@ class TradingStrategy(BaseStrategy):
                 positions,
                 portfolio_value,
                 self._max_sector_pct,
-                await self._sectors([p.symbol for p in positions]) if self._sectors else None,
+                sectors,
             ),
             recent_closed_text=recent_closed_text,
             slippage_text=slippage_text,
-            learnings_text=learnings_text,
-            halal_symbols=", ".join(halal_symbols),
-            snapshots_text=_format_snapshots(snapshots),
-            bars_text=_format_bars(bars),
-            sentiment_text=sentiment_text,
-            risk_text=risk_text or "No portfolio risk data available.",
-            regime_text=regime_text or "No regime data available.",
-            timeframe_text=timeframe_text or "No multi-timeframe data available.",
-            catalysts_text=catalysts_text or "No recent catalysts.",
+            learnings_text=reviews,
+            halal_symbols=_format_universe(halal_symbols),
+            market_text=_format_market(
+                halal_symbols, snapshots, tape, sectors=sectors or {}, now=now
+            ),
+            days_text=_format_days([BENCHMARK, *halal_symbols], tape),
+            risk_text=risk_text or "Not known at this look.",
+            timeframe_text=timeframe_text or "Not known at this look.",
+            catalysts_text=catalysts_text or "Not known at this look.",
             performance_text=performance_text or "No completed trades yet.",
-            active_adjustments=active_adjustments or "None.",
-            news_text=news_text or "No recent news.",
+            news_text=news_text or "None naming these companies.",
         )
 
         from halal_trader.core.llm.tools import SUBMIT_DECISIONS_TOOL
