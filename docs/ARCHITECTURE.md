@@ -115,6 +115,20 @@ waits, and the copies stop at 85% of the month's agent budget.
 `halal-trader agent status | show [id]` reads the books;
 `agent rehearse` runs one session with simulated fills, at any hour.
 
+`agent status` compares the pairs from the first day all ten books sat, and
+gives each book's invested share, its return on the money at work, and SPUS held
+in the share it held: the risk limits keep a book about 50 to 70% invested, so
+its plain return against SPUS measures cash first. `--terms` adds what the
+stored figures cannot show: the first agent pays Alpaca's paper fills and its
+twin does not, and dividends are credited to neither in full.
+
+**The repair of the inputs** (`core/repair.py`). `INPUTS_REPAIRED_ON` is the
+first session decided on the repaired inputs. The scores that read them (the
+agent's and foresight's, the daily pick's, the readings', the day-trader's
+decisions and `ledger performance`) then show the days before and after it
+apart. The core, its forward books and the lab read none of those inputs and
+are not cut.
+
 ## Books, health, spend
 
 - **Ledger** (`execution/ledger.py`): Alpaca's account activities and daily
@@ -180,6 +194,7 @@ is one file of 5-minute bars, previous closes, sector, grade and the first news
 since the close (`lab/store.py`); `halal-trader lab backfill` writes the years
 before, and the web's process (`lab/writer.py:nightly`, beat `lab.nightly`)
 writes each session 20 minutes after its close and puts every rule on it. A
+half day ends at 13:00, whatever trades after it. A
 rule is a fixed shape (`lab/rules.py`): rank by gain, gap, move since the open
 or volume against usual at a buy time, keep the top few after filters, sell at
 a time or the close, an optional stop; or the opening-range breakout.

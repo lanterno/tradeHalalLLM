@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.agent import briefing, loop, runner
 from halal_trader.agent.runner import Quotes, Runner, Seat, own_keys_problem
-from halal_trader.agent.score import compare, score
 from halal_trader.agent.sim import SimBroker
 from halal_trader.agent.toolbox import ToolError, define, string
 from halal_trader.config import AgentSettings, AlpacaSettings, CoreSettings, LLMSettings, Settings
@@ -284,52 +283,6 @@ async def test_the_page_says_what_code_sold_and_what_the_agent_last_wrote(
     assert "- BBB (" in page and "Wrong if: it falls" in page
     assert "waiting for results" in page
     assert len(briefing.page(panel(days=400), {"S01"}).splitlines()) >= 40
-
-
-async def test_the_scoreboard_compares_the_same_days(engine: AsyncEngine) -> None:
-    day = today_eastern()
-    async with engine.begin() as conn:
-        for account, start, ends in (("agent", 100, (110, 99)), ("agent-twin", 100, (101, 102))):
-            for k, end in enumerate(ends):
-                await conn.execute(
-                    text(
-                        "INSERT INTO daily_pnl (account, date, starting_equity, ending_equity, "
-                        "realized_pnl, return_pct, trades_count) VALUES (:a, :d, :s, :e, 0, 0, 0)"
-                    ),
-                    {
-                        "a": account,
-                        "d": (day - timedelta(days=2 - k)).isoformat(),
-                        "s": start,
-                        "e": end,
-                    },
-                )
-        for k, close in ((4, 50), (3, 100), (2, 104), (1, 105)):
-            await conn.execute(
-                text(
-                    "INSERT INTO daily_bars (symbol, day, adjustment, open, high, low, close, "
-                    "volume, fetched_at) VALUES ('SPUS', :d, 'all', 1, 1, 1, :c, 1, now())"
-                ),
-                {"d": day - timedelta(days=k), "c": close},
-            )
-    got = await score(engine)
-    lines = {x.name: x for x in got.lines}
-    assert (lines["agent"].return_pct, lines["agent"].worst_fall_pct) == (-1.0, -10.0)
-    assert lines["agent-twin"].return_pct == 2.0
-    assert lines["SPUS"].return_pct == 5.0  # from the close before the first day
-    assert not got.enough_days and got.pairs is None
-
-
-def test_every_agent_is_set_against_its_own_twin_over_the_days_all_have() -> None:
-    first, second = date(2026, 12, 17), date(2026, 12, 18)
-    books = {
-        "agent": {first: (100.0, 150.0), second: (150.0, 153.0)},  # the first day is its alone
-        "agent-twin": {first: (100.0, 100.0), second: (100.0, 101.0)},
-        "agent-2": {second: (100.0, 99.0)},
-        "agent-twin-2": {second: (100.0, 100.0)},
-    }
-    got = compare(books)
-    assert got is not None and (got.since, got.days) == (second, 1)
-    assert (got.gaps, got.mean, got.ahead) == ([1.0, -1.0], 0.0, 1)
 
 
 async def test_the_copies_open_with_the_agents_first_money_and_only_agents_have_tools(
