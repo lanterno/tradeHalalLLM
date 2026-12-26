@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime, time
 from typing import Any, Final
 
 import numpy as np
@@ -9,9 +11,20 @@ from sqlalchemy import text
 
 from halal_trader.agent import ideas, reins
 from halal_trader.agent.desk import Desk
-from halal_trader.agent.panel import HALAL_INDEX, MARKET, Panel
+from halal_trader.agent.panel import FEATURES, HALAL_INDEX, MARKET, Panel
 from halal_trader.agent.toolbox import table
-from halal_trader.market_hours import now_eastern, today_eastern
+from halal_trader.events.daily import filings_read
+from halal_trader.events.stories import filing_session
+from halal_trader.market_hours import (
+    MARKET_CLOSE,
+    MARKET_TZ,
+    effective_close_time,
+    now_eastern,
+    today_eastern,
+)
+from halal_trader.trading.bars import parse_snapshot
+
+logger = logging.getLogger(__name__)
 
 PAGE_COLUMNS: Final = (
     "ret_1",
@@ -28,26 +41,85 @@ PAGE_COLUMNS: Final = (
     "results_move",
 )
 PAGE_NAMES: Final = 40  # the twin's whole market: the most traded halal names
+FRESH_SHOWN: Final = 40
+USUAL_STOP: Final = 0.07  # how far under the price the books have put their stops
 
 
 async def write(desk: Desk, panel: Panel, *, why: str) -> str:
     """The part both books are given."""
     state = await desk.state()
     now = now_eastern()
+    invested = sum(h.value for h in state.held)
     lines = [
         f"It is {now:%A %Y-%m-%d, %H:%M} in New York. You are here because: {why}.",
         "",
         market(panel),
+        await _fresh_results(desk, panel),
         "",
-        f"The portfolio: ${state.equity:,.2f}, of which ${max(0.0, state.cash):,.2f} in cash; "
+        f"The portfolio: ${state.equity:,.2f}, of which ${max(0.0, state.cash):,.2f} in cash and "
+        f"{100 * invested / state.equity if state.equity > 0 else 0:.0f}% invested; "
         f"{100 * state.day_change:+.2f}% today.",
-        "Room left: " + ", ".join(f"{k} {v}" for k, v in reins.room(state, desk.limits).items()),
+        _room(desk, state),
         "",
         await _holdings(desk, panel),
     ]
-    if past := await _past(desk):
+    if past := await _past(desk, panel):
         lines += ["", past]
     return "\n".join(lines)
+
+
+def _room(desk: Desk, state: reins.BookState) -> str:
+    """What each limit leaves, and what the one on total risk does to the invested share."""
+    limits, left = desk.limits, reins.room(state, desk.limits)
+    return (
+        f"Room left: {left['positions_left']} more positions (at most {limits.max_positions}), "
+        f"{left['buys_left_today']} buys today, ${left['cash_to_spend']:,.2f} to spend, and "
+        f"{left['risk_left_pct']:.2f}% of equity at risk (at most {limits.max_heat_pct:.0%}).\n"
+        "At risk is what you would lose from today's prices if every stop were hit, so a holding "
+        "that rises takes more of it until its stop is raised. It also caps what can be invested: "
+        f"with stops {USUAL_STOP:.0%} under the price, about "
+        f"{100 * min(1.0, limits.max_heat_pct / USUAL_STOP):.0f}% of equity."
+    )
+
+
+def _when(at: datetime) -> str:
+    return f"{at.astimezone(MARKET_TZ):%a %d %b %H:%M}"
+
+
+async def _fresh_results(desk: Desk, panel: Panel) -> str:
+    """Who has filed results since the last close: the panel's figures cannot know it yet, and
+    would show a company that reported this morning as two months from its last results."""
+    read = await filings_read(desk.engine)
+    if read is None:
+        return f"Whether anyone has filed results since the close of {panel.as_of} is not known."
+    can_buy = ideas.buyable(panel)[:, -1]
+    names = {panel.symbols[int(i)] for i in np.flatnonzero(can_buy)}
+    names |= {p.symbol for p in await desk.positions()} | await _watched(desk)
+    companies = {panel.company[panel.row[s]]: s for s in names if s in panel.row and panel.company}
+    async with desk.engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT symbol, published_at FROM events WHERE kind = '8-k' "
+                "AND payload->'items' ? '2.02' AND published_at > :t ORDER BY published_at"
+            ),
+            {"t": datetime.combine(panel.as_of, time(), MARKET_TZ)},
+        )
+        fresh: dict[str, datetime] = {}
+        for r in rows:
+            if filing_session(r.published_at) <= panel.as_of:
+                continue
+            symbol = r.symbol
+            if symbol not in names and symbol in panel.row and panel.company:
+                symbol = companies.get(panel.company[panel.row[symbol]] or -1, symbol)
+            if symbol in names:
+                fresh.setdefault(symbol, r.published_at)
+    said = [f"{s} ({_when(at)})" for s, at in list(fresh.items())[:FRESH_SHOWN]]
+    if len(fresh) > FRESH_SHOWN:
+        said.append(f"and {len(fresh) - FRESH_SHOWN} more")
+    return (
+        f"Results filed with the SEC since the close of {panel.as_of}, which no figure here shows "
+        f"yet (read {_when(read)} New York): {', '.join(said) or 'none'}."
+    )
 
 
 def market(panel: Panel) -> str:
@@ -68,14 +140,27 @@ def market(panel: Panel) -> str:
     ranked = sorted(((np.mean(v), k, len(v)) for k, v in sectors.items() if len(v) >= 5))[::-1]
     return "\n".join(
         [
-            f"The market at the close of {panel.as_of}, %:",
+            f"The market at the close of {panel.as_of}{short_session(panel)}, %:",
             table(["", "ret_1", "ret_5", "ret_20", "ret_60", "vs_sma_200"], rows),
             f"{int(live.sum())} halal stocks can be bought; {breadth:.0f}% of them are above "
             "their 50-session average.",
             "Average 20-session return by sector: "
             + ", ".join(f"{name} {value:+.1f} ({n})" for value, name, n in ranked),
+            "Results days are from SEC filings read "
+            + (
+                f"{_when(panel.filings_read)} New York."
+                if panel.filings_read
+                else "at no known time."
+            ),
         ]
     )
+
+
+def short_session(panel: Panel) -> str:
+    close = effective_close_time(panel.as_of)
+    if close >= MARKET_CLOSE:
+        return ""
+    return f" (a short session, closed at {close:%H:%M}: every volume_ratio of that day reads low)"
 
 
 async def _holdings(desk: Desk, panel: Panel) -> str:
@@ -99,12 +184,46 @@ async def _holdings(desk: Desk, panel: Panel) -> str:
         if p.symbol in panel.row:
             latest = panel.latest(p.symbol)
             lines.append(
-                "  At the last close: " + ", ".join(f"{k} {latest[k]}" for k in PAGE_COLUMNS)
+                "  At the last close: "
+                + ", ".join(
+                    f"{k} {'not known' if latest[k] is None else latest[k]}" for k in PAGE_COLUMNS
+                )
             )
     return "\n".join(lines)
 
 
-async def _past(desk: Desk) -> str:
+async def _watched(desk: Desk) -> set[str]:
+    async with desk.engine.connect() as conn:
+        return {
+            r.symbol
+            for r in await conn.execute(
+                text(
+                    "SELECT DISTINCT symbol FROM agent_watches WHERE book = :b AND ended_at IS NULL"
+                ),
+                {"b": desk.book},
+            )
+        }
+
+
+async def on_its_mind(desk: Desk) -> set[str]:
+    """What the book holds, watches, or was woken for since it last sat down: the names it is
+    sure to be asked about, whatever else its page holds."""
+    async with desk.engine.connect() as conn:
+        fired = {
+            r.symbol
+            for r in await conn.execute(
+                text(
+                    "SELECT DISTINCT symbol FROM agent_watches WHERE book = :b "
+                    "AND fired_at > coalesce((SELECT max(started_at) FROM agent_sessions "
+                    "WHERE book = :b AND summary IS NOT NULL), '-infinity')"
+                ),
+                {"b": desk.book},
+            )
+        }
+    return fired | await _watched(desk) | {p.symbol for p in await desk.positions()}
+
+
+async def _past(desk: Desk, panel: Panel) -> str:
     """Since the last sitting: exits made by code, watches, and its own last words."""
     async with desk.engine.connect() as conn:
         last = (
@@ -142,18 +261,48 @@ async def _past(desk: Desk) -> str:
         f"{100 * (r.exit_price / r.entry_price - 1):+.1f}% ({r.exit_reason})"
         for r in sold
     ]
+    prices = await _prices(desk, sorted({w.symbol for w in watches}))
+    told: set[tuple[Any, ...]] = set()
     for w in watches:
+        # Books of December 2026 hold copies of the desk's own watches on their targets.
+        if w.fired_at is None and w.kind != "on_date":
+            if (what := (w.symbol, w.kind, w.level)) in told:
+                continue
+            told.add(what)
         level = f" ${w.level:,.2f}" if w.level is not None else ""
-        state = "HAPPENED" if w.fired_at else f"open until {w.due}"
-        lines.append(f"Watch {w.id}: {w.symbol} {w.kind}{level}, {state}. {w.note}")
+        state = f"HAPPENED {_when(w.fired_at)}" if w.fired_at else f"open until {w.due}"
+        now = ""
+        if price := prices.get(w.symbol):
+            moved = panel.moved(w.symbol, price)
+            now = f", now ${price:,.2f}" + (
+                f" ({moved:+.1f}% since the close of {panel.as_of})" if moved is not None else ""
+            )
+        lines.append(f"Watch {w.id}: {w.symbol} {w.kind}{level}, {state}{now}. {w.note}")
     for r in reversed(last):
         lines.append(f"Your summary of {r.started_at:%Y-%m-%d %H:%M}Z: {r.summary}")
     return "\n".join(lines)
 
 
+async def _prices(desk: Desk, symbols: list[str]) -> dict[str, float]:
+    if not symbols:
+        return {}
+    try:
+        payload = await desk.broker.get_stock_snapshot(",".join(symbols)) or {}
+    except Exception as exc:  # noqa: BLE001 -- the page is written without them
+        logger.warning("%s: no live prices for its watches: %r", desk.book, exc)
+        return {}
+    out = {}
+    for s in symbols:
+        # Asked by name: parse_snapshot would read another symbol's entry for a missing one.
+        snap = parse_snapshot(payload, s) if s in (payload.get("data") or payload) else None
+        if snap and (price := snap.last_trade or snap.daily_close):
+            out[s] = float(price)
+    return out
+
+
 def page(panel: Panel, also: set[str]) -> str:
-    """The twin's market: the most traded halal names, with the same features."""
-    live = ideas.buyable(panel)[:, -1]
+    """The twin's market: the most traded halal names, one row a company, and ``also``."""
+    live = ideas.one_a_company(panel)[:, -1]
     traded = panel.feature("dollar_volume")[:, -1]
     top = sorted((int(i) for i in np.flatnonzero(live)), key=lambda i: -float(traded[i]))
     chosen = [panel.symbols[i] for i in top[:PAGE_NAMES]]
@@ -161,10 +310,21 @@ def page(panel: Panel, also: set[str]) -> str:
     rows: list[list[Any]] = []
     for s in chosen:
         latest = panel.latest(s)
-        close = float(panel.close[panel.row[s], -1])
+        close = panel.last_price(s)
         rows.append(
-            [s, panel.sectors[panel.row[s]], round(close, 2), *(latest[k] for k in PAGE_COLUMNS)]
+            [
+                s,
+                panel.sectors[panel.row[s]],
+                round(close, 2) if close is not None else None,
+                *(latest[k] for k in PAGE_COLUMNS),
+            ]
         )
-    return f"The {PAGE_NAMES} most traded halal stocks at the close of {panel.as_of}:\n" + table(
-        ["symbol", "sector", "close", *PAGE_COLUMNS], rows
+    return (
+        f"The {PAGE_NAMES} most traded halal stocks, and any other you hold or watch, at the "
+        f"close of {panel.as_of}. Nothing in this table is from today: a stock may have moved "
+        "since, and you are shown today's price only for what you hold or watch.\n"
+        + table(["symbol", "sector", "close", *PAGE_COLUMNS], rows)
+        + "\nThe columns (- is not known): "
+        + "; ".join(f"{k}: {FEATURES[k]}" for k in PAGE_COLUMNS)
+        + "."
     )

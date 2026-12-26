@@ -11,6 +11,8 @@ halal screen (read at this moment, failing closed), then the sizes of reins.py.
   became of it before anything else is bought.
 * **Exits need no permission.** The kill-switch, the breaker and the limits stop
   buys only. A stop, or a name the screen no longer passes, is sold by code.
+* **A split's shares can come late.** Our record is restated on the day; until the
+  broker's follows, the difference is counted at the price and is not drift.
 * **A stop only goes up.**
 """
 
@@ -65,6 +67,9 @@ SPLIT_LIKE = 0.7
 # Every target is watched for the agent; the watch ends with the position.
 TARGET_NOTE = "its target"
 TARGET_WATCHED_PAST_REVIEW = timedelta(days=60)
+# Alpaca's paper account can add a split's new shares days after the split (SNDK's of 20
+# November 2026 came on the 30th). Until then it values the old count at the new price.
+SPLIT_SHARES_LATE = timedelta(days=30)
 
 Tell = Callable[[str, str], Awaitable[Any]]  # (kind, message)
 
@@ -152,10 +157,13 @@ class Desk:
         self._fill_timeout = fill_timeout
         self._splits = splits
         self._splits_seen: date | None = None  # the day they were last looked up
+        self._recent_splits: list[Split] = []  # of what is held, SPLIT_SHARES_LATE back
+        self._recent_read: date | None = None  # the day those were read
         self._bare: dict[str, int] = {}  # passes in a row without a resting stop
         self._pnl = StockPnlRepoImpl(engine, account=book)
         self._lock = asyncio.Lock()  # one order, or one tick, at a time
         self._screen_seen: date | None = None
+        self._tickers: dict[str, tuple[date, list[str]]] = {}  # of its company, per day
         self.drift: list[str] = []  # where our record and the broker's disagree
 
     # ── reading ───────────────────────────────────────────────────
@@ -172,12 +180,13 @@ class Desk:
 
     async def state(self) -> BookState:
         account = await self.broker.get_account_info()
-        equity = account.effective_equity
+        at_broker, ours = await self.broker.get_all_positions(), await self.positions()
+        equity = account.effective_equity + await self._worth_on_the_way(at_broker, ours)
         start = await self._pnl.start_day(await self._last_close() or equity)
-        prices = {p.symbol: p.current_price for p in await self.broker.get_all_positions()}
+        prices = {p.symbol: p.current_price for p in at_broker}
         held = [
             Held(p.symbol, p.sector, p.quantity, prices.get(p.symbol, p.entry_price), p.stop_loss)
-            for p in await self.positions()
+            for p in ours
         ]
         # Purification owed is not the book's to invest.
         owed = await purification.unpaid(self.engine, [self.book])
@@ -295,6 +304,14 @@ class Desk:
             ),
             "stop": position.stop_loss,
             "size_set_by": sized.bound_by,
+            **(
+                {
+                    "target_watch": f"set at ${position.target_price:,.2f}: you are woken when "
+                    "it is reached, so set no watch of your own there"
+                }
+                if position.target_price
+                else {}
+            ),
         }
 
     async def close(
@@ -410,15 +427,22 @@ class Desk:
             return
         today = today_eastern()
         # A name opened today was bought at today's prices.
-        held = {p.symbol: p for p in await self.positions() if _priced_as_of(p) < today}
+        held = {
+            p.symbol: p
+            for p in await self.positions()
+            if p.opened_at.astimezone(MARKET_TZ).date() < today
+        }
         if held:
-            since = min(map(_priced_as_of, held.values()))
+            since = min(min(map(_priced_as_of, held.values())), today - SPLIT_SHARES_LATE)
             try:
                 found = await self._splits(list(held), start=since + timedelta(days=1), end=today)
             except Exception as exc:  # noqa: BLE001 -- asked again on the next pass
                 logger.warning("%s: today's splits could not be read: %r", self.book, exc)
                 return
+            self._recent_splits, self._recent_read = found, today
             for p in held.values():
+                if _priced_as_of(p) >= today:
+                    continue
                 ratio = 1.0
                 for split in found:
                     if split.symbol == p.symbol and _priced_as_of(p) < split.ex_date <= today:
@@ -426,6 +450,47 @@ class Desk:
                 p.splits_through = today
                 await self._restate(p, ratio)
         self._splits_seen = today
+
+    def _on_the_way(self, at_broker: list[Position], ours: list[AgentPosition]) -> dict[str, float]:
+        """Shares of ours that a split made and the broker has not entered yet, by symbol
+        (below 0 after a reverse split). Only where the split explains the whole difference:
+        any other is drift."""
+        theirs = {p.symbol: float(p.qty) for p in at_broker}
+        out = {}
+        for p in ours:
+            opened = p.opened_at.astimezone(MARKET_TZ).date()
+            ratio = 1.0
+            for split in self._recent_splits:
+                if split.symbol == p.symbol and opened < split.ex_date <= _priced_as_of(p):
+                    ratio *= split.ratio
+            has = theirs.get(p.symbol, 0.0)
+            missing = p.quantity - has
+            if ratio == 1.0 or has <= QTY_TOLERANCE or abs(missing) <= QTY_TOLERANCE:
+                continue
+            if abs(has * ratio - p.quantity) <= QTY_TOLERANCE * max(1.0, ratio):
+                out[p.symbol] = missing
+        return out
+
+    async def _worth_on_the_way(
+        self, at_broker: list[Position], ours: list[AgentPosition]
+    ) -> float:
+        """What the broker's equity leaves out (or counts twice) while a split is unfinished:
+        without it a split reads as a loss, in the score and to the drawdown breaker."""
+        theirs = {p.symbol: float(p.qty) for p in at_broker}
+        odd = [
+            p.symbol for p in ours if abs(p.quantity - theirs.get(p.symbol, 0.0)) > QTY_TOLERANCE
+        ]
+        today = today_eastern()
+        if odd and self._splits is not None and self._recent_read != today:  # no pass yet today
+            try:
+                self._recent_splits = await self._splits(
+                    odd, start=today - SPLIT_SHARES_LATE, end=today
+                )
+                self._recent_read = today
+            except Exception as exc:  # noqa: BLE001 -- the broker's own figure stands
+                logger.warning("%s: recent splits could not be read: %r", self.book, exc)
+        prices = {p.symbol: p.current_price for p in at_broker}
+        return sum(n * prices[s] for s, n in self._on_the_way(at_broker, ours).items())
 
     async def _restate(self, p: AgentPosition, ratio: float) -> None:
         if ratio == 1.0:
@@ -481,6 +546,9 @@ class Desk:
     async def end_day(self) -> None:
         """Close the day's books: ending equity, realised result, trades."""
         account = await self.broker.get_account_info()
+        equity = account.effective_equity + await self._worth_on_the_way(
+            await self.broker.get_all_positions(), await self.positions()
+        )
         async with self.engine.connect() as conn:
             row = (
                 await conn.execute(
@@ -494,7 +562,7 @@ class Desk:
                     {"b": self.book, "t": trading_day_start_utc(today_eastern())},
                 )
             ).one()
-        await self._pnl.end_day(account.effective_equity, float(row.pnl), int(row.n))
+        await self._pnl.end_day(equity, float(row.pnl), int(row.n))
 
     async def due_watches(self) -> list[AgentWatch]:
         """Watches that have come true, marked so; expired ones are ended."""
@@ -525,6 +593,54 @@ class Desk:
             await session.commit()
         return fired
 
+    async def what_happened(self, w: AgentWatch) -> str:
+        """A watch that came true, in words, with the price now or the filing itself."""
+        level = f" ${w.level:,.2f}" if w.level is not None else ""
+        now = ""
+        if w.kind == "filing":
+            async with self.engine.connect() as conn:
+                filed = (
+                    await conn.execute(
+                        text(
+                            "SELECT kind, published_at, payload->'items' AS items FROM events "
+                            "WHERE symbol = ANY(:s) AND published_at > :t "
+                            "AND kind IN ('8-k', '10-q', '10-k') ORDER BY published_at LIMIT 1"
+                        ),
+                        {"s": await self._filed_under(w.symbol), "t": w.created_at},
+                    )
+                ).first()
+            if filed is not None:
+                items = f" item {', '.join(filed.items)}" if filed.items else ""
+                now = (
+                    f": {filed.kind.upper()}{items}, "
+                    f"{filed.published_at.astimezone(MARKET_TZ):%a %d %b %H:%M} New York"
+                )
+        else:
+            try:
+                now = f": it is at ${await self.price(w.symbol):,.2f} now"
+            except Exception as exc:  # noqa: BLE001 -- the news of the watch goes out without it
+                logger.warning("%s: no price for a fired watch on %s: %r", self.book, w.symbol, exc)
+        return f"{w.symbol} {w.kind}{level}{now} ({w.note})"
+
+    async def _filed_under(self, symbol: str) -> list[str]:
+        """The tickers a company's filings may be stored under: a second share class's are
+        under the first's. Asked every tick for every filing watch, so looked up once a day."""
+        today = today_eastern()
+        if (known := self._tickers.get(symbol)) and known[0] == today:
+            return known[1]
+        async with self.engine.connect() as conn:
+            rows = await conn.execute(
+                text(
+                    "SELECT DISTINCT symbol FROM halal_screen_current WHERE cik IN ("
+                    "SELECT cik FROM halal_screen_current WHERE symbol = :s "
+                    "AND cik IS NOT NULL ORDER BY as_of DESC LIMIT 1)"
+                ),
+                {"s": symbol},
+            )
+            found = sorted({symbol, *(r.symbol for r in rows)})
+        self._tickers[symbol] = (today, found)
+        return found
+
     async def _came_true(
         self, session: AsyncSession, w: AgentWatch, payload: Any, today: date
     ) -> bool:
@@ -533,10 +649,10 @@ class Desk:
         if w.kind == "filing":
             found = await session.execute(
                 text(
-                    "SELECT 1 FROM events WHERE symbol = :s AND published_at > :t "
+                    "SELECT 1 FROM events WHERE symbol = ANY(:s) AND published_at > :t "
                     "AND kind IN ('8-k', '10-q', '10-k') LIMIT 1"
                 ),
-                {"s": w.symbol, "t": w.created_at},
+                {"s": await self._filed_under(w.symbol), "t": w.created_at},
             )
             return found.first() is not None
         snap = parse_snapshot(payload, w.symbol)
@@ -574,7 +690,12 @@ class Desk:
             )
 
     def _compare(self, at_broker: list[Position], ours: list[AgentPosition]) -> list[str]:
-        theirs = {p.symbol: float(p.qty) for p in at_broker if abs(float(p.qty)) > QTY_TOLERANCE}
+        late = self._on_the_way(at_broker, ours)
+        theirs = {
+            p.symbol: float(p.qty) + late.get(p.symbol, 0.0)
+            for p in at_broker
+            if abs(float(p.qty)) > QTY_TOLERANCE
+        }
         mine = {p.symbol: p.quantity for p in ours}
         self.drift = [
             f"{s}: broker {theirs.get(s, 0.0):g}, record {mine.get(s, 0.0):g}"

@@ -31,7 +31,7 @@ def test_a_pair_sees_its_share_buyable_and_every_price_as_before() -> None:
     assert not ideas.buyable(view)[~inside].any()
     assert (ideas.buyable(view)[inside] == ideas.buyable(p)[inside]).all()
     assert view.feature("ret_20") is p.feature("ret_20") and seen(p, 0) is p
-    listed = [line.split("\t")[0] for line in briefing.page(view, set()).splitlines()[2:]]
+    listed = [line.split("\t")[0] for line in briefing.page(view, set()).splitlines()[2:-1]]
     assert len(listed) == 40 and all(in_world(2, s) for s in listed)
 
 

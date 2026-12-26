@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.agent.act import MAX_WATCHES, Act
@@ -19,6 +21,7 @@ from halal_trader.agent.look import (
 )
 from halal_trader.agent.toolbox import ToolError
 from halal_trader.db.repos.quant_trials import QuantTrialRepoImpl
+from halal_trader.market_hours import today_eastern
 from tests.agent._support import FakeAlpaca, desk, market, new_session, order, panel
 
 RULE = [{"feature": "ret_5", "op": "below", "value": -4}]
@@ -97,16 +100,54 @@ async def test_watches_are_for_names_it_may_buy_and_not_endless(engine: AsyncEng
         await act.watch(ask | {"level": 101.0})
     with pytest.raises(ToolError, match="needs a level"):
         await act.watch(ask | {"level": None})
-    for _ in range(MAX_WATCHES):
-        await act.watch(ask)
+    for k in range(MAX_WATCHES):
+        await act.watch(ask | {"level": 90.0 - k})
     with pytest.raises(ToolError, match="the most allowed"):
-        await act.watch(ask)
+        await act.watch(ask | {"level": 50.0})
     assert await act.cancel_watch({"watch_id": 1}) == "cancelled"
 
 
-async def test_a_date_watch_fires_on_its_day_only(engine: AsyncEngine) -> None:
-    from sqlalchemy import text
+async def test_the_same_watch_twice_takes_one_place(engine: AsyncEngine) -> None:
+    """53 of the first 89 calls asked for a target the desk already watched, and the copies
+    left no room for the filing watches wanted next."""
+    await market(engine)
+    d = desk(engine, FakeAlpaca())
+    act = Act(d, await new_session(engine))
+    o = order("AAA", target_price=120.0)
+    bought = await act.buy({k: getattr(o, k) for k in o.__slots__})
+    assert "target_watch: set at $120.00" in bought
+    target = {"symbol": "AAA", "kind": "price_above", "level": 120.0, "days": 5, "note": "n"}
+    assert (await act.watch(target)).startswith("already watched: watch 1 (its target)")
+    filing = {"symbol": "AAA", "kind": "filing", "level": None, "days": 5, "note": "results"}
+    first = await act.watch(filing)
+    again = await act.watch(filing | {"days": 30})
+    assert first.startswith("watching AAA") and "already watched" in again
+    assert again.endswith(str(today_eastern() + timedelta(days=30)))  # and lasts as long as asked
+    day = {"symbol": "AAA", "kind": "on_date", "level": None, "days": 5, "note": "n"}
+    await act.watch(day)
+    assert (await act.watch(day | {"days": 6})).startswith("watching")  # another day is another
+    async with engine.connect() as conn:
+        n = (await conn.execute(text("SELECT count(*) FROM agent_watches"))).scalar()
+    assert n == 4
 
+
+async def test_copies_set_before_do_not_fill_the_places(engine: AsyncEngine) -> None:
+    await market(engine)
+    act = Act(desk(engine, FakeAlpaca()), await new_session(engine))
+    async with engine.begin() as conn:
+        for _ in range(MAX_WATCHES):
+            await conn.execute(
+                text(
+                    "INSERT INTO agent_watches (book, created_at, symbol, kind, level, due, note) "
+                    "VALUES ('agent', now(), 'AAA', 'price_above', 150, :d, 'its target')"
+                ),
+                {"d": today_eastern() + timedelta(days=9)},
+            )
+    asked = {"symbol": "BBB", "kind": "filing", "level": None, "days": 5, "note": "n"}
+    assert (await act.watch(asked)).startswith("watching BBB")
+
+
+async def test_a_date_watch_fires_on_its_day_only(engine: AsyncEngine) -> None:
     await market(engine)
     d = desk(engine, FakeAlpaca())
     act = Act(d, await new_session(engine))
@@ -140,25 +181,111 @@ def test_a_filing_is_read_as_text_with_its_table_rows_kept() -> None:
     assert readable(raw) == "Revenue & growth\nRevenue | 5,116"
 
 
-def test_quarters_are_read_as_first_filed_with_growth_on_the_year() -> None:
-    def q(start: str, end: str, value: float, filed: str) -> dict[str, Any]:
-        return {"start": start, "end": end, "val": value, "filed": filed}
+def _quarter(end: str, value: float, filed: str, accn: str, **more: Any) -> dict[str, Any]:
+    start = (date.fromisoformat(end) - timedelta(days=91)).isoformat()
+    return {"start": start, "end": end, "val": value, "filed": filed, "accn": accn} | more
 
-    facts = {
-        "Revenues": {
-            "units": {
-                "USD": [
-                    q("2025-07-01", "2025-09-30", 100, "2025-10-30"),
-                    q("2025-01-01", "2025-09-30", 290, "2025-10-30"),  # nine months: not a quarter
-                    q("2026-07-01", "2026-09-30", 136, "2026-10-30"),
-                    q("2026-07-01", "2026-09-30", 999, "2027-10-30"),  # restated later
-                ]
-            }
-        }
-    }
-    newest, before = quarterly(facts)
+
+def _revenue(*items: dict[str, Any]) -> dict[str, Any]:
+    return {"Revenues": {"units": {"USD": list(items)}}}
+
+
+def test_quarters_are_read_as_first_filed_with_growth_on_the_year() -> None:
+    newest, before = quarterly(
+        _revenue(
+            _quarter("2025-09-30", 100, "2025-10-30", "a25"),
+            _quarter("2025-09-30", 290, "2025-10-30", "a25", start="2025-01-01"),  # nine months
+            _quarter("2025-09-30", 100, "2026-10-30", "a26"),
+            _quarter("2026-09-30", 136, "2026-10-30", "a26"),
+            _quarter("2026-09-30", 999, "2027-10-30", "a27"),  # restated later
+        )
+    )
     assert (newest["revenue"], newest["growth"], newest["filed"]) == (136, 36.0, "2026-10-30")
     assert (before["end"], before["growth"]) == ("2025-09-30", None)
+
+
+def test_growth_is_between_the_two_columns_of_one_filing() -> None:
+    """DD sold a business: its own year-earlier column says +4%, last year's filing -39%."""
+    newest, before = quarterly(
+        _revenue(
+            _quarter("2025-09-30", 3072, "2025-11-06", "d25"),
+            _quarter("2025-09-30", 1794, "2026-11-03", "d26"),
+            _quarter("2026-09-30", 1868, "2026-11-03", "d26"),
+        )
+    )
+    assert newest["growth"] == 4.1 and before["revenue"] == 3072
+
+
+def test_a_figure_filed_before_its_period_ended_is_not_read() -> None:
+    """BMI tagged a first quarter's sales with the dates of a third that had not happened."""
+    newest, before = quarterly(
+        _revenue(
+            _quarter("2025-09-30", 222.2, "2025-04-18", "b1"),
+            _quarter("2025-09-30", 235.7, "2025-10-22", "b2"),
+            _quarter("2025-09-30", 235.7, "2026-10-23", "b3"),
+            _quarter("2026-09-30", 235.9, "2026-10-23", "b3"),
+        )
+    )
+    assert newest["growth"] == 0.1
+    assert (before["revenue"], before["filed"]) == (235.7, "2025-10-22")
+
+
+async def test_news_of_another_company_under_the_ticker_is_marked(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO market_assets (symbol, name, exchange, tradable, fractionable, "
+                "status, synced_at) VALUES "
+                "('ROP', 'Roper Technologies, Inc. Common Stock', 'NYSE', true, true, 'active', "
+                "now())"
+            )
+        )
+
+    def article(n: int, headline: str, source: str = "fiscal.ai") -> Any:
+        return SimpleNamespace(
+            headline=headline,
+            summary="",
+            source=source,
+            symbols=("ROP",),
+            created_at=datetime(2026, 12, 22, 14, n, tzinfo=UTC),
+        )
+
+    class Feed:
+        async def news(self, *_: Any, **__: Any) -> list[Any]:
+            return [
+                *(article(k, f"Roche Wins Approval {k}") for k in range(20)),
+                article(30, "Roper Technologies Raises Its Dividend"),
+                article(31, "Roper Technologies Raises Its Dividend"),
+                article(32, "PowerPlan Hosts a Conference", "benzinga"),
+            ]
+
+    said = await _look(engine, news=Feed()).news({"symbol": "ROP", "days": 5})
+    assert "2 articles of the last 5 days name the company (Roper Technologies, Inc.)" in said
+    assert "20 more under ROP do not name it" in said
+    assert said.count("Raises Its Dividend") == 1 and said.count("Roche Wins") == 3
+    assert said.index("Raises Its Dividend") < said.index("Roche Wins")
+    assert "when the feed sent them" in said
+
+
+async def test_todays_move_is_from_the_last_stored_close(engine: AsyncEngine) -> None:
+    p = panel(days=700)
+
+    async def source() -> Any:
+        return p
+
+    last = p.last_price("S00")
+    assert last is not None
+    # Seconds after the open a snapshot's "previous" close can be two sessions old.
+    snap = {"S00": {"latestTrade": {"p": last * 1.02}, "prevDailyBar": {"c": last * 0.9}}}
+
+    async def snapshots(_: str) -> Any:
+        return snap
+
+    look = Look(engine, source, snapshots=snapshots, news=_Nothing(), filings=None, book="agent")
+    said = await look.price_history({"symbol": "S00", "sessions": 5})
+    assert f"(+2.0% since the close of {p.as_of})" in said
+    snap["S00"]["latestTrade"]["p"] = last / 4  # a split this morning, or a crash: not known
+    assert "since the close" not in await look.price_history({"symbol": "S00", "sessions": 5})
 
 
 def test_results_filed_the_evening_before_are_not_called_a_newer_report() -> None:

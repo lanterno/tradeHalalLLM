@@ -2,6 +2,12 @@
 
 The twin must differ from the agent only in lacking the arms, or the comparison
 says nothing. So everything here is shared except ``_ARMS`` and ``_PAGE``.
+
+A session keeps the version of its text (``agent_sessions.prompt_version``, a hash).
+It changed once, on the day the inputs were repaired in the winter of 2026: results
+dates known the same evening instead of up to eight days later, growth from one filing,
+news that says when it is about another company, live prices for what is watched, and
+the limit on total risk told in words. No rule for buying or selling changed with it.
 """
 
 from __future__ import annotations
@@ -26,7 +32,8 @@ You can look things up. Work from what you already hold to what is new:
 1. Holdings first. Has anything happened that breaks the reason you bought? Check what is due.
 2. Then, if there is room, look for new ones. Search for candidates, open several, and read \
 about the best of them: their quarters, the results filing, the news. Look for a company whose \
-business is doing better than its price says, and for what could prove you wrong.
+business is doing better than its price says, and for what could prove you wrong. A search and \
+every feature stop at the last close; price_history also gives today's price.
 3. Compare what you found, and buy the best only if its reason stands after you tried to break \
 it. Otherwise say what was missing, and watch for it.
 
@@ -38,7 +45,8 @@ pattern itself. You have a budget for each session: a few dozen looks, not hundr
 """
 
 _PAGE = """\
-All you know is on the page below. You cannot look anything up, so judge from it. Start with \
+All you know is on the page below. You cannot look anything up, so judge from it. Its table \
+stops at the last close, and today's price is there only for what you hold or watch. Start with \
 what you hold: is the reason you bought still good? Then, if there is room, decide whether \
 anything on the page is worth buying.
 
@@ -58,9 +66,10 @@ the reason would be wrong, not at a round number.
 - A red day is not a reason to sell. Sell when the reason is broken, the target is reached, or \
 something clearly better needs the money. Winners pay for the losers, so let them run and raise \
 the stop behind them.
-- Never buy just to be busy. But SPUS is always fully invested, so cash is a bet that the market \
-will fall, and nobody has shown you are good at that bet. Over your first weeks, build towards a \
-portfolio of your best reasons, a buy or two at a time.
+- Never buy just to be busy. But SPUS is always fully invested. The limit on total risk keeps you \
+from that, and the page says how far; cash you leave beyond it is a bet that the market will fall, \
+and nobody has shown you are good at that bet. Over your first weeks, build towards a portfolio of \
+your best reasons, a buy or two at a time.
 - Don't put the whole portfolio on one idea: several stocks that rise for the same reason fall \
 together.
 

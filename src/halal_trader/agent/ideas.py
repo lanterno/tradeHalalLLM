@@ -77,13 +77,19 @@ def matching(panel: Panel, wanted: Sequence[Condition]) -> Bools:
 
 
 def buyable(panel: Panel) -> Bools:
-    """Halal that day, not a penny stock, and traded enough."""
+    """Halal that day, not a penny stock at the price it then had, and traded enough."""
+    price = panel.close if panel.raw_close is None else panel.raw_close
     with np.errstate(invalid="ignore"):
         return (
             panel.halal
-            & (panel.close >= MIN_PRICE)
+            & (price >= MIN_PRICE)
             & (panel.feature("dollar_volume") >= MIN_DOLLAR_VOLUME_M)
         )
+
+
+def one_a_company(panel: Panel) -> Bools:
+    """What can be bought, with one row for a company that has two share classes."""
+    return buyable(panel) & ~panel.lesser_class()
 
 
 def _held(close: Floats, hold: int) -> Floats:
