@@ -108,14 +108,28 @@ its heartbeat.
 | Arms | `look.py`, `panel.py`, `ideas.py` | search every halal name, prices, company, news, SEC filings, test an idea on ten years of bars, its own record |
 | Legs | `act.py`, `desk.py` | buy with a thesis, a stop and what would prove it wrong; close; raise a stop; ask to be woken |
 | Reins | `reins.py`, `desk.py` | market open, kill-switch, records match the broker, drawdown breaker, halal screen, then the size: the smallest of every limit in `AgentSettings` |
-| Session | `loop.py`, `briefing.py`, `prompts.py` | one conversation with Claude, capped in turns and dollars; every step stored in `agent_steps` |
+| Session | `loop.py`, `briefing.py`, `prompts.py`, `kept.py` | one conversation with Claude, capped in turns and dollars; every step stored in `agent_steps`, and the page it began with kept for 90 days in the data volume (`prompts/agent/<day>/`) |
 | Process | `runner.py` | a tick every 30 s (stops, watches, crash recovery), two sessions a day, up to two wakes |
 | Proof | `sim.py`, `score.py` | a twin with the same prompt, limits and orders but no tools, on simulated fills; both against SPUS, SPY and the core. Four more pairs (`agent-2` with `agent-twin-2`, to 5), all simulated, so one lucky pick does not decide; each copied pair trades its own fixed two-thirds of the halal stocks, drawn by lot (`worlds.py`), the same for both its books |
 
 The desk writes every order down before sending it, with its own id, and asks
 Alpaca what became of any order whose answer was lost before buying again. Each
-morning it restates holdings that split, and it alerts when Alpaca keeps
-refusing a resting stop.
+morning it restates holdings that split (counting the new shares until Alpaca
+enters them, which can take days), and it alerts when Alpaca keeps refusing a
+resting stop.
+
+**What it is told, and how old it is.** Prices and features are of the last close
+(`panel.py`, loaded again when an evening's bars or filings are in). Results days
+come from the SEC's filings: every halal, held and watched company is read each
+evening and again 15 minutes before each session (`events/daily.py`), the others
+weekly. Each company's reading is marked by itself: one EDGAR did not answer for
+is asked for again the next evening, a reading that was mostly refused does not
+count as made, and a page says for how many companies it is not known. A watch
+that comes true in the 15 minutes before a session is left to that session. The
+page names who has reported since the last close, and gives a live price for what
+the book holds or watches. News is filed by bare ticker since autumn 2026 and
+runs an hour or two late (`events/publishers.py`): an article that does not name
+the company is marked. What is not known is said to be so.
 The first pair comes first: at most four sessions run at once before a copy
 waits, and the copies stop at 85% of the month's agent budget.
 `halal-trader agent status | show [id]` reads the books;
@@ -229,7 +243,8 @@ Separate from the live path; nothing here trades.
   research.`).
 - `quant/`: price-range bands and calibration behind the recommendation.
 - `foresight/`: forecasts and invented ideas, on paper. `nightly.py` runs in
-  the agent's process after the day's bars are stored, once a night, on the
+  the agent's process once the bot's evening run has finished (the day's bars,
+  news and filings), or at 04:00 New York without it, once a night, on the
   research pool's budget: new annual reports are read for the customers and
   suppliers they name (`links.py`, kept as `event_facts` of extractor
   `links-v1` and turned into the fields of `domino.py`); Claude gives 40
@@ -239,7 +254,10 @@ Separate from the live path; nothing here trades.
   stand on earlier ones as `idea("name")`, written out in full before it is
   stored. Ideas,
   forecasts and wishes are rows of `quant_trials` (`foresight_*`), never
-  rewritten. `record.py` marks the forecasts and works out the bold book
+  rewritten; each carries the version of the inputs it was made from
+  (`ledger.INPUTS`), and one row says what a new version changed and from which
+  night. The pages sent are kept beside the agent's (`prompts/foresight/`).
+  `record.py` marks the forecasts and works out the bold book
   (its ten highest, always invested) from them. `learned.py`, a tree model
   over the same inputs, failed its exam and does not run.
 

@@ -115,8 +115,13 @@ churn kills this bot.
   market value of 36 months as before, though it fails companies both halal
   funds hold and whose price has risen fast (Micron).
 - **LLM budget:** superseded on 2026-12-15 (see "LLM provider" below).
-- **News:** live news moves to Alpaca (Benzinga), the feed the research
-  is backtested on; Finnhub stays as a fallback.
+- **News:** live news moves to Alpaca, then Benzinga's feed and the one the
+  research is backtested on; Finnhub stays as a fallback. Since 2026-11-17 the
+  same feed carries fiscal.ai's articles only: an hour or two behind the news,
+  sent in half-hourly batches, and filed by bare ticker, so foreign companies
+  stand under US ones (`events/publishers.py`). Benzinga backtests say nothing
+  about it, the reactor's record since is no test of fast news, and the
+  earnings figures read from headlines end on 2026-11-13.
 
 ## Operator decisions of 2026-10-09
 

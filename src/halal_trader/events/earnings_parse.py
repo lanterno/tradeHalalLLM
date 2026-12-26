@@ -1,5 +1,9 @@
 """Earnings results and guidance, read from Benzinga's headlines.
 
+**The series ends on 13 November 2026** (:data:`RESULTS_END`): Benzinga left the feed, and
+fiscal.ai's headlines ("Oracle Reports Fiscal Q2 2027 Financial Results") hold no figures.
+No fact after that day means nothing was read, never that nothing was reported.
+
 Benzinga states the consensus in the headline itself:
 
     Micron Technology Q4 Adj. EPS $33.42 Beats $31.45 Estimate,
@@ -83,6 +87,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -620,6 +625,9 @@ def parse_headline(headline: str) -> list[EarningsFacts]:
 # a surprise, no result read after a forecast verb, and the sales stated after
 # an inline EPS. The news engine reads v4; v3 rows stay in event_facts.
 EXTRACTOR_V3: Final = "benzinga-earnings-v3"
+# The last full day of Benzinga's headlines, and so of these facts (events/publishers.py). None
+# while a feed states the figures; events/daily.py:silent_results tells when that is untrue.
+RESULTS_END: Final[date | None] = date(2026, 11, 13)
 # v4's family: the stored label is this, "+", then the parser's pin (EXTRACTOR).
 EXTRACTOR_V4: Final = "benzinga-earnings-v4"
 

@@ -29,7 +29,13 @@ class _FakeClassifier:
         self.calls: list[tuple[str, str]] = []
 
     async def classify(
-        self, *, symbol: str, headline: str, summary: str = "", published_at=None
+        self,
+        *,
+        symbol: str,
+        headline: str,
+        summary: str = "",
+        published_at=None,
+        background: str = "",
     ) -> HeadlineClassification:
         self.calls.append((symbol, headline))
         for needle, score in self._scores.items():
@@ -304,7 +310,7 @@ async def test_emit_classifier_exception_returns_none():
     """A misbehaving classifier shouldn't crash the reactor."""
 
     class _BoomClassifier:
-        async def classify(self, *, symbol, headline, summary="", published_at=None):
+        async def classify(self, *, symbol, headline, summary="", published_at=None, background=""):
             raise RuntimeError("boom")
 
     r = _reactor(_BoomClassifier())

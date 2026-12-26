@@ -4,8 +4,15 @@ The first S1 backtest picked its universe by *today's* dollar volume: the
 names that grew into the most traded are, by construction, the winners,
 and every one of them was still listed. Here the universe at any date is
 ranked from what was known then -- the trailing twelve months of monthly
-dollar volume -- over every NYSE/NASDAQ/AMEX stock Alpaca has ever listed,
-including the ~2,300 it no longer does.
+dollar volume -- over every NYSE/NASDAQ/AMEX stock on Alpaca's lists, active
+and inactive.
+
+**One hole.** Alpaca's inactive list has dropped most companies delisted
+between July 2022 and March 2025 (ABMD, SPLK, SGEN, ATVI, VMW...): stored
+symbols whose bars end number 449 in 2021, 255 in 2022, then 12, 9 and 18.
+Their prices are still served by name, but some of those tickers name another
+company today. Until they are fetched with their delisting dates, a backtest of
+those years holds no takeover and no failure, and is a little wrong for it.
 
 Monthly bars keep that cheap: ~10k symbols x ~130 months. Daily bars are
 then fetched only for names that were ever in the universe.
@@ -63,7 +70,7 @@ async def store_monthly(engine: AsyncEngine, bars: Sequence[DailyBar]) -> int:
 async def sync_monthly_bars(
     engine: AsyncEngine, client: AlpacaMarketData, *, since: date
 ) -> tuple[int, int]:
-    """Monthly raw bars for every listed and delisted stock; (symbols, rows)."""
+    """Monthly raw bars for every stock on Alpaca's lists (see the hole above); (symbols, rows)."""
     assets = [*(await client.assets()), *(await client.inactive_assets())]
     symbols = stock_symbols(assets)
     rows = 0

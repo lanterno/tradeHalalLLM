@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
-from sqlalchemy import func, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -38,7 +38,8 @@ class Act:
                 "buy",
                 "Buy a stock at the market now. Code checks the halal screen and every limit, "
                 "and sets the size: the smallest of your weight and the limits. The stop is "
-                "enforced by code. Refusals say why.",
+                "enforced by code. A target is watched for you: you are woken when the price "
+                "reaches it. Refusals say why.",
                 self.buy,
                 symbol=string("Ticker."),
                 weight_pct=number(
@@ -71,8 +72,11 @@ class Act:
             define(
                 "watch",
                 "Ask to be woken: when a price is crossed, on a date, or when a company files "
-                f"with the SEC (seen the next morning). At most {limits.max_wakes_per_day} "
-                "wake-ups a day; later ones are told to you at your next session.",
+                "with the SEC (EDGAR is read each evening and again before each session). The "
+                "targets of what you hold are watched already. At most "
+                f"{MAX_WATCHES} watches, those targets among them, and "
+                f"{limits.max_wakes_per_day} wake-ups a day; what happens beyond that is told "
+                "to you at your next session.",
                 self.watch,
                 symbol=string("Ticker."),
                 kind=string("What to watch for.", WATCH_KINDS),
@@ -160,14 +164,29 @@ class Act:
             if (kind == "price_above") == (price >= float(level)):
                 raise ToolError(f"already true: {symbol} is at ${price:.2f}")
         days = max(1, min(60, int(args["days"])))
+        due = today + timedelta(days=days)
         async with AsyncSession(self._desk.engine, expire_on_commit=False) as session:
-            open_now = await session.execute(
-                select(func.count())
-                .select_from(AgentWatch)
-                .where(col(AgentWatch.book) == self._desk.book)
-                .where(col(AgentWatch.ended_at).is_(None))
+            open_now = list(
+                (
+                    await session.execute(
+                        select(AgentWatch)
+                        .where(col(AgentWatch.book) == self._desk.book)
+                        .where(col(AgentWatch.ended_at).is_(None))
+                        .order_by(col(AgentWatch.id))
+                    )
+                ).scalars()
             )
-            if int(open_now.scalar() or 0) >= MAX_WATCHES:
+            asked = _same(symbol, kind, level, due)
+            for w in open_now:
+                if _same(w.symbol, w.kind, w.level, w.due) == asked:
+                    if due > w.due:
+                        w.due = due
+                        session.add(w)
+                        await session.commit()
+                    note = f" ({w.note})" if w.note else ""
+                    return f"already watched: watch {w.id}{note}, until {w.due}"
+            # Copies set before copies were refused take no place of their own.
+            if len({_same(w.symbol, w.kind, w.level, w.due) for w in open_now}) >= MAX_WATCHES:
                 raise ToolError(f"{MAX_WATCHES} watches are open, the most allowed; cancel one")
             row = AgentWatch(
                 book=self._desk.book,
@@ -176,7 +195,7 @@ class Act:
                 symbol=symbol,
                 kind=kind,
                 level=float(level) if level is not None else None,
-                due=today + timedelta(days=days),
+                due=due,
                 note=str(args["note"])[:500],
             )
             session.add(row)
@@ -199,6 +218,16 @@ class Act:
     async def finish(self, args: dict[str, Any]) -> str:
         self.summary = str(args["summary"]).strip()
         return "finished"
+
+
+def _same(symbol: str, kind: str, level: float | None, due: date) -> tuple[Any, ...]:
+    """What makes two watches one: how long they last does not, except for a date."""
+    return (
+        symbol,
+        kind,
+        round(float(level), 2) if level is not None else None,
+        due if kind == "on_date" else None,
+    )
 
 
 def _lines(result: dict[str, Any]) -> str:

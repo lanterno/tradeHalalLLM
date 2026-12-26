@@ -302,6 +302,76 @@ async def test_a_split_restates_the_holding_instead_of_selling_it(engine: AsyncE
         assert (await conn.execute(text("SELECT level FROM agent_watches"))).scalar() == 30.0
 
 
+@pytest.mark.parametrize("ratio", [8.0, 0.1])
+async def test_a_splits_late_shares_are_no_loss_and_no_drift(
+    engine: AsyncEngine, ratio: float
+) -> None:
+    """SNDK split 8 for 1 on 20 November; the paper account entered the shares on the 30th."""
+    await market(engine)
+    alpaca = FakeAlpaca()
+    splits = AsyncMock(return_value=[Split("AAA", today_eastern(), ratio)])
+    d = await _held_since_yesterday(engine, alpaca, splits)
+    before = (await d.state()).equity
+    alpaca.prices["AAA"] = 100.0 / ratio  # and still the old count of shares
+
+    await d.tick()
+
+    state = await d.state()
+    assert state.equity == pytest.approx(before) and d.drift == []
+    assert state.heat == pytest.approx(100 * 8.0)
+    # A process that starts after the close knows it too, and so does the day's record.
+    restarted = desk(engine, alpaca)
+    restarted._splits = splits
+    assert (await restarted.state()).equity == pytest.approx(before)
+    await restarted.end_day()
+    [day] = await restarted._pnl.get_pnl_history(limit=1)
+    assert day["ending_equity"] == pytest.approx(before)
+
+    alpaca.held["AAA"] *= ratio  # the shares are entered: nothing is counted twice
+    await d.tick()
+    assert (await d.state()).equity == pytest.approx(before) and d.drift == []
+
+
+async def test_a_difference_no_split_explains_is_still_drift(engine: AsyncEngine) -> None:
+    await market(engine)
+    alpaca = FakeAlpaca()
+    splits = AsyncMock(return_value=[Split("AAA", today_eastern(), 8.0)])
+    d = await _held_since_yesterday(engine, alpaca, splits)
+    alpaca.prices["AAA"] = 12.5
+    alpaca.held["AAA"] = 60.0  # of 100 before the split
+    await d.tick()
+    assert d.drift == ["AAA: broker 60, record 800"]
+    with pytest.raises(Refused, match="do not match"):
+        await d.buy(order("BBB"), session_id=None)
+
+
+async def test_a_watch_that_came_true_says_what_happened(engine: AsyncEngine) -> None:
+    await market(engine)
+    alpaca = FakeAlpaca()
+    d = desk(engine, alpaca)
+    async with engine.begin() as conn:
+        for kind, level in (("price_above", 110.0), ("filing", None)):
+            await conn.execute(
+                text(
+                    "INSERT INTO agent_watches (book, created_at, symbol, kind, level, due, note) "
+                    "VALUES ('agent', now() - interval '1 day', 'AAA', :k, :l, current_date + 9, "
+                    "'look')"
+                ),
+                {"k": kind, "l": level},
+            )
+        await conn.execute(
+            text(
+                "INSERT INTO events (source, source_id, kind, symbol, published_at, seen_at, "
+                "payload) VALUES ('sec', 'x', '8-k', 'AAA', now(), now(), "
+                'CAST(\'{"items": ["2.02", "9.01"]}\' AS JSONB))'
+            )
+        )
+    alpaca.prices["AAA"] = 112.5
+    price, filing = [await d.what_happened(w) for w in await d.due_watches()]
+    assert price == "AAA price_above $110.00: it is at $112.50 now (look)"
+    assert filing.startswith("AAA filing: 8-K item 2.02, 9.01, ") and "New York (look)" in filing
+
+
 async def test_a_split_like_fall_is_not_sold_while_splits_are_unknown(
     engine: AsyncEngine,
 ) -> None:

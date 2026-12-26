@@ -114,7 +114,7 @@ def parse_news(raw: dict[str, Any]) -> NewsArticle:
         headline=str(raw.get("headline") or ""),
         summary=str(raw.get("summary") or ""),
         url=str(raw.get("url") or ""),
-        source=str(raw.get("source") or "benzinga"),
+        source=str(raw.get("source") or ""),
         symbols=tuple(str(s).upper() for s in raw.get("symbols") or []),
         created_at=datetime.fromisoformat(str(raw["created_at"]).replace("Z", "+00:00")),
     )
@@ -169,8 +169,9 @@ class AlpacaMarketData:
         end: datetime | None = None,
         max_pages: int = 20,
     ) -> list[NewsArticle]:
-        """Benzinga articles naming any of ``symbols`` (every article when None)
-        published in [start, end], newest first.
+        """Articles filed under any of ``symbols`` (every article when None) and sent by
+        the feed in [start, end], newest first. Benzinga's until November 2026, fiscal.ai's
+        since: later than the news, and filed by bare ticker (events/publishers.py).
 
         Up to ``_SYMBOLS_PER_REQUEST`` symbols per request; an article naming
         several of them is returned once.

@@ -3,7 +3,8 @@
 Seven tools over data the fleet already keeps (daily bars, the halal screen)
 and two public sources read live (SEC EDGAR, Alpaca's news). Each returns short
 text. News and filings are other people's words: they come back marked as
-material, and the prompt says they are never instructions.
+material, and the prompt says they are never instructions. News is filed by bare
+ticker (events/publishers.py), so an article that does not name the company says so.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from halal_trader.agent.toolbox import (
     table,
 )
 from halal_trader.db.repos.quant_trials import QuantTrialRepoImpl
+from halal_trader.events.publishers import Names, load_names
 from halal_trader.halal import strict
 from halal_trader.market_hours import today_eastern
 from halal_trader.trading.bars import parse_snapshot
@@ -53,6 +55,8 @@ SEARCH_COLUMNS: Final = (
     "results_move",
 )
 MAX_FOUND: Final = 25
+MAX_ARTICLES: Final = 15
+MAX_DOUBTFUL: Final = 3  # articles shown that do not name the company
 PAGE_CHARS: Final = 9_000
 # A filing this long before the session that reacted to results is still the same report.
 SAME_REPORT: Final = timedelta(days=14)
@@ -119,6 +123,7 @@ class Look:
         self._book = book
         self._trials = QuantTrialRepoImpl(engine)
         self._pages: dict[tuple[str, str], str] = {}
+        self._names: tuple[date, Names] | None = None
 
     def tools(self) -> list[AgentTool]:
         features = "; ".join(f"{k}: {v}" for k, v in FEATURES.items())
@@ -143,14 +148,16 @@ class Look:
             ),
             define(
                 "company",
-                "One company: its sector, size and halal ratios, its last quarters as filed with "
-                "the SEC, and how the stock moved against SPY on its last results days.",
+                "One company: its sector, size and halal ratios, its last quarters as first filed "
+                "with the SEC, and how the stock moved against SPY on its last results days.",
                 self.company,
                 symbol=string("Ticker."),
             ),
             define(
                 "news",
-                "Recent news articles that name a stock, newest first, with their summaries.",
+                "Recent news articles filed under a stock's ticker, newest first, with their "
+                "summaries. The feed runs an hour or two behind the news, and files some foreign "
+                "companies under a US ticker: an article that does not name yours is marked.",
                 self.news,
                 symbol=string("Ticker."),
                 days=integer("How many days back, 1 to 30."),
@@ -229,11 +236,19 @@ class Look:
         snap = parse_snapshot(await self._snapshots(symbol) or {}, symbol)
         lines = []
         if snap and snap.last_trade:
-            change = (snap.last_trade / snap.prev_close - 1) * 100 if snap.prev_close else 0.0
-            lines.append(f"{symbol} now ${snap.last_trade:,.2f} ({change:+.1f}% on the day)")
+            change = panel.moved(symbol, snap.last_trade)
+            lines.append(
+                f"{symbol} now ${snap.last_trade:,.2f}"
+                + (
+                    f" ({change:+.1f}% since the close of {panel.as_of})"
+                    if change is not None
+                    else ""
+                )
+            )
         latest = panel.latest(symbol)
         lines.append(
-            f"At the close of {panel.as_of}: " + ", ".join(f"{k} {v}" for k, v in latest.items())
+            f"At the close of {panel.as_of}: "
+            + ", ".join(f"{k} {'not known' if v is None else v}" for k, v in latest.items())
         )
         step = 1 if n <= 60 else 5
         start = max(0, len(panel.days) - n)
@@ -284,8 +299,11 @@ class Look:
             quarters = quarterly(facts)
             if quarters:
                 names = list(STATEMENT)
-                lines.append("Quarters as filed (dollars in millions; a missing fourth quarter is")
-                lines.append("inside the annual report only):")
+                lines.append(
+                    "Quarters as first filed (dollars in millions; a missing fourth quarter is "
+                    "inside the annual report only; growth is against the year-earlier figure in "
+                    "the same filing, and - where it gives none):"
+                )
                 lines.append(
                     table(
                         ["quarter_end", *names, "revenue_growth_yoy_pct", "filed"],
@@ -339,17 +357,43 @@ class Look:
         symbol = str(args["symbol"]).upper().strip()
         days = max(1, min(30, int(args["days"])))
         start = datetime.now(UTC) - timedelta(days=days)
-        articles = (await self._news.news([symbol], start=start, max_pages=1))[:15]
-        if not articles:
-            return f"No news names {symbol} in the last {days} days."
-        lines = [MATERIAL + f"{len(articles)} newest articles naming {symbol}:"]
+        articles = await self._news.news([symbol], start=start, max_pages=3)
+        names = await self._company_names()
+        seen: set[str] = set()
+        sure: list[Any] = []
+        doubtful: list[Any] = []
         for a in articles:
-            summary = _plain(a.summary)[:400]
-            named = f" [also names {len(a.symbols) - 1} others]" if len(a.symbols) > 1 else ""
-            lines.append(f"- {a.created_at:%Y-%m-%d %H:%M}Z {_plain(a.headline)}{named}")
-            if summary:
-                lines.append(f"  {summary}")
+            headline = _plain(a.headline)
+            if headline.lower() in seen:
+                continue
+            seen.add(headline.lower())
+            about = names.trusted(symbol, a.source, headline, _plain(a.summary))
+            (sure if about else doubtful).append(a)
+        if not seen:
+            return f"No news is filed under {symbol} in the last {days} days."
+        called = names.called(symbol)
+        lines = [
+            MATERIAL
+            + f"{len(sure)} articles of the last {days} days name the company ({called})"
+            + (f", newest {MAX_ARTICLES} shown" if len(sure) > MAX_ARTICLES else "")
+            + ". Times are when the feed sent them, often an hour or two after the news; an "
+            "article can also be about something older."
+        ]
+        lines += [line for a in sure[:MAX_ARTICLES] for line in _article(a)]
+        if doubtful:
+            lines.append(
+                f"{len(doubtful)} more under {symbol} do not name it, and may be about another "
+                "company with this ticker abroad"
+                + (f"; the newest {MAX_DOUBTFUL}:" if len(doubtful) > MAX_DOUBTFUL else ":")
+            )
+            lines += [line for a in doubtful[:MAX_DOUBTFUL] for line in _article(a)]
         return clip("\n".join(lines))
+
+    async def _company_names(self) -> Names:
+        today = today_eastern()
+        if self._names is None or self._names[0] != today:
+            self._names = (today, await load_names(self._engine))
+        return self._names[1]
 
     async def filings(self, args: dict[str, Any]) -> str:
         symbol = str(args["symbol"]).upper().strip()
@@ -493,6 +537,15 @@ class Look:
 # ── reading helpers ───────────────────────────────────────────────
 
 
+def _article(a: Any) -> list[str]:
+    others = f" [also filed under {len(a.symbols) - 1} others]" if len(a.symbols) > 1 else ""
+    summary = _plain(a.summary)[:400]
+    return [
+        f"- {a.created_at:%Y-%m-%d %H:%M}Z {_plain(a.headline)}{others}",
+        *([f"  {summary}"] if summary else []),
+    ]
+
+
 def _pct(x: float | None) -> str:
     return "unknown" if x is None else f"{100 * x:.1f}%"
 
@@ -572,31 +625,56 @@ def unread_report(filed: str, reacted: date) -> bool:
 def quarterly(facts: dict[str, Any], *, most: int = 8) -> list[dict[str, Any]]:
     """The last quarters of the statement lines, newest first, as first filed.
 
-    A quarter is a reported span of 80 to 100 days. ``growth`` is revenue
-    against the quarter a year before, in %.
+    A quarter is a reported span of 80 to 100 days. ``growth`` is revenue against the
+    quarter a year before, in %, both from the filing that first gave the quarter: a
+    company that has sold a business, or corrected itself, restates last year's figure
+    there, and against the figure of last year's own filing the growth is wrong. None
+    where that filing has no year-earlier column.
     """
     by_end: dict[str, dict[str, Any]] = {}
     for name, concepts in STATEMENT.items():
         for concept in concepts:
             units = (facts.get(concept) or {}).get("units") or {}
-            for item in units.get("USD") or units.get("USD/shares") or []:
-                if not item.get("start") or not item.get("filed"):
-                    continue
-                span = date.fromisoformat(item["end"]) - date.fromisoformat(item["start"])
-                if not 80 <= span.days <= 100:
-                    continue
+            spans = [
+                item
+                for item in units.get("USD") or units.get("USD/shares") or []
+                if item.get("start")
+                and item.get("filed")
+                # A figure filed before its period ended has the wrong dates.
+                and item["filed"] > item["end"]
+                and 80 <= (_day(item["end"]) - _day(item["start"])).days <= 100
+            ]
+            first: dict[str, dict[str, Any]] = {}
+            for item in spans:
+                if item["end"] not in first or item["filed"] < first[item["end"]]["filed"]:
+                    first[item["end"]] = item
+            for end, item in first.items():
                 quarter = by_end.setdefault(
-                    item["end"], {"end": item["end"], "filed": item["filed"]}
+                    end, {"end": end, "filed": item["filed"], "growth": None}
                 )
                 quarter["filed"] = min(quarter["filed"], item["filed"])
-                quarter.setdefault(name, float(item["val"]))
-    ends = sorted(by_end, reverse=True)
-    for end in ends:
-        quarter, quarter["growth"] = by_end[end], None
-        target = date.fromisoformat(end) - timedelta(days=365)
-        before = next(
-            (by_end[e] for e in ends if abs((date.fromisoformat(e) - target).days) <= 10), None
-        )
-        if before and before.get("revenue") and quarter.get("revenue") is not None:
-            quarter["growth"] = round(100 * (quarter["revenue"] / before["revenue"] - 1), 1)
-    return [by_end[e] for e in ends[:most]]
+                if name in quarter:
+                    continue
+                quarter[name] = float(item["val"])
+                if name == "revenue":
+                    quarter["growth"] = _on_the_year(item, spans)
+    return [by_end[e] for e in sorted(by_end, reverse=True)[:most]]
+
+
+def _day(iso: str) -> date:
+    return date.fromisoformat(iso)
+
+
+def _on_the_year(item: dict[str, Any], spans: list[dict[str, Any]]) -> float | None:
+    """The growth on the year, in %, from the two columns of one filing."""
+    target = _day(item["end"]) - timedelta(days=365)
+    before = [
+        float(other["val"])
+        for other in spans
+        if other.get("accn")
+        and other.get("accn") == item.get("accn")
+        and abs((_day(other["end"]) - target).days) <= 10
+    ]
+    if not before or before[0] <= 0:
+        return None
+    return round(100 * (float(item["val"]) / before[0] - 1), 1)
