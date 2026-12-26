@@ -9,7 +9,7 @@ enough that the phone keeps the list and searches it as he types.
 ``also``: other names a person may type for the company, brands, former names and
 former tickers. ``market_cap``: the screen's, an average over three years and to
 three figures: it puts the larger company first and says nothing else; null where
-we cannot tell it (a US share that stands for several of the company's). ``page``:
+we cannot tell it (a foreign company whose report nobody has opened). ``page``:
 false for the two halal funds we measure against, which are on the list because he
 asks about them, but not on the screen: they have no page.
 """
@@ -23,7 +23,7 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.compliance.aaoifi import grade
+from halal_trader.compliance.foreign import grade_shown
 from halal_trader.compliance.plain import read
 from halal_trader.compliance.sectors import company_sector
 from halal_trader.compliance.securities import COMPANY, kind_of
@@ -77,8 +77,12 @@ def _also(symbol: str) -> list[str]:
 
 def _market_cap(row: Any) -> float | None:
     cap = (row.metrics or {}).get("market_cap")
-    foreign = any("foreign issuer" in r for r in row.reasons or ())
-    if not cap or cap <= 0 or foreign or kind_of(row.name) != "common":
+    if not cap or cap <= 0:
+        return None
+    # A foreign company's shares are counted as US shares only from its own report.
+    if not (row.metrics or {}).get("accounts") and (
+        any("foreign issuer" in r for r in row.reasons or ()) or kind_of(row.name) != "common"
+    ):
         return None
     return float(f"{cap:.3g}")
 
@@ -87,7 +91,7 @@ def entry(row: Any) -> dict[str, Any]:
     """One name of the list, from its row on the screen and its listed name."""
     said = read(row.verdict, row.reasons or [], row.metrics, row.name)
     fund = said.state == "fund"
-    graded = grade(row.verdict, row.metrics)
+    graded = grade_shown(row.verdict, row.reasons or [], row.metrics)
     # What the funds hold is the company's common stock.
     funds = (row.metrics or {}).get("funds") if kind_of(row.name) in COMPANY else None
     also = _also(row.symbol)

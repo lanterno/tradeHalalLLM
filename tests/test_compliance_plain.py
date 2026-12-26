@@ -166,7 +166,6 @@ def test_a_number_over_its_limit_is_given_with_the_limit(kw: dict[str, object], 
 @pytest.mark.parametrize(
     ("kw", "words"),
     [
-        ({"foreign_filer": True}, "how many of its shares"),
         ({"foreign_filer": True, "revenue": None}, "do not read its accounts yet"),
         ({"sic": None}, "could not match this company"),
         ({"revenue": None}, "could not read a number"),
@@ -178,7 +177,7 @@ def test_a_number_over_its_limit_is_given_with_the_limit(kw: dict[str, object], 
         ),
         (
             {"data_issues": ("price (last traded on 2026-10-30)",), "sic": None},
-            "no price for it since 30 October 2026",
+            "Nothing has traded under this ticker since 30 October 2026.",
         ),
         (
             {
@@ -196,6 +195,13 @@ def test_a_number_over_its_limit_is_given_with_the_limit(kw: dict[str, object], 
 def test_what_is_missing_is_said(kw: dict[str, object], words: str) -> None:
     said = _said(screen(_f(**kw)))
     assert said.state == "unknown" and words in said.why
+
+
+def test_a_foreign_company_on_an_older_screen_still_reads() -> None:
+    adr = "not computable: market cap (foreign issuer: ADR ratio unknown)"
+    assert "how many of its shares" in read("doubtful", [adr], {}).why
+    more = read("doubtful", ["not computable: interest income / revenue", adr], {})
+    assert more.why == "A foreign company. We do not read its accounts yet."
 
 
 def test_a_fund_is_a_fund_whatever_the_screen_made_of_it() -> None:

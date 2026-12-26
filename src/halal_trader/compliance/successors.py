@@ -21,6 +21,11 @@ PREDECESSOR: dict[int, int] = {
     # filed its 25-NSE on 2 Jul 2026); the first annual report under the new
     # CIK is the FY2026 10-K.
     2115436: 34088,
+    # Sysco Holdings Corp took over SYY (its 8-K12B is of 16 Dec 2026).
+    2134688: 96021,
+    # Brookfield Corp Ltd. took over BN (its 8-K12B is of 1 Dec 2026). The old registrant
+    # filed 40-Fs, and so the new one is a foreign issuer before its first annual report.
+    2161815: 1001085,
 }
 
 

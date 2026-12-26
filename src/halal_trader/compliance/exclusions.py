@@ -430,10 +430,20 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "partly weapons: sales to governments by its aircraft and navy business are 32.8% of all "
         "its sales, with submarine and missile parts",
     ),
+    717826: (
+        "ERICSSON LM TELEPHONE CO",
+        "partly defence: mobile networks for armies as well as for rescue services; its report "
+        "does not say how much of its sales",
+    ),
     40545: (
         "GENERAL ELECTRIC CO",
         "partly weapons: engines for fighters, bombers and military helicopters, in a defence and "
         "propulsion arm that is about 23% of sales; old insurance contracts bring another 7.7%",
+    ),
+    1709048: (
+        "GLOBALFOUNDRIES Inc.",
+        "partly defence: it makes chips for aerospace and defence, inside a line with home and "
+        "factory devices that is 18% of sales",
     ),
     46619: (
         "HEICO CORP",
@@ -510,6 +520,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "partly weapons: it makes rocket fuel chemicals for missiles and space launch, together "
         "6.7% of sales",
     ),
+    924613: (
+        "NOKIA CORP",
+        "partly defence: networks for armies, for which it is starting a unit; they are inside a "
+        "line with data centres and other businesses that is 15.5% of sales",
+    ),
     74303: (
         "OLIN Corp",
         "partly weapons: Winchester ammunition is 25.4% of sales; ammunition and related work for "
@@ -584,6 +599,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "StandardAero, Inc.",
         "partly armies: 17.8% of sales is repairing engines and parts for military aircraft",
     ),
+    932787: (
+        "STMicroelectronics N.V.",
+        "partly defence: one of its plants packs chips for space and defence; its report does not "
+        "say how much of its sales",
+    ),
     1385157: (
         "TE Connectivity plc",
         "partly defence: electronic parts for defence, inside a line with civil aircraft and "
@@ -649,6 +669,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "fighter jets and attack helicopters",
     ),
     # Websites that live from adverts, and homes for sale or rent advertised on them.
+    1577552: (
+        "Alibaba Group Holding Ltd",
+        "partly adverts: shops pay for places in its search results, inside a line with its "
+        "commissions that is 45% of revenue; it also has films and games",
+    ),
     1652044: (
         "Alphabet Inc.",
         "adverts: those on Google search, YouTube and partner sites bring in 73.2% of its revenue",
@@ -697,6 +722,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "EBAY INC",
         "partly adverts: sellers pay to promote what they list, which brings about 18% of revenue",
     ),
+    1648416: (
+        "Ferrari N.V.",
+        "partly adverts: sponsors pay to be shown on its racing cars, inside a line with its "
+        "brand and its museums that is 11.5% of revenue; lending to buyers is another 2%",
+    ),
     1579091: (
         "Maplebear Inc.",
         "partly adverts: selling them to grocery brands is about 28% of revenue; it also delivers "
@@ -715,6 +745,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
     946581: (
         "TAKE TWO INTERACTIVE SOFTWARE INC",
         "media: it makes video games, about 93% of revenue; adverts inside them are the rest",
+    ),
+    1075124: (
+        "THOMSON REUTERS CORP /CAN/",
+        "partly media: the Reuters news agency is 11.4% of its revenue; legal and tax "
+        "information is most of the rest",
     ),
     1543151: (
         "Uber Technologies, Inc",
@@ -821,6 +856,11 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "partly finance: refund transfers, cards, its Wave payments business and loan interest "
         "together make 9.3% of revenue",
     ),
+    1067491: (
+        "Infosys Ltd",
+        "partly banks: computer work for banks and insurers is 27.9% of revenue, with its own "
+        "system for running a bank, Finacle",
+    ),
     896878: (
         "INTUIT INC.",
         "partly finance: lenders pay its Credit Karma site when users get loans or cards; that "
@@ -871,9 +911,19 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "partly lending: it matches equipment buyers with lenders for a fee and lends a little, "
         "without giving the amount",
     ),
+    929869: (
+        "RELX PLC",
+        "partly insurers: data that insurers set prices and settle claims with is about 15% of "
+        "revenue; lenders and betting firms are among its customers too",
+    ),
     1782170: (
         "Remitly Global, Inc.",
         "payments: fees and exchange rate margins on money that people send to other countries",
+    ),
+    1038683: (
+        "RYANAIR HOLDINGS PLC",
+        "partly insurance: for travel, on its website; on board it sells drinks and duty-free "
+        "goods, and its report gives no amount for either",
     ),
     64040: (
         "S&P Global Inc.",
@@ -955,7 +1005,17 @@ NEEDS_A_BOARD: dict[int, tuple[str, str]] = {
         "partly pork producers: slaughter and cutting machines for pork, poultry, fish and beef, "
         "which its report does not split",
     ),
+    1495153: (
+        "MakeMyTrip Ltd",
+        "hotel bookings: hotels and holiday packages, flights in them included, are 51% of its "
+        "revenue; it also passes on travel insurance and credit",
+    ),
     88121: ("SEABOARD CORP /DE/", "partly pork: raising hogs and selling pork is 20.7% of sales"),
+    311337: (
+        "SUNCOR ENERGY INC",
+        "partly fuel stations: under the Petro-Canada name, with shops; its report does not say "
+        "what these sell or how much",
+    ),
     1745201: (
         "Viking Holdings Ltd",
         "cruises: drinks on board are inside a line that is 6.9% of sales, with no figure of "

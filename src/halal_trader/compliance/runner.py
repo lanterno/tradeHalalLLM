@@ -9,6 +9,9 @@ ones (an order that cited a screen can still be audited against what it
 said); readers take the newest method through the ``halal_screen_current``
 view. Re-running the same method for the same date replaces its own rows.
 
+A foreign company is not read from these concepts at all, but from a row somebody wrote
+from its annual report (``_foreign``, compliance/foreign.py).
+
 Concept choices (each a judgment call, recorded here):
 
 * interest-bearing debt is read two ways and the larger wins (``debt_of``):
@@ -116,7 +119,7 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
@@ -130,8 +133,17 @@ from halal_trader.compliance.aaoifi import (
     ScreenResult,
     screen,
 )
+from halal_trader.compliance.foreign import (
+    ACCOUNTS,
+    NO_RECORD,
+    Accounts,
+    accounts_at,
+    hold_back,
+    interest_income,
+    jumped,
+)
 from halal_trader.compliance.sec import Company, Fact, SecClient, SecUnavailable
-from halal_trader.compliance.securities import kind_of
+from halal_trader.compliance.securities import DEPOSITARY_10K, kind_of
 from halal_trader.compliance.successors import lineage
 from halal_trader.compliance.untagged_debt import untagged
 from halal_trader.core.num import to_float
@@ -190,7 +202,12 @@ MAX_FAILED_SHARE = 0.02
 #      borrowing no tag carries is added from the company's report; convertible notes
 #      larger than the filed total are added to it; subordinated debt, warehouse lines,
 #      finance leases filed in parts, and four more names of debt.
-METHOD = "aaoifi-sec-v17"
+# v18: a foreign company is judged on the figures somebody read in its annual report
+#      (compliance/foreign.py) and on nothing SEC's shared tags say, and is held back from
+#      the bots when it passes; accounts in another currency are foreign whatever the form;
+#      a fund holds a foreign company only under its whole name; a company somebody has
+#      read is not doubted for its industry code.
+METHOD = "aaoifi-sec-v18"
 # A last close this much older than the market's: it no longer trades under that name.
 MAX_PRICE_AGE = timedelta(days=10)
 # Companies stop trading each on their own day: of 1,499 on 2026-12-18 ten had, no two on
@@ -200,6 +217,7 @@ MAX_STOPPED_TOGETHER = 10
 # Every 10-K is due within 90 days of its year's end. The frames do not say when a
 # figure was first filed, so a screen of a past day waits that long to see it.
 ANNUAL_REPORT_DUE = timedelta(days=90)
+BAD_PRICES = "price (closes below zero in its stored history)"
 UNMAPPED = "not an SEC registrant (or ticker not mapped)"
 _MIN_MONTHS = 12
 
@@ -340,6 +358,8 @@ _INTEREST_EXPENSE = (
     "InterestExpenseDebt",
     "InterestPaidNet",
 )
+# Currencies in which some company keeps US-GAAP accounts (on file in December 2026).
+_CURRENCIES = ("CAD", "CNY", "EUR", "GBP", "HKD", "ILS", "INR", "JPY", "SGD")
 _REVENUE = (
     "Revenues",
     "RevenueFromContractWithCustomerExcludingAssessedTax",
@@ -544,6 +564,16 @@ def _latest(facts: Sequence[Fact | None]) -> Fact | None:
     return next((f for f in present if newest and newest - f.end <= SAME_YEAR), None)
 
 
+def _sales(facts: Sequence[Fact | None]) -> Fact | None:
+    """``_latest`` of the revenue names, passing over a nought beside a real figure of the
+    same year: Flowserve files "Revenues" of 0 next to billions of contract revenue."""
+    newest = _latest(facts)
+    if newest is None or newest.val != 0:
+        return newest
+    same = (f for f in facts if f is not None and abs(f.end - newest.end) <= SAME_YEAR)
+    return next((f for f in same if f.val), newest)
+
+
 def recent_quarter_instants(as_of: date, n: int = 5) -> list[str]:
     """SEC instant-frame periods for the last ``n`` completed quarters, newest first."""
     year, quarter = as_of.year, (as_of.month - 1) // 3  # quarters fully before as_of
@@ -625,6 +655,22 @@ async def _annual(sec: SecClient, concept: str, as_of: date) -> list[dict[int, F
     ]
 
 
+async def _other_currencies(sec: SecClient, as_of: date) -> dict[int, tuple[date, str]]:
+    """CIK -> the newest balance sheet it keeps in another currency than dollars.
+
+    Canadian companies may file 10-Ks (Imperial Oil, Canadian Pacific) and Chinese ones put
+    a dollar column beside their yuan. We read dollars alone, so all we would have of these
+    is what they happen to give in dollars.
+    """
+    out: dict[int, tuple[date, str]] = {}
+    for unit in _CURRENCIES:
+        for frame in await _instant(sec, _ASSETS, as_of, unit=unit):
+            for cik, fact in frame.items():
+                if cik not in out or fact.end > out[cik][0]:
+                    out[cik] = (fact.end, unit)
+    return out
+
+
 async def _mapped_by_name(engine: AsyncEngine) -> dict[str, tuple[int, str]]:
     from halal_trader.compliance.delisted import mapped_ciks
 
@@ -663,6 +709,10 @@ SPLIT_RATIOS = (*_FORWARD, *(1.0 / x for x in _REVERSE))
 SPLIT_TOLERANCE = 0.003
 ADJUSTMENT_JUMP = 1.2  # raw / adjusted moving more than this in a session is not a dividend
 _STALE_JUMP = 1.4  # an adjusted close moving this much in a session, raw / adjusted not at all
+# Raw / adjusted rising more than this in a session: shares were made fewer. A dividend moves
+# it the other way, and rounding by 0.1%. Between June 2024 and December 2026 four companies'
+# did in our bars, splits apart (UL, HON, TRI, DOW).
+_CONSOLIDATED = 1.01
 
 
 def split_ratio(jump: float) -> float | None:
@@ -682,10 +732,18 @@ class CorporateActions:
     adjustment that is no split. ``stale``: symbol -> the session where the
     adjusted series jumps by a split ratio with the raw one (never
     re-adjusted after the split).
+
+    The other two are read for foreign companies only (``_foreign``), whose share count
+    comes once a year and whose US share may come to stand for more or fewer of theirs.
+    ``consolidated``: symbol -> [(first session, new shares per old)], the consolidations
+    too small to be told from a dividend by their size alone. ``jumps``: symbol -> every
+    session its adjusted close moved by over ``_STALE_JUMP``, up or down.
     """
 
     splits: dict[str, list[tuple[date, float | None]]] = field(default_factory=dict)
     stale: dict[str, date] = field(default_factory=dict)
+    consolidated: dict[str, list[tuple[date, float]]] = field(default_factory=dict)
+    jumps: dict[str, list[date]] = field(default_factory=dict)
 
 
 async def corporate_actions(
@@ -709,6 +767,7 @@ async def corporate_actions(
                 SELECT symbol, day, raw, adj, raw_prev, adj_prev FROM s
                 WHERE raw > 0 AND adj > 0 AND raw_prev > 0 AND adj_prev > 0
                   AND (abs(ln((raw_prev / adj_prev) / (raw / adj))) > ln(:jump)
+                       OR ln((raw / adj) / (raw_prev / adj_prev)) > ln(:fewer)
                        OR abs(ln(adj_prev / adj)) > ln(:stale))
                 ORDER BY symbol, day
                 """
@@ -719,6 +778,7 @@ async def corporate_actions(
                 "through": through,
                 "jump": ADJUSTMENT_JUMP,
                 "stale": _STALE_JUMP,
+                "fewer": _CONSOLIDATED,
             },
         )
         found = CorporateActions()
@@ -730,9 +790,13 @@ async def corporate_actions(
                 float(r.adj_prev),
             )
             jump = (raw_prev / adj_prev) / (raw / adj)
+            if max(adj_prev / adj, adj / adj_prev) > _STALE_JUMP:
+                found.jumps.setdefault(r.symbol, []).append(r.day)
             if max(jump, 1.0 / jump) > ADJUSTMENT_JUMP:
                 found.splits.setdefault(r.symbol, []).append((r.day, split_ratio(jump)))
                 continue
+            if 1.0 / jump > _CONSOLIDATED:
+                found.consolidated.setdefault(r.symbol, []).append((r.day, jump))
             # Raw / adjusted held still while the adjusted close fell by a
             # forward-split ratio: the adjusted bars before this day were
             # fetched before a split and never re-adjusted (or the stock
@@ -864,6 +928,7 @@ async def gather(
             *_REVENUE,
         )
     }
+    elsewhere = await _other_currencies(sec, as_of)
     asked = [s.upper() for s in symbols]
     closes = await last_closes(engine, [*asked, *BENCHMARKS], on_or_before=as_of)
     priced = {sym: closes[sym] for sym in asked if sym in closes}
@@ -885,13 +950,26 @@ async def gather(
                       AND day <= :as_of AND day > :as_of - INTERVAL '36 months'
                     ORDER BY symbol, date_trunc('month', day), day DESC
                 )
-                SELECT symbol, avg(close) AS avg_close FROM month_end
+                SELECT symbol, avg(close) AS avg_close, min(close) AS lowest FROM month_end
                 GROUP BY symbol HAVING count(*) >= :min_months
                 """
             ),
             {"s": [s.upper() for s in symbols], "as_of": as_of, "min_months": _MIN_MONTHS},
         )
-        adjusted_averages = {r.symbol: float(r.avg_close) for r in rows}
+        averaged = {r.symbol: (float(r.avg_close), float(r.lowest)) for r in rows}
+        adjusted_averages = {s: average for s, (average, _) in averaged.items()}
+        for sym, (_, lowest) in averaged.items():
+            if lowest <= 0:
+                # International Paper's adjusted closes before its spin-off. The latest price
+                # stands in, as for bars never re-adjusted: the company still counts in the
+                # sizes a fund holds, and may fail, but it cannot pass on it.
+                logger.warning(
+                    "halal screen: %s has closes below zero: spot price used; re-fetch its "
+                    "adjusted bars",
+                    sym,
+                )
+                del adjusted_averages[sym]
+                unpriced.setdefault(sym, (BAD_PRICES,))
         rows = await conn.execute(
             text(
                 "SELECT symbol, close FROM daily_bars WHERE adjustment = 'all' AND (symbol, day) "
@@ -953,6 +1031,14 @@ async def gather(
             continue
         cik = company.cik
         sic, sic_desc, foreign = records[sym]
+        dollars = _newest_fact(frames[_ASSETS], cik)
+        other = max((elsewhere[c] for c in lineage(cik) if c in elsewhere), default=None)
+        foreign = (
+            foreign
+            or kind == "depositary"
+            or cik in DEPOSITARY_10K
+            or (other is not None and (dollars is None or dollars.end <= other[0]))
+        )
         meta[sym] = (cik, sic_desc)
         titles[sym] = company.title
 
@@ -968,6 +1054,22 @@ async def gather(
         def on(day: date, cik: int = cik) -> Callable[[str], float | None]:
             return lambda concept: _near(frames[concept], cik, day)
 
+        if foreign:
+            read, audit[sym] = await _foreign(
+                sec, cik, sym, as_of, actions, priced.get(sym, (as_of, 0.0))[0]
+            )
+            out.append(
+                replace(
+                    read,
+                    sic=sic,
+                    price=prices.get(sym),
+                    average_price=averages.get(sym),
+                    data_issues=(*unpriced.get(sym, ()), *read.data_issues),
+                    kind=kind,
+                )
+            )
+            continue
+
         holds = held_of(v)
         files_xbrl = holds.cash is not None or _newest(shares, cik) is not None
         debt, readings = debt_of(v)
@@ -978,7 +1080,7 @@ async def gather(
             debt = (debt or 0.0) + more.usd
             if more.too_old(as_of):
                 old = (f"borrowing its filings do not tag (last read for {more.end})",)
-        sales = _latest(years(_REVENUE))
+        sales = _sales(years(_REVENUE))
         in_year = (
             _mean(held_of(on(day)).all for day in (sales.end, sales.end - timedelta(days=365)))
             if sales is not None
@@ -1055,7 +1157,6 @@ async def gather(
                 interest_income=interest,
                 revenue=sales.val if sales is not None else None,
                 average_price=averages.get(sym),
-                foreign_filer=foreign or kind == "depositary",
                 receivables=receivables,
                 cik=cik,
                 interest_expense=audit[sym]["interest_expense"],
@@ -1073,6 +1174,71 @@ async def gather(
     return out, meta, titles, audit
 
 
+async def _foreign(
+    sec: SecClient,
+    cik: int,
+    symbol: str,
+    as_of: date,
+    actions: CorporateActions,
+    through: date,
+) -> tuple[Fundamentals, dict[str, float | None]]:
+    """A foreign company's figures in dollars, from its row (compliance/foreign.py), and what
+    is worth keeping beside its verdict. Without a row it has none, whatever SEC serves."""
+    a: Accounts | None
+    try:
+        reports = (
+            [r for c in lineage(cik) for r in await sec.annual_reports(c)]
+            if any(c in ACCOUNTS for c in lineage(cik))
+            else []
+        )
+        a, why = accounts_at(cik, symbol, as_of, reports)
+    except SecUnavailable:  # ``_records`` let this one company's record go, and counted it
+        a, why = None, NO_RECORD
+    nothing = Fundamentals(symbol, None, None, None, None, None, None, None, foreign_filer=True)
+    if a is None:
+        return replace(nothing, cik=cik, data_issues=(why,) if why else ()), {}
+
+    def usd(amount: float | None) -> float | None:
+        return None if amount is None else a.usd(amount)
+
+    # The whole company in US shares: what one stands for changes like a split, and shows
+    # as one in the US price (Embraer's went from four ordinary shares to one).
+    shares = issue = None
+    if a.shares is not None and a.per_us_share:
+        count = Fact(a.shares * 1e6 / a.per_us_share, a.filed, "")
+        changes = [*actions.splits.get(symbol, []), *actions.consolidated.get(symbol, [])]
+        shares, issue = rescale(count, changes, known=a.filed, through=through)
+        # Or it does not show: AstraZeneca's went from half an ordinary share to a whole one,
+        # its price doubled, and the bars were never adjusted. A price that really jumped
+        # looks the same, so somebody has to have looked.
+        if unseen := [d for d in actions.jumps.get(symbol, []) if d not in a.jumps_seen]:
+            shares, issue = None, jumped(max(unseen))
+    interest, at_least = interest_income(a)
+    return replace(
+        nothing,
+        shares_outstanding=shares,
+        interest_bearing_debt=usd(a.debt),
+        leases=usd(a.leases),
+        cash_and_securities=usd(a.cash),
+        interest_income=interest,
+        interest_at_least=at_least,
+        revenue=usd(a.revenue),
+        receivables=usd(a.receivables),
+        cik=cik,
+        data_issues=(issue,) if issue else (),
+        debt_with="its leases" if a.leases else None,
+        cash_with=a.cash_with,
+        accounts=a.source,
+    ), {
+        "leases": usd(a.leases),
+        "interest_at_least": at_least,
+        "receivables": usd(a.receivables),
+        "shares_as_filed": None if a.shares is None else a.shares * 1e6,
+        "ordinary_per_us_share": a.per_us_share,
+        "currency_per_dollar": a.per_dollar,
+    }
+
+
 async def _records(
     sec: SecClient, companies: Mapping[str, Company], symbols: Sequence[str]
 ) -> dict[str, tuple[int | None, str, bool]]:
@@ -1084,7 +1250,10 @@ async def _records(
     mapped = {s: c for s in (x.upper() for x in symbols) if (c := company_of(companies, s))}
     for sym, company in mapped.items():
         try:
-            out[sym] = (*await sec.sic(company.cik), await sec.foreign_filer(company.cik))
+            sic, described = await sec.sic(company.cik)
+            # A new registrant has no annual report yet: what its predecessor filed says it.
+            foreign = [await sec.foreign_filer(cik) for cik in lineage(company.cik)]
+            out[sym] = (sic, described, any(foreign))
         except SecUnavailable as exc:
             # One company's submissions record is not worth the night's
             # screen: without its industry code it is doubtful, never halal.
@@ -1118,14 +1287,19 @@ async def stored_peers(
         rows = (
             await conn.execute(
                 text(
-                    "SELECT symbol, metrics->>'market_cap' AS cap FROM halal_screen_current "
+                    "SELECT symbol, metrics->>'market_cap' AS cap, "
+                    "reasons::text LIKE '%foreign issuer%' AS foreign_issuer "
+                    "FROM halal_screen_current "
                     "WHERE as_of = :d ORDER BY symbol"
                 ),
                 {"d": as_of},
             )
         ).all()
     return {
-        r.symbol: Peer(to_float(r.cap), c.title if (c := company_of(companies, r.symbol)) else "")
+        r.symbol: Peer(
+            0.0 if r.cap is None and r.foreign_issuer else to_float(r.cap),
+            c.title if (c := company_of(companies, r.symbol)) else "",
+        )
         for r in rows
         if r.symbol not in symbols
     }
@@ -1163,6 +1337,7 @@ async def assess(
 
     fundamentals, meta, titles, audit = await gather(sec, engine, symbols, as_of)
     boards = boards or await boards_at(sec, engine, as_of)
+    foreigners = {f.symbol for f in fundamentals if f.foreign_filer}
     results = apply_veto(
         [screen(f) for f in fundamentals],
         titles,
@@ -1170,7 +1345,7 @@ async def assess(
         peers,
         parents=boards.parents,
         abroad=boards.abroad,
-        foreign={f.symbol for f in fundamentals if f.foreign_filer},
+        foreign=foreigners,
         as_of=as_of,
     )
     unjudged = {
@@ -1187,8 +1362,10 @@ async def assess(
         titles,
         boards.funds,
         ciks={f.symbol: f.cik for f in fundamentals},
+        foreign=foreigners,
         as_of=as_of,
     )
+    results = hold_back(results, foreigners)
     return Screened(as_of, fundamentals, results, meta, audit)
 
 

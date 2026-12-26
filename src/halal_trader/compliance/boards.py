@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Final
 from xml.etree import ElementTree as ET
@@ -95,6 +95,11 @@ async def _filed(
                 continue
             series, period_end, holdings = parse_nport(body)
             if series == fund.series_id and period_end is not None:
+                if fund in WORLD:
+                    # Its filings give the ticker of the share's own exchange. In those of
+                    # late 2026 thirteen were another company's in New York: NXT is Next, the
+                    # shop, and here Nextpower. So its companies go by name.
+                    holdings = [replace(h, ticker=None) for h in holdings]
                 views.append(view_of(fund.symbol, filed, period_end, holdings, cusips))
     except (SecUnavailable, httpx.HTTPError, ET.ParseError, ValueError) as exc:
         logger.warning("halal screen: %s's filings not read: %r", fund.symbol, exc)

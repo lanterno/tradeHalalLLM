@@ -551,6 +551,8 @@ class FrameSec:
 
     async def frame(self, taxonomy: str, concept: str, unit: str, period: str) -> dict[int, Fact]:
         out: dict[int, Fact] = {}
+        if unit not in ("USD", "shares"):
+            return out
         for cik, _, _, shares, instant, annual in FILERS.values():
             if period.endswith("I"):
                 if concept == "EntityCommonStockSharesOutstanding":

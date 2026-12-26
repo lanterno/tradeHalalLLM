@@ -156,13 +156,13 @@ def test_the_estimate_is_made_on_the_years_cash_when_that_was_more() -> None:
     assert r.metrics["impure_income_ratio"] == pytest.approx(0.02)
 
 
-def test_a_foreign_issuer_never_passes_on_ratios_but_still_fails_on_them() -> None:
-    clean = _f(foreign_filer=True)
-    result = screen(clean)
+def test_a_foreign_issuer_never_passes_without_somebody_having_read_its_report() -> None:
+    result = screen(_f(foreign_filer=True))
     assert result.verdict == "doubtful"
     assert any("foreign issuer" in r for r in result.reasons)
-    # The overstated cap only shrinks the ratios, so a failure is still a failure.
-    assert screen(_f(foreign_filer=True, interest_bearing_debt=40_000.0)).verdict == "not_halal"
+    # Nor does it fail on such figures: a US share may be a fraction of an ordinary one, and
+    # the company is then worth more than its shares times the price (tests/test_foreign.py).
+    assert screen(_f(foreign_filer=True, interest_bearing_debt=40_000.0)).verdict == "doubtful"
 
 
 def test_recent_quarter_instants_are_completed_quarters_newest_first() -> None:

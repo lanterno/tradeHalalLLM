@@ -114,6 +114,10 @@ churn kills this bot.
   bonds and deposits of any term counted in the 30% cash limit, on the average
   market value of 36 months as before, though it fails companies both halal
   funds hold and whose price has risen fast (Micron).
+  Foreign companies are judged since screen v18 on their own annual reports,
+  opened one by one (`compliance/foreign.py`). The bots do not buy them: the
+  operator turns `FOREIGN_TRADED` on, after the review of 30 January 2027 at
+  the earliest, so that the bots under review keep one universe.
 - **LLM budget:** superseded on 2026-12-15 (see "LLM provider" below).
 - **News:** live news moves to Alpaca, then Benzinga's feed and the one the
   research is backtested on; Finnhub stays as a fallback. Since 2026-11-17 the

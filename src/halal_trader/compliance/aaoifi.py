@@ -24,6 +24,12 @@ Two screens, both must pass (AAOIFI Shariah Standard No. 21):
      mortgage REIT's loan interest, a captive finance arm's revenue;
    * accounts receivable < 49% of market cap (S&P's fourth ratio).
 
+   A **foreign company** is judged on the figures somebody read in its annual report
+   (compliance/foreign.py), once with its lease debts and once without, since foreign
+   accounts do not say which of them are borrowing: a pass needs both, and so does a
+   failure. Within a tenth of a limit it is doubtful (``NEAR``): its share count and its
+   accounts are up to fifteen months old. Without those figures it is doubtful whatever.
+
    Cross-checks that make a pass doubtful rather than trusting it: a share
    count so mis-scaled the market cap is implausible, and interest expense
    implying far more debt than the tags read (``IMPLIED_RATE``). A REIT
@@ -47,6 +53,8 @@ from typing import Any, Final, Literal
 
 from halal_trader.compliance.exclusions import NON_ALCOHOLIC_2080, denied, needs_a_board
 from halal_trader.compliance.securities import Kind
+
+BUSINESS: Final = "business activity: "  # how the reason of an excluded activity starts
 
 Verdict = Literal["halal", "not_halal", "doubtful"]
 
@@ -72,6 +80,12 @@ LOANS_TO_ASSETS_LIMIT = 0.25
 # its market cap (a distressed one at 10x is already rare). Beyond it the
 # share count is mis-scaled and the verdict is doubtful, not a ratio failure.
 IMPLAUSIBLE_RATIO = 50.0
+
+# How much of a limit a foreign company may use and still pass: 27% where it is 30%.
+NEAR = 0.9
+UNOPENED: Final = "accounts (foreign issuer: nobody has opened its annual report)"
+TOO_NEAR: Final = "too near a limit for a foreign company: "  # how such a doubt starts
+LEASES_DECIDE: Final = "its leases decide: "
 
 # Securities with no company's common stock behind them: the ratios would mean nothing.
 NOT_SCREENED: Final[Mapping[Kind, str]] = {
@@ -195,8 +209,9 @@ class Fundamentals:
     interest_income: float | None
     revenue: float | None
     average_price: float | None = None  # 36-month mean month-end close
-    # Files 20-F/40-F, or trades as depositary shares: the filed count is of
-    # ordinary shares, the price is of something worth some number of them.
+    # Files 20-F/40-F, trades as depositary shares, or keeps its accounts in another
+    # currency: the figures are then those of compliance/foreign.py, in dollars, the
+    # shares as US shares, or None.
     foreign_filer: bool = False
     receivables: float | None = None  # accounts receivable; unreported counts as none
     cik: int | None = None
@@ -219,6 +234,9 @@ class Fundamentals:
     # line itself and the interest it paid. The estimate gives way to it when larger.
     interest_at_least: float | None = None
     debt_with: str | None = None  # what of its debt no tag carries (untagged_debt.py)
+    accounts: str | None = None  # the foreign report its figures are from; None: unopened
+    leases: float | None = None  # a foreign company's lease debts, beside its other debt
+    cash_with: str | None = None  # what stands on the same line as its bonds
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,12 +250,24 @@ class ScreenResult:
     # What it may earn that its filings do not show (mixed_activity), whatever the verdict
     activity: str | None = None
     debt_with: str | None = None  # what its debt includes that no tag carries
+    cash_with: str | None = None  # what its cash and bonds include that is neither
+    accounts: str | None = None  # the foreign report its figures are from
+    held_back: str | None = None  # a pass the bots may not use yet: its grade (foreign.py)
 
     def said(self) -> dict[str, Any]:
         """What stands beside the numbers in a stored verdict's metrics, and
         compliance/plain.py reads there."""
-        beside = {"debt_with": self.debt_with} if self.debt_with else {}
-        return {"funds": self.funds, "activity": self.activity, **beside}
+        beside = {
+            "debt_with": self.debt_with,
+            "cash_with": self.cash_with,
+            "accounts": self.accounts,
+            "held_back": self.held_back,
+        }
+        return {
+            "funds": self.funds,
+            "activity": self.activity,
+            **{k: v for k, v in beside.items() if v},
+        }
 
 
 def _ratio(num: float | None, den: float | None) -> float | None:
@@ -248,7 +278,66 @@ def _ratio(num: float | None, den: float | None) -> float | None:
 
 def screen(f: Fundamentals) -> ScreenResult:
     """Apply both screens to one company's fundamentals."""
-    return replace(_judge(f), debt_with=f.debt_with)
+    judged = _judge_foreign(f) if f.foreign_filer else _judge(f)
+    return replace(judged, debt_with=f.debt_with, cash_with=f.cash_with, accounts=f.accounts)
+
+
+def _judge_foreign(f: Fundamentals) -> ScreenResult:
+    """A foreign company, on what somebody read in its report and on nothing less."""
+    debt, leases = f.interest_bearing_debt, f.leases
+    known = debt is not None and leases is not None
+    whole = _judge(replace(f, interest_bearing_debt=(debt or 0.0) + (leases or 0.0)))
+    if not known:
+        whole.metrics["debt_ratio"] = None
+    if whole.reasons and (whole.reasons[0].startswith(BUSINESS) or f.kind in NOT_SCREENED):
+        return whole
+    missing = list(f.data_issues)
+    if f.accounts is None:
+        # Whoever makes such a company without its accounts gets no verdict on it.
+        missing += [] if any("foreign issuer" in m for m in missing) else [UNOPENED]
+    else:
+        needed = {
+            "interest-bearing debt": debt,
+            "lease debts": leases,
+            "cash and interest-bearing securities": f.cash_and_securities,
+            "accounts receivable": f.receivables,
+            "revenue": f.revenue,
+            "interest income": _largest(f.interest_income, f.interest_at_least),
+            "shares": f.shares_outstanding,
+        }
+        missing += [name for name, value in needed.items() if value is None]
+    if f.sic is None:
+        missing.append("industry code")
+    if missing:
+        return ScreenResult(
+            f.symbol, "doubtful", [f"not computable: {m}" for m in missing], whole.metrics
+        )
+    bare = _judge(f)
+    metrics = {**whole.metrics, "debt_ratio_without_leases": bare.metrics["debt_ratio"]}
+    if whole.verdict == "not_halal" and bare.verdict != "not_halal":
+        return ScreenResult(
+            f.symbol,
+            "doubtful",
+            [
+                f"{LEASES_DECIDE}interest-bearing debt / market cap "
+                f"{bare.metrics['debt_ratio']:.1%} without them, "
+                f"{whole.metrics['debt_ratio']:.1%} with them (limit {DEBT_LIMIT:.0%})"
+            ],
+            metrics,
+        )
+    if whole.verdict == "halal" and (
+        near := [
+            f"{TOO_NEAR}{key} {metrics[key]:.1%} of {limit:.0%}"
+            for key, limit in GRADED
+            if (metrics[key] or 0.0) >= NEAR * limit
+        ]
+    ):
+        return ScreenResult(f.symbol, "doubtful", near, metrics)
+    return replace(whole, metrics=metrics)
+
+
+def _largest(*values: float | None) -> float | None:
+    return max((x for x in values if x is not None), default=None)
 
 
 def _judge(f: Fundamentals) -> ScreenResult:
@@ -265,7 +354,10 @@ def _judge(f: Fundamentals) -> ScreenResult:
         else None
     )
     cash_ratio = _ratio(held, market_cap)
-    receivables_ratio = _ratio(f.receivables or 0.0, market_cap)
+    # Of a US company, no receivables on file is usually no receivables. A foreign one files
+    # them under names we do not read.
+    owed = f.receivables if f.foreign_filer else f.receivables or 0.0
+    receivables_ratio = _ratio(owed, market_cap)
     # Unreported interest income is not zero: Microsoft has not tagged it under
     # a standard concept since 2013, nor Apple since 2023 (they use their own
     # elements, which frames do not carry). It is then estimated as ESTIMATED_YIELD on
@@ -311,7 +403,7 @@ def _judge(f: Fundamentals) -> ScreenResult:
                 f"(>= {LOANS_TO_ASSETS_LIMIT:.0%}): a mortgage REIT lends at interest"
             )
     if activity is not None:
-        return ScreenResult(f.symbol, "not_halal", [f"business activity: {activity}"], metrics)
+        return ScreenResult(f.symbol, "not_halal", [f"{BUSINESS}{activity}"], metrics)
     if f.kind in NOT_SCREENED:
         return ScreenResult(
             f.symbol, "doubtful", [f"not computable: {NOT_SCREENED[f.kind]}"], metrics
@@ -365,12 +457,6 @@ def _judge(f: Fundamentals) -> ScreenResult:
             f"{implied_debt_ratio:.0%} of market cap at {IMPLIED_RATE:.0%}; "
             f"the debt tags read explain under half)"
         )
-    if f.foreign_filer:
-        # Ordinary shares x the ADR's price overstates market cap by the ADR
-        # ratio (25x for NetEase), shrinking both balance-sheet ratios: a
-        # pass here is not evidence. A failure above stands, since the true
-        # ratio is only larger.
-        missing.append("market cap (foreign issuer: ADR ratio unknown)")
     if missing:
         return ScreenResult(
             f.symbol, "doubtful", [f"not computable: {m}" for m in missing], metrics
