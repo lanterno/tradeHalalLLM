@@ -99,7 +99,7 @@ Before writing a query, a client or a job, use the shared helper; a second copy 
 - **Accounts:** names from `portfolio/core_account.py` (`day_trader_account()`: `paper` or `live`; `core_account()`), the configured list from `broker_accounts(settings)`; never a literal `'core'`/`'paper'`.
 - **Time:** `market_hours.py` (`MARKET_TZ`, `today_eastern()`, the calendar walks); never a private `ZoneInfo` or a UTC "today" for a trading day. SEC filing times: `compliance.sec.filed_at`.
 - **News of a company:** `events/publishers.py:Names`. The feed files foreign companies under US tickers, so never take an article for a company's by its ticker alone. How fresh the filings are: `events.daily.read_times` for each company, `filings_read` for the halal, held and watched ones together.
-- **What a model was sent:** `agent/kept.py` keeps each page in the data volume, 90 days; a table would need a migration.
+- **What a model was sent:** `agent/kept.py` keeps each page in the data volume, 400 days; a table would need a migration.
 - **HTTP:** `core/http.py` (`request` with retries, `Pacer`, `redact`); Alpaca's URLs, auth and timestamps in `execution/alpaca_http.py`; snapshots parsed by `trading.bars.parse_snapshot`; Finnhub news by `sentiment/finnhub.py`.
 - **Numbers:** `core.num.to_float`, and `money`/`ratio` for what the API reports (cents, five-decimal fractions).
 - **Web routes** take settings from `ctx.settings`, degrade a failed read with `web/soft.py`, and gate a destructive mutation with `require_confirmation`. The dashboard formats through `formatPct`/`formatUsd` in `dashboard/src/lib/utils.ts`.

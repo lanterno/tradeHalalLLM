@@ -156,6 +156,13 @@ def _print_scorecard(sc: dict[str, Any], backfill: dict[str, int], whatif: dict[
             f"Counterfactual: pick at the [bold]{pick_pct:.0%}[/bold] percentile "
             f"of its candidates (0.5 = random; n={sc.get('pick_percentile_n', 0)})\n"
         )
+    for side, x in (sc.get("sides") or {}).items():
+        body += (
+            f"{side.capitalize()} the repair of the inputs: {x['n_scored']} scored, avg 5d excess "
+            f"{_pct(x['avg_excess_5d'])}, plan {_pct(x['avg_plan_return_5d'])}\n"
+        )
+    if line := (sc.get("repair") or {}).get("line"):
+        body += f"[dim]{line}[/dim]\n"
     body += (
         f"[dim]backfill: {backfill.get('updated', 0)} updated, "
         f"{backfill.get('scored', 0)} newly scored, "

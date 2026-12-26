@@ -30,7 +30,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.market_hours import today_eastern
-from halal_trader.portfolio.core_account import DAY_TRADER, configured_day_trader
+from halal_trader.portfolio.core_account import (
+    AGENT,
+    DAY_TRADER,
+    DAY_TRADER_LIVE,
+    configured_day_trader,
+)
 
 if TYPE_CHECKING:
     from halal_trader.execution.alpaca_rest import AlpacaRestClient
@@ -46,6 +51,20 @@ _EQUITY_REFRESH_DAYS = 7
 # Fills are compared to this many shares; float noise is not drift.
 _QTY_TOLERANCE = 1e-6
 _TRADING_DAYS_PER_YEAR = 252
+
+# An account's record starts at the close it is measured from, the last before our
+# first trade there. These had a life before the program that trades them now: the
+# live one had a history of its own until the bot's first session, and
+# the agent took over the day-trader's paper account that morning. Any other
+# account starts at the last close before its first fill (:func:`own_start`).
+OWN_START = {DAY_TRADER_LIVE: date(2026, 12, 16), AGENT: date(2026, 12, 15)}
+# What a reader of an account's figures must know.
+ACCOUNT_NOTES = {
+    DAY_TRADER: "Flat from 5 November 2026 because the model stopped answering (10 of 26 "
+    "calls on the 6th, 13 of 26 on the 13th, none on any other session from the 9th to "
+    "14 December), not by choice. The agent has traded this account since 16 December. The "
+    "day-trader's fair record on it: --since 2026-10-07 --until 2026-11-05.",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +288,25 @@ async def reconcile_fills(
     return FillReconciliation(day=day, broker_fills=broker_fills, drifts=drifts)
 
 
+async def own_start(engine: AsyncEngine, account: str) -> date | None:
+    """The close an account's own record is measured from (None: nothing on record)."""
+    if account in OWN_START:
+        return OWN_START[account]
+    async with engine.connect() as conn:
+        found: date | None = (
+            await conn.execute(
+                text(
+                    "SELECT max(day) FROM broker_equity WHERE account = :a AND equity > 0 "
+                    "AND day < (SELECT min((transaction_time AT TIME ZONE 'America/New_York')"
+                    "::date) FROM broker_activities WHERE account = :a "
+                    "AND activity_type = 'FILL')"
+                ),
+                {"a": account},
+            )
+        ).scalar()
+    return found
+
+
 async def performance(
     engine: AsyncEngine,
     *,
@@ -276,7 +314,8 @@ async def performance(
     end: date | None = None,
     account: str = DAY_TRADER,
 ) -> Performance | None:
-    """Account performance from broker equity alone. None with fewer than 2 days."""
+    """Account performance from broker equity alone, every day on record unless
+    ``start`` says otherwise (:func:`own_start`). None with fewer than 2 days."""
     async with engine.connect() as conn:
         rows = (
             await conn.execute(

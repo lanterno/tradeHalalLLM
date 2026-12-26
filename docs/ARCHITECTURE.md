@@ -63,7 +63,7 @@ template (`core/cycle.py`):
    answer through the `submit_decisions` tool. A reply without that call, or
    missing required fields, is a
    *failed* call, recorded and alerted, never a silent hold. Each prompt is kept beside
-   its decision for 90 days (`core/prompt_log.py`: `prompts/<book>/<day>/<id>.json.gz` in
+   its decision for 400 days (`core/prompt_log.py`: `prompts/<book>/<day>/<id>.json.gz` in
    the data volume). No call is made when nothing is held and buys are already refused
    for the day.
 5. **Execution** (`trading/executor.py`), then a heartbeat.
@@ -108,7 +108,7 @@ its heartbeat.
 | Arms | `look.py`, `panel.py`, `ideas.py` | search every halal name, prices, company, news, SEC filings, test an idea on ten years of bars, its own record |
 | Legs | `act.py`, `desk.py` | buy with a thesis, a stop and what would prove it wrong; close; raise a stop; ask to be woken |
 | Reins | `reins.py`, `desk.py` | market open, kill-switch, records match the broker, drawdown breaker, halal screen, then the size: the smallest of every limit in `AgentSettings` |
-| Session | `loop.py`, `briefing.py`, `prompts.py`, `kept.py` | one conversation with Claude, capped in turns and dollars; every step stored in `agent_steps`, and the page it began with kept for 90 days in the data volume (`prompts/agent/<day>/`) |
+| Session | `loop.py`, `briefing.py`, `prompts.py`, `kept.py` | one conversation with Claude, capped in turns and dollars; every step stored in `agent_steps`, and the page it began with kept for 400 days in the data volume (`prompts/agent/<day>/`) |
 | Process | `runner.py` | a tick every 30 s (stops, watches, crash recovery), two sessions a day, up to two wakes |
 | Proof | `sim.py`, `score.py` | a twin with the same prompt, limits and orders but no tools, on simulated fills; both against SPUS, SPY and the core. Four more pairs (`agent-2` with `agent-twin-2`, to 5), all simulated, so one lucky pick does not decide; each copied pair trades its own fixed two-thirds of the halal stocks, drawn by lot (`worlds.py`), the same for both its books |
 
@@ -134,6 +134,22 @@ The first pair comes first: at most four sessions run at once before a copy
 waits, and the copies stop at 85% of the month's agent budget.
 `halal-trader agent status | show [id]` reads the books;
 `agent rehearse` runs one session with simulated fills, at any hour.
+
+`agent status` compares the pairs from the first day all ten books sat, and
+gives each book's invested share, its return on the money at work, and SPUS held
+in the share it held (a range, by whether a day's buys count from that morning):
+the risk limits let a book be about 50 to 70% invested at most, and to 24 December
+2026 the ten averaged 28 to 51%, so the plain return against SPUS measures cash
+first. `--terms` adds what the
+stored figures cannot show: the first agent pays Alpaca's paper fills and its
+twin does not, and dividends are credited to neither in full.
+
+**The repair of the inputs** (`core/repair.py`). `INPUTS_REPAIRED_ON` is the
+first session decided on the repaired inputs. The scores that read them (the
+agent's and foresight's, the daily pick's, the readings', the day-trader's
+decisions and `ledger performance`) then show the days before and after it
+apart. The core, its forward books and the lab read none of those inputs and
+are not cut.
 
 ## Books, health, spend
 
@@ -183,7 +199,9 @@ the price has moved 3% or news has named the company (at most every six hours,
 sooner on an 8% jump; same pool). Its `record` (`portfolio/stock_record.py`)
 scores each deep dive, and each note that changed the stance, 3, 6 and 12
 months on against the equal-weight average of the names halal that day, from
-the stored adjusted closes.
+the stored adjusted closes. Once the inputs' repair has its day, its `sides` count
+the readings before and after it; only this answer carries them, and no page shows
+them yet.
 
 `/api/market/names` (`find/names.py`) is what the phone's search reads: every
 name on the newest screen, funds too, with one of six states (passes, unsettled,
@@ -200,6 +218,7 @@ is one file of 5-minute bars, previous closes, sector, grade and the first news
 since the close (`lab/store.py`); `halal-trader lab backfill` writes the years
 before, and the web's process (`lab/writer.py:nightly`, beat `lab.nightly`)
 writes each session 20 minutes after its close and puts every rule on it. A
+half day ends at 13:00, whatever trades after it. A
 rule is a fixed shape (`lab/rules.py`): rank by gain, gap, move since the open
 or volume against usual at a buy time, keep the top few after filters, sell at
 a time or the close, an optional stop; or the opening-range breakout.

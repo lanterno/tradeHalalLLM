@@ -175,7 +175,8 @@ async def test_the_home_view_reads_the_live_snapshot(engine: AsyncEngine) -> Non
     assert core["change"] == 500.0 and core["invested"] == 104450.0
     assert view["total"]["equity"] == 105500.0
     assert {b["symbol"] for b in view["market"]["benchmarks"]} == {"SPUS", "HLAL", "SPY"}
-    assert all(b["live"] for b in view["market"]["benchmarks"])
+    # Whether a quote is live depends on the clock (test_ledger_reads.py); its source does not.
+    assert all(b["source"] == "iex" for b in view["market"]["benchmarks"])
     held = view["portfolio"]
     assert [h["symbol"] for h in held["holdings"]] == ["AAPL", "MSFT"]
     assert held["holdings"][0]["change_today"] == pytest.approx(0.0098)

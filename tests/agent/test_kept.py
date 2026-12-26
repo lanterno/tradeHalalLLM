@@ -15,7 +15,7 @@ def _keep(folder: Path, day: date, page: str = "p") -> Path | None:
 
 
 def test_a_page_reads_back_whole_and_old_days_go(tmp_path: Path) -> None:
-    old = _keep(tmp_path, date(2026, 9, 1))
+    old = _keep(tmp_path, date(2025, 9, 1))
     path = _keep(tmp_path, date(2026, 12, 1), "Estée\nthe market")
     assert old is not None and path is not None and not old.exists()
     assert kept.read(path) == "=== system ===\nwho you are\n\n=== page ===\nEstée\nthe market\n"

@@ -392,3 +392,121 @@ def test_no_order_path_is_reachable_from_the_lab() -> None:
         source = path.read_text()
         for name in forbidden:
             assert name not in source, f"{path.name} imports {name}"
+
+
+# ── half days ───────────────────────────────────────────────────────
+
+HALF = date(2026, 12, 24)
+
+
+async def test_a_half_day_is_read_to_its_own_close(engine, monkeypatch) -> None:
+    asked: list[datetime] = []
+
+    class Market:
+        async def daily_bars(self, *a, **k):
+            return []
+
+        async def minute_bars_many(self, symbols, *, end, **k):
+            asked.append(end)
+            return {}
+
+    for day in (HALF, DAY):
+        await writer.read_session(engine, Market(), day, {"AAA": ("x", "A")}, store.History())
+    # Alpaca includes the bar that starts at the end: 13:00 on a half day is past the close.
+    assert [t.astimezone(MARKET_TZ).strftime("%H:%M:%S") for t in asked] == ["12:59:59", "15:59:59"]
+
+
+def _with_history(tmp_path, late: float) -> list[date]:
+    """Sessions to 31 December as the writer stores them, the half day of the 24th
+    carrying one bar after its close at ``late``."""
+    every = (date(2026, 11, 2) + timedelta(days=k) for k in range(60))
+    days = [d for d in every if writer.is_trading_day(d) and d != date(2026, 11, 27)]
+    history = store.History()
+    for d in days:
+        bars = rising(10.0, 11.0)
+        if d == HALF:
+            bars[42:] = NAN
+            if late:
+                bars[43] = (late, late, late, late, 5_000_000.0)
+        made = store.make_day(d, {"AAA": ("x", "A", 10.0, bars)}, {}, history)
+        store.save(tmp_path, made)
+        history.feed(made)
+    return days
+
+
+def test_the_stored_half_days_are_cut_and_what_later_days_carry_with_them(tmp_path) -> None:
+    dirty, clean = tmp_path / "dirty", tmp_path / "clean"
+    days = _with_history(dirty, late=20.0)
+    _with_history(clean, late=0.0)
+    assert writer.trim_half_days(dirty) == [HALF]
+    assert days[-1] > HALF
+    for a, b in zip(store.days(dirty), store.days(clean), strict=True):
+        x, y = store.load(a), store.load(b)
+        assert np.array_equal(x.bars, y.bars, equal_nan=True), a.name
+        for field in ("atr", "volume", "first", "usual"):
+            np.testing.assert_allclose(getattr(x, field), getattr(y, field), rtol=1e-5)
+    writer.trim_done(dirty)
+    assert writer.trim_half_days(dirty) == []  # once
+    assert not (dirty / "lab" / "days.trimmed").exists()
+
+
+def test_a_trim_cut_short_in_the_move_is_finished_by_the_next(tmp_path, monkeypatch) -> None:
+    _with_history(tmp_path, late=20.0)
+    real, moved = writer.Path.replace, []
+
+    def dies(self, target):
+        if "days.trimmed" in str(self) and ".tmp" not in self.name:
+            if moved:
+                raise OSError("the power went")
+            moved.append(self.name)
+        return real(self, target)
+
+    with monkeypatch.context() as m:
+        m.setattr(writer.Path, "replace", dies)
+        with pytest.raises(OSError):
+            writer.trim_half_days(tmp_path)
+    assert writer.trim_half_days(tmp_path) == [HALF]
+    writer.trim_done(tmp_path)
+    assert writer.trim_half_days(tmp_path) == []
+
+
+def test_a_trim_cut_short_before_the_paper_is_put_right_by_the_next(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from click.testing import CliRunner
+
+    from halal_trader import config
+    from halal_trader.cli.lab import trim_half_days_cmd
+
+    _with_history(tmp_path, late=20.0)
+    rules.save(
+        tmp_path,
+        rules.Rule(
+            id="to-the-close",
+            title="",
+            sell_at="close",
+            filters=(),
+            registered_at="2026-12-20T00:00:00+00:00",
+        ),
+    )
+    monkeypatch.setattr(
+        config, "get_settings", lambda: SimpleNamespace(resolve_data_dir=lambda: tmp_path)
+    )
+
+    def dies(*_: object) -> int:
+        raise OSError("the power went")
+
+    put_again: list[date] = []
+
+    def again(data_dir, since):
+        put_again.append(since)
+        return 1
+
+    with monkeypatch.context() as m:
+        m.setattr(book, "paper_again", dies)
+        assert CliRunner().invoke(trim_half_days_cmd).exit_code == 1  # the files are moved
+    monkeypatch.setattr(book, "paper_again", again)
+    first, second = (CliRunner().invoke(trim_half_days_cmd).output for _ in range(2))
+    assert len(put_again) == 1 and put_again[0] <= HALF
+    assert "1 paper sessions put again" in first
+    assert "already ends at its close" in second

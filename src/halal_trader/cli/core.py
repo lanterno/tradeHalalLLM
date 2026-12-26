@@ -123,6 +123,13 @@ def readiness_cmd() -> None:
         f"gap {gap}, {r.refused} refused, {r.halted} halted, {r.unfilled} unfilled, "
         f"{r.partial} partial"
     )
+    for x in r.late_splits:
+        console.print(
+            f"  {x.symbol} split on {x.split_on}; the broker added the shares on {x.booked_on} and "
+            "valued the account too low until then"
+        )
+    if r.tracking_error_without is not None:
+        console.print(f"  tracking error without those days: {r.tracking_error_without:.2%}")
     for failure in r.failures:
         console.print(f"  - {failure}")
 

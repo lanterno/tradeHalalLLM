@@ -2,8 +2,13 @@
 
 Its truth is the agent's own tables. Cash is the starting equity plus every
 recorded sale minus every recorded buy; positions are the open rows. So the
-twin runs on desk.py unchanged, and a restart loses nothing. Dividends are not
-paid here, which slightly favours the agent; score.py says so.
+twin runs on desk.py unchanged, and a restart loses nothing.
+
+Two things differ from the first agent's Alpaca paper account, and score.py
+measures both. No dividend is credited here, while Alpaca credits some of them,
+late. And an order fills at once at the quote, which has cost less than Alpaca's
+paper fills. Both favour neither side of the four copied pairs, whose two books
+are simulated.
 """
 
 from __future__ import annotations

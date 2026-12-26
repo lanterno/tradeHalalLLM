@@ -329,3 +329,79 @@ async def test_job_survives_a_broker_outage(
     await bot.sync_broker_ledger()  # must not raise into the scheduler
 
     assert bot._alerts.notify.await_args.args[0] == "ledger.sync_failed"
+
+
+async def _equity(engine: AsyncEngine, account: str, days: dict[date, tuple[float, float]]) -> None:
+    async with engine.begin() as conn:
+        for day, (equity, pct) in days.items():
+            await conn.execute(
+                text(
+                    "INSERT INTO broker_equity (account, day, equity, profit_loss, "
+                    "profit_loss_pct, synced_at) VALUES (:a, :d, :e, 0, :p, now())"
+                ),
+                {"a": account, "d": day, "e": equity, "p": pct},
+            )
+
+
+async def test_the_live_accounts_record_leaves_out_what_was_there_before_the_bot(
+    engine: AsyncEngine,
+) -> None:
+    from halal_trader.execution.ledger import own_start
+
+    await _equity(
+        engine,
+        "live",
+        {
+            date(2026, 12, 15): (990.0, -0.0128),
+            date(2026, 12, 16): (1000.0, 0.0101),  # what was there before the bot, sold at the open
+            date(2026, 12, 17): (1000.0, 0.0),
+        },
+    )
+    p = await performance(engine, account="live", start=await own_start(engine, "live"))
+    assert p is not None and (p.first_day, p.total_return) == (date(2026, 12, 16), 0.0)
+
+
+async def test_an_accounts_record_starts_at_the_close_before_its_first_fill(
+    engine: AsyncEngine,
+) -> None:
+    from halal_trader.execution.ledger import own_start
+
+    assert await own_start(engine, "core") is None
+    days = [date(2026, 10, 1), date(2026, 10, 2), date(2026, 10, 5)]
+    await _equity(engine, "core", dict.fromkeys(days, (100.0, 0.0)))
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO broker_activities (id, account, activity_type, transaction_time, "
+                "symbol, side, qty, price, raw) VALUES ('f1', 'core', 'FILL', "
+                "'2026-10-05T14:00:00Z', 'X', 'buy', 1, 10, '{}')"
+            )
+        )
+    assert await own_start(engine, "core") == date(2026, 10, 2)
+
+
+def test_the_performance_command_names_the_account_it_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from click.testing import CliRunner
+
+    from halal_trader.cli import ledger as cli
+    from halal_trader.execution import ledger as books
+
+    asked: list[tuple[str, date | None]] = []
+
+    async def nothing(engine: object, *, account: str, start: date | None, end: date | None):  # type: ignore[no-untyped-def]
+        asked.append((account, start))
+
+    import asyncio
+
+    settings = SimpleNamespace(alpaca=SimpleNamespace(paper_trade=False))
+    monkeypatch.setattr(cli, "run_db", lambda work: asyncio.run(work(None, settings)))
+    monkeypatch.setattr(books, "performance", nothing)
+    got = CliRunner().invoke(cli.performance_cmd, [])
+    assert got.exit_code == 0 and asked == [("live", date(2026, 12, 16))]
+    paper = CliRunner().invoke(cli.performance_cmd, ["--account", "paper", "--since", "2026-10-07"])
+    assert paper.exit_code == 0 and asked[-1] == ("paper", date(2026, 10, 7))
+    assert CliRunner().invoke(cli.performance_cmd, ["--account", "papre"]).exit_code == 1

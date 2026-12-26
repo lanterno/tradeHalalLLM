@@ -205,6 +205,7 @@ async def build(
 ) -> dict[str, Any]:
     from halal_trader.compliance import zakat as z
     from halal_trader.core.heartbeat import core_running
+    from halal_trader.execution.ledger import OWN_START
     from halal_trader.portfolio import readiness as gate
     from halal_trader.portfolio import snapshots
     from halal_trader.portfolio.core_account import core_account, day_trader_account
@@ -229,6 +230,8 @@ async def build(
                 text("SELECT account, day, equity FROM broker_equity WHERE day >= :d ORDER BY day"),
                 {"d": today - timedelta(days=45)},
             )
+            # What an account held before the program that trades it now is not its record.
+            if r.day >= OWN_START.get(r.account, date.min)
         ]
         screen_as_of = await strict.newest_screen(engine)
         screen_counts = Counter(
@@ -246,7 +249,7 @@ async def build(
             )
         ).first()
 
-    benchmarks = await snapshots.benchmark_moves(engine, today)
+    benchmarks = await snapshots.benchmark_moves(engine, now)
 
     # ── accounts ──
     meta = {

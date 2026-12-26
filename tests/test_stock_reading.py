@@ -342,3 +342,31 @@ async def test_the_page_starts_a_note_after_a_quiet_spell_and_shows_it(
     assert page["note"]["summary"] == NOTE["summary"]
     assert page["deep_dive"]["stance"] == "ahead"
     assert asked == [("MU", deep["id"])]  # looked for at most once an hour
+
+
+def test_a_price_read_in_the_session_is_not_called_a_close() -> None:
+    """21 December 2026, 09:34: $143.05 was given as that day's close, which was $139.03."""
+    page = _page("TWST")
+    page["quote"] = {
+        "session": "2026-12-21",
+        "complete": False,
+        "close": 143.05,
+        "change": 0.0972,
+        "previous": {"session": "2026-12-18", "close": 130.38},
+    }
+    said = briefing(page, [], today=NOW.date())
+    assert "Last close" not in said
+    assert "Price now $143.05, the session of 2026-12-21 not finished" in said
+    assert "the last close was $130.38 on 2026-12-18" in said
+
+    wrote = {"written_at": NOW, "price": 130.0, "stance": "ahead", "summary": "S.", "basis": {}}
+    note = stock_reading.note_briefing(page, wrote, wrote, [], today=NOW.date())
+    assert "at the close of" not in note
+    assert "+10.0%, to $143.05 now, the session of 2026-12-21 not finished" in note
+
+    page["quote"] |= {"complete": True}
+    assert "Last close $143.05 on 2026-12-21 (+9.7% on the day)." in briefing(
+        page, [], today=NOW.date()
+    )
+    done = stock_reading.note_briefing(page, wrote, wrote, [], today=NOW.date())
+    assert "to $143.05 at the close of 2026-12-21." in done

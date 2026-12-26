@@ -250,6 +250,24 @@ def _figure(kind: str, x: float | None) -> str:
     return _pct(x) if kind == "pct" else f"{x:.2f}x"
 
 
+def _finished(q: dict[str, Any]) -> bool:
+    return q.get("complete") is not False
+
+
+def _price(q: dict[str, Any]) -> str:
+    """What the price is: a session's close only once the session has ended."""
+    if _finished(q):
+        return f"Last close ${q['close']:,.2f} on {q['session']}"
+    return f"Price now ${q['close']:,.2f}, the session of {q['session']} not finished"
+
+
+def _close_before(q: dict[str, Any]) -> str:
+    before = q.get("previous")
+    if _finished(q) or not before:
+        return ""
+    return f"; the last close was ${before['close']:,.2f} on {before['session']}"
+
+
 def briefing(page: dict[str, Any], quarters: list[dict[str, Any]], *, today: date) -> str:
     q, r, h, n = page.get("quote"), page.get("risk"), page["halal"], page.get("numbers")
     lines = [
@@ -259,8 +277,10 @@ def briefing(page: dict[str, Any], quarters: list[dict[str, Any]], *, today: dat
     ]
     if q:
         lines.append(
-            f"Last close ${q['close']:,.2f} on {q['session']}"
-            + (f" ({q['change'] * 100:+.1f}% on the day)." if q.get("change") is not None else ".")
+            _price(q)
+            + (f" ({q['change'] * 100:+.1f}% on the day)" if q.get("change") is not None else "")
+            + _close_before(q)
+            + "."
         )
     if r:
         beta = "-" if r.get("beta") is None else f"{r['beta']:.2f}"
@@ -456,6 +476,8 @@ async def write_deep(
             "period_end": numbers.get("period_end"),
             "screen": page["halal"]["screen"],
             "session": (page.get("quote") or {}).get("session"),
+            # Whether the price kept above is that session's close, or one during it.
+            "session_complete": _finished(page.get("quote") or {}),
             "session_id": row.id,
             "horizon": HORIZON,
         },
@@ -522,7 +544,12 @@ def note_briefing(
     if q.get("close"):
         lines.append(
             f"Since then the price moved {q['close'] / last['price'] - 1:+.1%}, "
-            f"to ${q['close']:,.2f} at the close of {q.get('session')}."
+            + (
+                f"to ${q['close']:,.2f} at the close of {q.get('session')}."
+                if _finished(q)
+                else f"to ${q['close']:,.2f} now, the session of {q.get('session')} not finished"
+                f"{_close_before(q)}."
+            )
         )
     if articles:
         lines.append(f"\n{MATERIAL}\nNews naming it since then, newest first:")
@@ -596,6 +623,8 @@ async def write_note(
             "move": None if move is None else round(move, 4),
             "news": [" ".join(str(a.headline).split())[:200] for a in articles],
             "session": (page.get("quote") or {}).get("session"),
+            # Whether the price kept above is that session's close, or one during it.
+            "session_complete": _finished(page.get("quote") or {}),
             "session_id": row.id,
             "horizon": HORIZON,
         },

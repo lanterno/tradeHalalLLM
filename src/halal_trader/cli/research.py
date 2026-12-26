@@ -169,11 +169,7 @@ def factor_backtest_cmd(top: int, cost_bps: float, since: Any, pit: bool, univer
                 "since": str(since.date()),
             },
         )
-        console.print(
-            "[yellow]Remaining bias:[/yellow] delisted companies cannot be mapped to SEC "
-            "filings, so they are never eligible. Share of the universe unmapped, by year: "
-            + "  ".join(f"{y} {s:.0%}" for y, s in sorted(schedule.unmapped.items()))
-        )
+        console.print(f"[yellow]{schedule.bias}[/yellow]")
         return
     console.print("[yellow]Biased upward by:[/yellow] " + "; ".join(BIASES))
 
@@ -214,6 +210,7 @@ def pit_backtest_cmd(strategy: str, cost_bps: float, since: Any, universe: int) 
                 "no point-in-time eligibility: run `data pit-universe` and "
                 "`compliance screen-history` first"
             )
+        console.print(f"[yellow]{schedule.bias}[/yellow]")
         quality = await quality_by_year(engine)
         if strategy != "t3-cap" and not quality:
             fail("no quality data: run `data fundamentals` first")
@@ -347,6 +344,7 @@ def event_backtest_cmd(signal: str, since: Any) -> None:
         from halal_trader.research.pit import pit_schedule
 
         schedule = await pit_schedule(engine, start=since.date(), end=today_eastern(), top_n=1000)
+        console.print(f"[yellow]{schedule.bias}[/yellow]")
         symbols = sorted(schedule.universe | {"SPY", "SPUS"})
         bars = await load_bars(engine, symbols)
         if signal == "e1a":
@@ -472,6 +470,7 @@ def core_backtest_cmd(top: int, cost_bps: float, since: Any, sector: str) -> Non
         from halal_trader.research.pit import pit_schedule
 
         schedule = await pit_schedule(engine, start=since.date(), end=today_eastern(), top_n=1000)
+        console.print(f"[yellow]{schedule.bias}[/yellow]")
         prices = await load_prices(
             engine,
             sorted(schedule.universe | set(BENCHMARKS)),

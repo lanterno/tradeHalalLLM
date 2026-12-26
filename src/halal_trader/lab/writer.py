@@ -11,12 +11,16 @@ writes the session's file and puts every rule's paper result on it.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import shutil
 from collections.abc import Callable
-from datetime import UTC, date, datetime, time, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
+import numpy as np
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -34,6 +38,7 @@ logger = logging.getLogger(__name__)
 AFTER_CLOSE: Final = timedelta(minutes=20)  # the 16-minute delay, and a little more
 CATCH_UP: Final = 15  # sessions a restarted process fills in at most
 LOOK_EVERY_S: Final = 600
+HISTORY_REACH: Final = 60  # stored sessions before one that its names' averages may draw on
 
 
 async def _universe(engine: AsyncEngine) -> dict[date, dict[str, tuple[str, str]]]:
@@ -69,7 +74,8 @@ async def read_session(
     until: datetime | None = None,
 ) -> store.Day:
     """One session from Alpaca and the events table; with ``until``, only the bars to then
-    (the free plan refuses the last 15 minutes)."""
+    (the free plan refuses the last 15 minutes). A half day ends at its own close: what
+    trades after 13:00 is no longer the session a rule could sell in."""
     prev = previous_trading_day(day)
     symbols = sorted(names)
     if closes is None:
@@ -80,8 +86,10 @@ async def read_session(
     raw = await market.minute_bars_many(
         symbols,
         start=datetime.combine(day, store.OPEN, MARKET_TZ).astimezone(UTC),
+        # Alpaca includes the bar that starts at the end, and that one is past the close.
         end=min(
-            datetime.combine(day, time(16), MARKET_TZ), until or datetime.max.replace(tzinfo=UTC)
+            datetime.combine(day, effective_close_time(day), MARKET_TZ) - timedelta(seconds=1),
+            until or datetime.max.replace(tzinfo=UTC),
         ).astimezone(UTC),
         timeframe="5Min",
         adjustment="split",
@@ -164,6 +172,78 @@ async def write_session(engine: AsyncEngine, market: Any, data_dir: Path, day: d
     )
     store.save(data_dir, d)
     return d
+
+
+def _bars_open(day: date) -> int:
+    """How many of the 78 bars lie before ``day``'s close."""
+    close = effective_close_time(day)
+    return min(store.BARS, ((close.hour - 9) * 60 + close.minute - 30) // 5)
+
+
+def trim_half_days(data_dir: Path) -> list[date]:
+    """Take the bars after 13:00 off the stored half days, written before
+    ``read_session`` stopped at the close, and correct what later sessions carry of
+    them (the usual range and volume). Returns the half days trimmed; none left, none
+    trimmed.
+
+    Run it while no session is being written. The new files are all written aside
+    first and then moved in, and a run cut short in the middle of the move is
+    finished by the next one. The same half days are returned again until
+    ``trim_done``: what was worked out from the old files has to be put right too.
+    """
+    folder, aside = store.folder(data_dir), data_dir / "lab" / "days.trimmed"
+    ready = aside / "ready"
+    if aside.exists() and not ready.exists():
+        shutil.rmtree(aside)
+    if not aside.exists():
+        paths = store.days(data_dir)
+        half = [
+            k
+            for k, p in enumerate(paths)
+            if _bars_open(day := date.fromisoformat(p.name[:10])) < store.BARS
+            and not np.isnan(store.load(p).bars[:, _bars_open(day) :]).all()
+        ]
+        if not half:
+            return []
+        # Two histories side by side, as stored and trimmed: where they part is the correction.
+        was, now = store.History(), store.History()
+        aside.mkdir(parents=True)
+        for path in paths[max(0, half[0] - HISTORY_REACH) :]:
+            d = store.load(path)
+            new = d
+            old_before, new_before = was.before(d.symbols), now.before(d.symbols)
+            # Zero where a name has too little history here to compare, or nothing changed.
+            shift = [
+                np.nan_to_num(np.asarray(b) - np.asarray(a))
+                for a, b in zip(old_before, new_before, strict=True)
+            ]
+            if any(x.any() for x in shift):
+                atr, volume, first, usual = shift
+                new = replace(
+                    d,
+                    atr=d.atr + atr,
+                    volume=d.volume + volume,
+                    first=d.first + first,
+                    usual=(d.usual + usual).astype(np.float32),
+                )
+            if (upto := _bars_open(d.day)) < store.BARS:
+                bars = d.bars.copy()
+                bars[:, upto:] = np.nan
+                new = replace(new, bars=bars)
+            was.feed(d)
+            now.feed(new)
+            if new is not d:
+                store.write(aside / path.name, new)
+        ready.write_text(json.dumps([paths[k].name[:10] for k in half]))
+    trimmed = [date.fromisoformat(x) for x in json.loads(ready.read_text())]
+    for path in sorted(aside.glob("*.npz")):
+        path.replace(folder / path.name)
+    return trimmed
+
+
+def trim_done(data_dir: Path) -> None:
+    """All that rests on the trimmed half days has been put right."""
+    shutil.rmtree(data_dir / "lab" / "days.trimmed", ignore_errors=True)
 
 
 def due(data_dir: Path, now: datetime) -> list[date]:

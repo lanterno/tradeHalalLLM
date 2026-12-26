@@ -163,8 +163,9 @@ class BuildStockRiskStage:
     * ``state.halt`` — mirrors ``state.risk_state.is_halted`` so the
       stocks cycle can short-circuit on a heat/drawdown breach.
 
-    Returns empty risk text on failure so the cycle never aborts on
-    a transient bars-fetch hiccup.
+    Without bars it says nothing. When the engine itself fails, the look is
+    halted: limits nobody could check are not limits that were kept. The
+    monitor still sells at the stops and targets meanwhile.
     """
 
     name = "evaluate_stock_risk"
@@ -199,9 +200,9 @@ class BuildStockRiskStage:
             state.risk_state = output.state
             state.halt = bool(getattr(output.state, "is_halted", False))
         except Exception as exc:  # noqa: BLE001
-            logger.debug("Stock risk engine evaluation failed: %r", exc)
+            logger.error("Stock risk engine failed, so this look buys nothing: %r", exc)
             state.risk_text = ""
-            state.halt = False
+            state.halt = True
         return state
 
 

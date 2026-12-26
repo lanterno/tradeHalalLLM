@@ -78,3 +78,61 @@ async def test_snapshots_and_a_single_beat(engine: AsyncEngine) -> None:
     await beat(engine, STOCK_LEDGER, {"broker_fills": 3}, now=taken)
     b = await read_beat(engine, STOCK_LEDGER)
     assert b is not None and (b.beat_at, b.detail) == (taken, {"broker_fills": 3})
+
+
+async def _benchmark(
+    engine: AsyncEngine, now: datetime, *, quoted: datetime, closes: dict[date, float]
+) -> dict[str, object]:
+    from halal_trader.portfolio.snapshots import benchmark_moves
+
+    async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM quotes"))
+        await conn.execute(text("DELETE FROM daily_bars"))
+        await conn.execute(
+            text(
+                "INSERT INTO quotes (symbol, taken_at, price, prev_close) "
+                "VALUES ('HLAL', :t, 66.89, 67.47)"
+            ),
+            {"t": quoted},
+        )
+        for day, close in closes.items():
+            await conn.execute(
+                text(
+                    "INSERT INTO daily_bars (symbol, day, adjustment, open, high, low, close, "
+                    "volume, fetched_at) VALUES ('HLAL', :d, 'raw', 1, 1, 1, :c, 1, now())"
+                ),
+                {"d": day, "c": close},
+            )
+    [got] = await benchmark_moves(engine, now)
+    return got
+
+
+async def test_a_benchmark_shows_the_whole_markets_close_once_it_is_stored(
+    engine: AsyncEngine,
+) -> None:
+    """25 December 2026, a holiday: one exchange's -0.86% was shown as live HLAL, +0.47%."""
+    now = datetime(2026, 12, 25, 21, 59, tzinfo=UTC)
+    closes = {date(2026, 12, 23): 67.61, date(2026, 12, 24): 67.93}
+    got = await _benchmark(engine, now, quoted=now, closes=closes)
+    assert (got["price"], got["change_pct"]) == (67.93, 0.00473)
+    assert (got["as_of"], got["live"], got["source"]) == ("2026-12-24", False, "close")
+
+
+async def test_a_quote_is_live_only_in_an_open_session_and_while_fresh(
+    engine: AsyncEngine,
+) -> None:
+    closes = {date(2026, 12, 22): 66.97, date(2026, 12, 23): 67.61}
+    noon = datetime(2026, 12, 24, 17, 0, tzinfo=UTC)
+    got = await _benchmark(engine, noon, quoted=noon, closes=closes)
+    assert (got["price"], got["live"], got["source"]) == (66.89, True, "iex")
+    assert got["change_pct"] == round(66.89 / 67.61 - 1, 5)  # from the whole market's close
+    stale = await _benchmark(engine, noon, quoted=noon.replace(hour=15), closes=closes)
+    assert stale["live"] is False
+    # 13:30 on a half day: closed, and the day's close is not stored yet.
+    shut = datetime(2026, 12, 24, 18, 30, tzinfo=UTC)
+    after = await _benchmark(engine, shut, quoted=shut, closes=closes)
+    assert (after["price"], after["live"], after["source"]) == (66.89, False, "iex")
+    # Before the next open the quote still says the last session's price.
+    early = datetime(2026, 12, 28, 13, 0, tzinfo=UTC)
+    stored = closes | {date(2026, 12, 24): 67.93}
+    assert (await _benchmark(engine, early, quoted=early, closes=stored))["price"] == 67.93

@@ -209,7 +209,7 @@ async def build(
         s["value"] = money(s["value"])
 
     # ── today against the benchmarks, and since the account's first day ──
-    benchmarks = await benchmark_moves(engine, today)
+    benchmarks = await benchmark_moves(engine, now)
     change_pct = change / (equity - change) if change is not None and equity else None
     today_vs = [
         {
@@ -400,6 +400,15 @@ async def build(
             "monthly_runs": ready.monthly_runs,
             "tracking_error": ratio(ready.tracking_error),
             "max_tracking_error": gate.MAX_TRACKING_ERROR,
+            "tracking_error_without": ratio(ready.tracking_error_without),
+            "late_splits": [
+                {
+                    "symbol": x.symbol,
+                    "split_on": x.split_on.isoformat(),
+                    "booked_on": x.booked_on.isoformat(),
+                }
+                for x in ready.late_splits
+            ],
             "gap": ratio(ready.gap),
             "max_gap": gate.MAX_GAP,
             "refused": ready.refused,

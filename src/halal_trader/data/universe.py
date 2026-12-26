@@ -7,9 +7,10 @@ ranked from what was known then -- the trailing twelve months of monthly
 dollar volume -- over every NYSE/NASDAQ/AMEX stock on Alpaca's lists, active
 and inactive.
 
-**One hole.** Alpaca's inactive list has dropped most companies delisted
-between July 2022 and March 2025 (ABMD, SPLK, SGEN, ATVI, VMW...): stored
-symbols whose bars end number 449 in 2021, 255 in 2022, then 12, 9 and 18.
+**Two holes.** Alpaca's inactive list has dropped most companies delisted from
+October 2022 on, the larger ones a little sooner (ABMD, SPLK, SGEN, ATVI, VMW...):
+stored symbols whose bars end number 449 in 2021, 255 in 2022, then 12, 9 and 18.
+And no stored name ends before mid-2018. ``research/pit.py`` counts both by quarter.
 Their prices are still served by name, but some of those tickers name another
 company today. Until they are fetched with their delisting dates, a backtest of
 those years holds no takeover and no failure, and is a little wrong for it.

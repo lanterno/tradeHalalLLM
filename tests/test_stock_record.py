@@ -121,3 +121,25 @@ async def test_a_check_waits_for_its_bars(engine: AsyncEngine) -> None:
 async def test_without_readings_the_record_is_empty(engine: AsyncEngine) -> None:
     out = await stock_record.record(engine, "MU", today=date(2026, 7, 1))
     assert out["readings"] == 0 and out["this_stock"] == [] and out["next_check"] is None
+
+
+async def test_readings_before_and_after_the_repair_are_counted_apart(engine: AsyncEngine) -> None:
+    from halal_trader.core.repair import Repair
+
+    await _halal(engine, ["AAA", "BBB"])
+    await _bars(
+        engine,
+        [(s, d, c) for s, last in (("AAA", 120.0), ("BBB", 100.0)) for d, c in
+         ((START, 100.0), (THREE, last))],
+    )  # fmt: skip
+    await _bars(engine, [("AAA", date(2026, 6, 15), 120.0)])
+    await _reading(engine, "AAA", "ahead")
+    for mark, side in ((date(2026, 3, 14), "before"), (START, "after")):
+        got = await stock_record.record(engine, "AAA", today=date(2026, 6, 20), mark=Repair(mark))
+        checked = {k: v[0]["checked"] for k, v in got["sides"].items()}
+        assert checked == {"before": 0, "after": 0} | {side: 1}
+        assert got["repair"]["on"] == mark.isoformat() and "last close" in got["repair"]["line"]
+    whole = await stock_record.record(engine, "AAA", today=date(2026, 6, 20), mark=Repair(None))
+    assert (
+        whole["repair"]["on"] is None and whole["sides"] == {} and whole["all"][0]["checked"] == 1
+    )

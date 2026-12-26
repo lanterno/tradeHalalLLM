@@ -28,7 +28,7 @@ from halal_trader.market_hours import MARKET_TZ
 
 logger = logging.getLogger(__name__)
 
-KEEP_DAYS = 90
+KEEP_DAYS = 400
 MAX_CHARS = 400_000  # some twenty times a trading prompt
 _SECRET_NAMES = ("key", "secret", "token", "password", "confirmation", "database_url", "chat_id")
 

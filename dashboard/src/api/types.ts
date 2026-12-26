@@ -363,6 +363,12 @@ export interface StockOfTheDay {
 }
 
 // Aggregate track record for the daily recommendation (forward returns).
+/** The day the bots' inputs were repaired, and a sentence saying what that means here. */
+export interface InputsRepair {
+  on: string | null;
+  line: string;
+}
+
 export interface RecommendationScorecard {
   available: boolean;
   /** Days with a pick (one per day: a re-generated day counts once). */
@@ -399,6 +405,17 @@ export interface RecommendationScorecard {
   // Counterfactual: where the pick ranked among its candidates (0.5 = random).
   pick_percentile_n?: number;
   avg_pick_percentile_5d?: number | null;
+  repair?: InputsRepair;
+  /** The picks before and after the repair apart; empty until its day is set. */
+  sides?: Record<
+    string,
+    {
+      n_scored: number;
+      hit_rate_5d: number | null;
+      avg_excess_5d: number | null;
+      avg_plan_return_5d: number | null;
+    }
+  >;
 }
 
 // ── halabot shadow engine (belief board) ────────────────────────
@@ -740,6 +757,9 @@ export interface CoreStatus {
     monthly_runs: number;
     tracking_error: number | null;
     max_tracking_error: number;
+    /** Without the days a split was booked late by the broker; null when none was. */
+    tracking_error_without: number | null;
+    late_splits: { symbol: string; split_on: string; booked_on: string }[];
     gap: number | null;
     max_gap: number;
     refused: number;
@@ -777,8 +797,12 @@ export interface HomeBenchmark {
   symbol: string;
   price: number;
   change_pct: number | null;
+  /** When the price was read, or the day of the close. */
   as_of: string;
+  /** Read within the last minutes of an open session. */
   live: boolean;
+  /** One exchange's trades (IEX, a few percent of the volume), or the whole market's close. */
+  source: "iex" | "close";
 }
 
 export interface HomeStatus {
@@ -1018,6 +1042,9 @@ export interface DecisionQuality {
   /** Buys by their stop and target against the fill, in order (absent before 2026-10-22). */
   by_plan?: (EdgeStat & { plan: string })[];
   days: { day: string; trips: number; entry_edge: number | null; pnl_usd: number }[];
+  repair?: InputsRepair;
+  /** The buys' edge before and after the repair apart; empty until its day is set. */
+  entry_sides?: Record<string, { sessions: number; mean: number | null; t: number | null }>;
 }
 
 /** One halal stock on the home page's market boxes (GET /api/market/board). */

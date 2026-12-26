@@ -3,10 +3,10 @@
 Every name the strict screen has ever passed, its split- and dividend-adjusted
 bars, and, for each day, whether the newest screen *of that day* held it halal.
 So a test of 2019 buys what was halal in 2019, including companies since gone,
-with one hole: nearly every company delisted between July 2022 and March 2025
-(ABMD, SPLK, SGEN) is missing, because the list of stocks it was built from had
-dropped them (data/universe.py). Takeovers and failures of those years are not in
-any test.
+with two holes: nearly every company delisted before mid-2018, or since October
+2022 (ABMD, SPLK, SGEN), is missing, because the list of stocks it was built from
+had dropped them (data/universe.py). Takeovers and failures of those years are not
+in any test.
 
 A feature on day ``t`` uses bars up to ``t``'s close and nothing later; a test
 buys at the next open (ideas.py). One caveat, stated to the model: early

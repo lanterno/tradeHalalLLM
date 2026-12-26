@@ -25,7 +25,7 @@ from typing import Final
 
 logger = logging.getLogger(__name__)
 
-KEEP_DAYS: Final = 90
+KEEP_DAYS: Final = 400
 MOST_BYTES: Final = 200_000_000  # for each kind; the oldest days go first
 _DAY: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 

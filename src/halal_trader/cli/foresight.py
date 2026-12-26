@@ -21,6 +21,7 @@ def foresight_status() -> None:
 
     async def work(engine: Any, settings: Any) -> None:
         from halal_trader.agent.panel import load_panel
+        from halal_trader.core.repair import repair
         from halal_trader.foresight import ledger, oracle, record
 
         made = await ledger.forecasts(engine)
@@ -29,27 +30,54 @@ def foresight_status() -> None:
             return
         panel = await load_panel(engine)
         console.print("[bold]Forecasters[/bold] (right: 50 is luck; rank correlation: 0 is luck)")
-        for m in record.marks(panel, made, probabilities=frozenset({oracle.NAME})):
-            if m.right_pct is None:
-                console.print(f"  {m.forecaster}, {m.hold} sessions: {m.waiting} nights waiting")
-                continue
-            brier = f", Brier {m.brier} (0.25 is always saying 50)" if m.brier is not None else ""
-            console.print(
-                f"  {m.forecaster}, {m.hold} sessions: right {m.right_pct}% of the time, rank "
-                f"correlation {m.rank_corr} over {m.nights} nights{brier}; {m.waiting} waiting"
-            )
-        book = record.bold_book(panel, made)
-        console.print("[bold]The bold paper book[/bold]")
-        if book.since is None:
-            console.print(f"  buys at the next open: {', '.join(book.next_buys) or 'nothing'}")
-            return
-        console.print(
-            f"  since {book.since} ({book.sessions} sessions): {100 * (book.value - 1):+.2f}%, "
-            f"SPUS {100 * (book.halal - 1):+.2f}%, SPY {100 * (book.market - 1):+.2f}%"
-        )
-        console.print(f"  holds {', '.join(book.holds)}")
+        mark = repair(settings)
+        console.print(mark.line("foresight"))
+        for period in mark.periods():
+            # A forecast belongs to the evening it was made on: its as-of day.
+            part = {
+                who: kept
+                for who, nights in made.items()
+                if (kept := {d: x for d, x in nights.items() if period.holds(d)})
+            }
+            if period.name != "all":
+                console.print(f"[bold]{period.name.capitalize()} the repair[/bold]")
+            _print_marks(record.marks(panel, part, probabilities=frozenset({oracle.NAME})))
+        for period in mark.periods():
+            if period.name == "before":
+                continue  # the whole book, and one begun on the repaired inputs
+            nights = {
+                who: {d: x for d, x in n.items() if period.holds(d)} for who, n in made.items()
+            }
+            since = "" if period.name == "all" else ", begun again on the repaired inputs"
+            console.print(f"[bold]The bold paper book{since}[/bold]")
+            _print_book(record.bold_book(panel, nights))
 
     run_db(work)
+
+
+def _print_marks(marks: list[Any]) -> None:
+    if not marks:
+        console.print("  no forecast yet")
+    for m in marks:
+        if m.right_pct is None:
+            console.print(f"  {m.forecaster}, {m.hold} sessions: {m.waiting} nights waiting")
+            continue
+        brier = f", Brier {m.brier} (0.25 is always saying 50)" if m.brier is not None else ""
+        console.print(
+            f"  {m.forecaster}, {m.hold} sessions: right {m.right_pct}% of the time, rank "
+            f"correlation {m.rank_corr} over {m.nights} nights{brier}; {m.waiting} waiting"
+        )
+
+
+def _print_book(book: Any) -> None:
+    if book.since is None:
+        console.print(f"  buys at the next open: {', '.join(book.next_buys) or 'nothing'}")
+        return
+    console.print(
+        f"  since {book.since} ({book.sessions} sessions): {100 * (book.value - 1):+.2f}%, "
+        f"SPUS {100 * (book.halal - 1):+.2f}%, SPY {100 * (book.market - 1):+.2f}%"
+    )
+    console.print(f"  holds {', '.join(book.holds)}")
 
 
 @foresight.command("ideas")

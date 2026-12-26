@@ -23,6 +23,14 @@ have followed the rule, cleanly, for long enough.
 * **clean:** in that window, no refused order, no halted run, and no order
   left unfilled or partially filled.
 
+Two things in these figures are the broker's bookkeeping and not the rule's
+work. Alpaca's paper account may add a split's new shares days after the split:
+until it does, the account is valued too low, and the day it does it jumps back
+(``late_splits``; ``tracking_error_without`` leaves those two days out, and the
+gate still reads the plain figure). And it credits only some of the dividends
+due (5 of 22 by 24 December 2026, about 0.08% of the account), while the book
+and SPUS count all of theirs.
+
 When all hold, the evening run alerts once. Going live is then the
 operator's step (live keys, CORE_PAPER=false, the dated token);
 :func:`live_gate` is what core/safeguards.py checks at that point, against
@@ -49,6 +57,19 @@ MAX_GAP = 0.01
 MAX_PAPER_LAG = timedelta(days=14)
 
 
+# How far before the broker booked a split its first day can lie.
+SPLIT_LOOKBACK = timedelta(days=45)
+# The adjusted and the traded closes part by more than this on a split, never on a dividend.
+SPLIT_STEP = 1.2
+
+
+@dataclass(frozen=True, slots=True)
+class LateSplit:
+    symbol: str
+    split_on: date  # the first day at the new price
+    booked_on: date  # the day the broker added the shares
+
+
 @dataclass
 class Readiness:
     days: int
@@ -61,10 +82,53 @@ class Readiness:
     partial: int = 0
     missing_runs: list[date] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
+    late_splits: list[LateSplit] = field(default_factory=list)
+    tracking_error_without: float | None = None  # without the late splits' two days each
 
     @property
     def ready(self) -> bool:
         return not self.failures
+
+
+def _tracking(diffs: list[float]) -> float | None:
+    if len(diffs) < 2:
+        return None
+    mean = sum(diffs) / len(diffs)
+    return math.sqrt(sum((d - mean) ** 2 for d in diffs) / (len(diffs) - 1)) * math.sqrt(252)
+
+
+async def late_splits(engine: AsyncEngine, account: str, *, through: date) -> list[LateSplit]:
+    """Splits the broker booked after the day they took effect. The day comes from the
+    stored closes: that is where the adjusted and the traded price stop agreeing."""
+    async with engine.connect() as conn:
+        booked = (
+            await conn.execute(
+                text(
+                    "SELECT DISTINCT symbol, transaction_time::date AS day FROM broker_activities "
+                    "WHERE account = :a AND activity_type LIKE 'SPLIT%' AND symbol IS NOT NULL "
+                    "AND transaction_time::date <= :t ORDER BY day, symbol"
+                ),
+                {"a": account, "t": through},
+            )
+        ).all()
+        out = []
+        for b in booked:
+            ratios = [
+                (r.day, r.raw / r.adjusted)
+                for r in await conn.execute(
+                    text(
+                        "SELECT r.day, r.close AS raw, a.close AS adjusted FROM daily_bars r "
+                        "JOIN daily_bars a ON a.symbol = r.symbol AND a.day = r.day "
+                        "AND a.adjustment = 'all' WHERE r.adjustment = 'raw' AND r.symbol = :s "
+                        "AND r.day BETWEEN :f AND :t AND a.close > 0 ORDER BY r.day"
+                    ),
+                    {"s": b.symbol, "f": b.day - SPLIT_LOOKBACK, "t": b.day},
+                )
+            ]
+            for (_, was), (day, now) in zip(ratios, ratios[1:], strict=False):
+                if max(was / now, now / was) >= SPLIT_STEP and day < b.day:
+                    out.append(LateSplit(b.symbol, day, b.day))
+    return out
 
 
 async def check(
@@ -118,16 +182,13 @@ async def check(
             base_day = max(before)
             acct.setdefault(base_day, float(first_run.equity))
     days = sorted(d for d in acct if d in navs)
-    diffs = [
-        (acct[day] / acct[prev] - 1) - (navs[day] / navs[prev] - 1)
+    diffs = {
+        day: (acct[day] / acct[prev] - 1) - (navs[day] / navs[prev] - 1)
         for prev, day in zip(days, days[1:], strict=False)
-    ]
-    tracking = (
-        math.sqrt(sum((d - sum(diffs) / len(diffs)) ** 2 for d in diffs) / (len(diffs) - 1))
-        * math.sqrt(252)
-        if len(diffs) > 1
-        else None
-    )
+    }
+    tracking = _tracking(list(diffs.values()))
+    late = await late_splits(engine, account, through=today)
+    bent = {d for x in late for d in (x.split_on, x.booked_on)}
     gap = (
         (acct[days[-1]] / acct[days[0]]) / (navs[days[-1]] / navs[days[0]]) - 1
         if len(days) > 1
@@ -175,6 +236,10 @@ async def check(
         unfilled=unfilled,
         partial=partial,
         missing_runs=missing,
+        late_splits=late,
+        tracking_error_without=(
+            _tracking([d for day, d in diffs.items() if day not in bent]) if late else None
+        ),
     )
     if r.days < MIN_DAYS:
         r.failures.append(f"{r.days} of {MIN_DAYS} trading days")

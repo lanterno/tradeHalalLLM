@@ -15,6 +15,10 @@ Labeling honesty rules:
   with that window: anchoring on the window's first bar would silently score
   it against the wrong entry (the pre-fix behavior). Such picks are marked
   ``skipped`` — never guessed.
+- Nothing is scored from a price older than the pick. The daily pick is written
+  before the open, and its plan buys at that day's open. One written during the
+  session is planned from the next session's open, and one written after the
+  close is anchored on the next session altogether (``_anchors``).
 - Path stats use bars strictly AFTER the entry bar (the plan is "buy at the
   entry close"; the forward path starts the next session).
 - Daily bars cannot sequence target-vs-stop touches within one session:
@@ -25,12 +29,20 @@ Labeling honesty rules:
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
+from halal_trader.core.repair import Repair, repair
 from halal_trader.core.sample_guard import SampleGate
 from halal_trader.core.signal_eval import information_coefficient
-from halal_trader.market_hours import today_eastern
+from halal_trader.market_hours import (
+    MARKET_OPEN,
+    MARKET_TZ,
+    effective_close_time,
+    is_trading_day,
+    next_trading_day,
+    today_eastern,
+)
 from halal_trader.quant.diagnostics import SPLIT_GAP_THRESHOLD
 from halal_trader.trading.bars import bar_field, extract_bar_dicts
 
@@ -80,6 +92,23 @@ def _ohlc_by_date(bars: Any) -> list[tuple[str, float, float, float, float]]:
     return out
 
 
+def _anchors(rec: dict[str, Any]) -> tuple[str, bool]:
+    """(the day whose close the pick is measured from, whether its plan can only buy
+    at the open after that day), from when the pick was written."""
+    day = str(rec["date"])
+    written = rec.get("created_at")
+    if isinstance(written, str):
+        written = datetime.fromisoformat(written)
+    if not isinstance(written, datetime):
+        return day, False
+    at = (written if written.tzinfo else written.replace(tzinfo=UTC)).astimezone(MARKET_TZ)
+    if at.date().isoformat() != day or not is_trading_day(at.date()) or at.time() < MARKET_OPEN:
+        return day, False
+    if at.time() < effective_close_time(at.date()):
+        return day, True
+    return next_trading_day(at.date()).isoformat(), False
+
+
 def _forward_outcomes(
     ohlc_by_date: list[tuple[str, float, float, float, float]],
     rec_date: str,
@@ -87,8 +116,11 @@ def _forward_outcomes(
     *,
     target: float | None = None,
     stop: float | None = None,
+    plan_next_open: bool = False,
 ) -> dict[Any, Any] | None:
     """Forward returns + realized 5d path from the close on/after ``rec_date``.
+
+    ``plan_next_open``: the plan buys at the open after that day, not at its own.
 
     Returns one of:
 
@@ -123,10 +155,11 @@ def _forward_outcomes(
         if abs(opens[j] / closes[j - 1] - 1.0) > SPLIT_GAP_THRESHOLD:
             return {"suspect_gap": True}
     # Mixed keys by design: str metadata + integer horizons.
-    entry_open = opens[entry_idx]
+    plan_idx = entry_idx + 1 if plan_next_open else entry_idx
+    entry_open = opens[plan_idx] if plan_idx < len(opens) else None
     res: dict[Any, Any] = {
         "entry_close": entry_close,
-        "entry_open": round(entry_open, 4),
+        "entry_open": None if entry_open is None else round(entry_open, 4),
         "window_missed": False,
     }
     for h in horizons:
@@ -166,11 +199,12 @@ def _forward_outcomes(
         else:  # same bar — daily data can't order intraday touches
             res["first_hit"] = "both_same_bar"
         # Plan-anchored bracket outcome: the actionable plan buys at the
-        # ENTRY BAR's open (the rec lands pre-market), so its 5-session
-        # window INCLUDES the entry day — unlike the close-anchored path
-        # stats above, which start the next session.
+        # first open after the pick was written (the ENTRY BAR's for a
+        # pre-market one), so its 5-session window INCLUDES the day it buys —
+        # unlike the close-anchored path stats above, which start the next
+        # session.
         plan_ret, plan_exit = _plan_bracket(
-            opens, highs, lows, closes, entry_idx, target=target, stop=stop
+            opens, highs, lows, closes, plan_idx, target=target, stop=stop
         )
         res["plan_return_5d"] = plan_ret
         res["plan_exit"] = plan_exit
@@ -282,7 +316,7 @@ async def _label_candidates(
         ohlc = await _fetch_ohlc_cached(broker, sym, ohlc_cache)
         if not ohlc:
             continue
-        fr = _forward_outcomes(ohlc, rec["date"], horizons=(5,))
+        fr = _forward_outcomes(ohlc, _anchors(rec)[0], horizons=(5,))
         if fr is None or fr.get("window_missed") or fr.get("suspect_gap") or fr.get(5) is None:
             continue  # not matured (or unlabelable) yet
         b5 = (data.get("quant_bands") or {}).get("5")
@@ -338,11 +372,13 @@ async def backfill_outcomes(
         ohlc = await _fetch_ohlc_cached(broker, rec["symbol"], ohlc_cache)
         if not ohlc:
             continue
+        anchor, plan_next_open = _anchors(rec)
         fr = _forward_outcomes(
             ohlc,
-            rec["date"],
+            anchor,
             target=rec.get("suggested_target"),
             stop=rec.get("suggested_stop"),
+            plan_next_open=plan_next_open,
         )
         if fr is None:
             continue
@@ -368,7 +404,7 @@ async def backfill_outcomes(
             continue
         fields = _outcome_fields(fr)
         if bench_ohlc:
-            bfr = _forward_outcomes(bench_ohlc, rec["date"], horizons=(5,))
+            bfr = _forward_outcomes(bench_ohlc, anchor, horizons=(5,))
             if bfr is not None and not bfr.get("window_missed"):
                 fields["benchmark_return_5d"] = bfr.get(5)
         if fr.get(20) is not None:
@@ -423,11 +459,13 @@ async def audit_scored_outcomes(broker: Any, repo: Any, *, limit: int = 500) -> 
         except Exception as exc:  # noqa: BLE001 — leave the row for a retry
             logger.debug("audit: bars for %s failed: %r", rec.get("symbol"), exc)
             continue
+        anchor, plan_next_open = _anchors(rec)
         fr = _forward_outcomes(
             _ohlc_by_date(bars),
-            rec["date"],
+            anchor,
             target=rec.get("suggested_target"),
             stop=rec.get("suggested_stop"),
+            plan_next_open=plan_next_open,
         )
         audited += 1
         if fr is None or fr.get("window_missed") or fr.get("suspect_gap"):
@@ -538,9 +576,30 @@ def _conviction_mode(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {"value": mode, "n": values.count(mode), "of": len(values)}
 
 
-async def compute_scorecard(repo: Any, *, limit: int = 500) -> dict[str, Any]:
+def _side(labeled: list[dict[str, Any]]) -> dict[str, Any]:
+    """The few figures shown for the picks on one side of the inputs' repair."""
+    excess = [
+        r["fwd_return_5d"] - r["benchmark_return_5d"]
+        for r in labeled
+        if r.get("benchmark_return_5d") is not None
+    ]
+    return {
+        "n_scored": len(labeled),
+        "hit_rate_5d": round(sum(r["fwd_return_5d"] > 0 for r in labeled) / len(labeled), 4)
+        if labeled
+        else None,
+        "avg_excess_5d": round(sum(excess) / len(excess), 4) if excess else None,
+        "avg_plan_return_5d": _avg(labeled, "plan_return_5d"),
+    }
+
+
+async def compute_scorecard(
+    repo: Any, *, limit: int = 500, mark: Repair | None = None
+) -> dict[str, Any]:
     """Aggregate track record over labeled picks (5-day horizon as the anchor),
-    one pick per day (``one_per_day``)."""
+    one pick per day (``one_per_day``); ``sides`` holds the picks before and after
+    the repair of the inputs apart, once its day is set (core/repair.py)."""
+    mark = mark or repair()
     generated = await repo.get_recent_recommendations(limit=limit)
     rows = one_per_day(generated)
     labeled = [r for r in rows if r.get("fwd_return_5d") is not None]
@@ -551,6 +610,7 @@ async def compute_scorecard(repo: Any, *, limit: int = 500) -> dict[str, Any]:
             "n_total": len(rows),
             "n_scored": 0,
             "verdict": "unproven",
+            "repair": mark.view("picks"),
         }
 
     fwd5 = [r["fwd_return_5d"] for r in labeled]
@@ -667,6 +727,13 @@ async def compute_scorecard(repo: Any, *, limit: int = 500) -> dict[str, Any]:
             "symbol": worst["symbol"],
             "date": worst["date"],
             "fwd_5d": worst["fwd_return_5d"],
+        },
+        "repair": mark.view("picks"),
+        "sides": {
+            side: _side(rows_)
+            for side, rows_ in mark.split(
+                labeled, lambda r: date.fromisoformat(str(r["date"])[:10])
+            ).items()
         },
     }
 

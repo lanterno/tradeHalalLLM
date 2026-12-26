@@ -221,3 +221,41 @@ async def test_sessions_before_the_account_existed_are_not_missed_runs(engine: A
     r = await check(engine, today=days[-1])
     assert r.missing_runs == [days[1]]  # the skipped run, not the 17 sessions before the account
     assert not r.ready and r.days < 20  # still far from ready
+
+
+async def test_a_split_the_broker_booked_late_is_named_beside_the_tracking_error(
+    engine: AsyncEngine,
+) -> None:
+    """SanDisk, 8 for 1 on 20 November 2026: the shares came ten days later, and the
+    account read too low until then."""
+    days = await _seed(engine, 22)
+    split, booked = days[10], days[15]
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE broker_equity SET equity = equity * 0.99 WHERE day >= :s AND day < :b"),
+            {"s": split, "b": booked},
+        )
+        for d in days:
+            raw = 800.0 if d < split else 100.0
+            for adjustment, close in (("raw", raw), ("all", 100.0)):
+                await conn.execute(
+                    text(
+                        "INSERT INTO daily_bars (symbol, day, adjustment, open, high, low, close, "
+                        "volume, fetched_at) VALUES ('SNDK', :d, :a, 1, 1, 1, :c, 1, now())"
+                    ),
+                    {"d": d, "a": adjustment, "c": close},
+                )
+        for i, qty in enumerate((-0.5, 4.0)):  # the old shares out, the new in
+            await conn.execute(
+                text(
+                    "INSERT INTO broker_activities (id, account, activity_type, "
+                    "transaction_time, symbol, qty, price, raw) VALUES (:i, 'core', 'SPLIT', "
+                    ":t, 'SNDK', :q, 1, '{}')"
+                ),
+                {"i": f"s{i}", "t": datetime.combine(booked, datetime.min.time(), UTC), "q": qty},
+            )
+    r = await check(engine, today=days[-1])
+    assert [(x.symbol, x.split_on, x.booked_on) for x in r.late_splits] == [("SNDK", split, booked)]
+    assert r.tracking_error is not None and r.tracking_error > 0.03
+    assert r.tracking_error_without is not None and r.tracking_error_without < 1e-6
+    assert not r.ready  # the gate reads the plain figure, as before

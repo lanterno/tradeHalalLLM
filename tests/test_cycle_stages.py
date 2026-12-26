@@ -268,6 +268,16 @@ async def test_stock_risk_stage_threads_halt_signal():
 
 
 @pytest.mark.asyncio
+async def test_a_risk_engine_that_fails_halts_the_look():
+    from unittest.mock import patch
+
+    state = CycleState(bars={"AAPL": [_bar(180.0, 181.0, 179.5, 180.5)]}, account=MagicMock())
+    with patch("halal_trader.trading.risk.evaluate_stock_risk", side_effect=ValueError("x")):
+        out = await BuildStockRiskStage().run(state)
+    assert out.halt is True
+
+
+@pytest.mark.asyncio
 async def test_stock_risk_stage_no_bars_leaves_halt_false():
     """Empty-bars early return must not leave a stale halt from prior cycle."""
     state = CycleState(halt=True)  # simulate stale halt flag

@@ -115,6 +115,17 @@ export function DecisionQuality() {
         />
       </div>
 
+      {Object.entries(data.entry_sides ?? {}).map(([side, x]) => (
+        <p key={side} className="mt-2 text-xs text-muted">
+          Buys {side} the repair of its inputs
+          {data.repair?.on ? ` (${formatDay(data.repair.on)})` : ""}:{" "}
+          <span className={tone(x.mean)}>
+            {formatPct(x.mean, 2, { signed: true })}
+          </span>{" "}
+          over {x.sessions} sessions
+        </p>
+      ))}
+
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="space-y-4">
           <EdgeTable

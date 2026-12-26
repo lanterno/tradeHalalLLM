@@ -273,3 +273,44 @@ def test_before_the_next_open_the_bold_book_only_says_what_it_will_buy() -> None
     p = panel(days=120)
     book = _bold(p, {119: p.symbols[:40]})
     assert book.since is None and book.next_buys == p.symbols[:10] and book.value == 1.0
+
+
+def test_the_status_shows_the_forecasts_after_the_repair_apart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from click.testing import CliRunner
+
+    from halal_trader.agent import panel as panels
+    from halal_trader.cli import foresight as cli
+
+    p = panel(days=120)
+    said = {s: 1 - k / 100 for k, s in enumerate(p.symbols[:40])}
+
+    async def made(_: Any) -> Any:
+        return {("claude", 5): {p.days[90]: said, p.days[100]: said}}
+
+    async def loaded(_: Any) -> Any:
+        return p
+
+    printed: list[str] = []
+    monkeypatch.setattr(ledger, "forecasts", made)
+    monkeypatch.setattr(panels, "load_panel", loaded)
+    monkeypatch.setattr(cli.console, "print", lambda x: printed.append(str(x)))
+
+    def status(on: str) -> str:
+        settings = SimpleNamespace(inputs_repaired_on=on)
+        monkeypatch.setattr(cli, "run_db", lambda work: asyncio.run(work(None, settings)))
+        printed.clear()
+        result = CliRunner().invoke(cli.foresight_status, [])
+        assert result.exit_code == 0, result.exception
+        return "\n".join(printed)
+
+    whole = status("")
+    assert whole.count("over 2 nights") == 1 and "Before" not in whole
+    cut = status(p.days[95].isoformat())
+    assert cut.count("over 1 nights") == 2 and cut.count("over 2 nights") == 1
+    assert f"since {p.days[91]}" in cut  # the whole book
+    assert f"since {p.days[101]}" in cut  # the one begun again on the repaired inputs

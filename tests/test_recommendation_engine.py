@@ -294,3 +294,75 @@ async def test_raises_when_no_candidates():
     eng = _engine(llm, broker=broker)
     with pytest.raises(RuntimeError, match="no candidate market data"):
         await eng.generate()
+
+
+@pytest.mark.asyncio
+async def test_a_pick_made_in_the_session_is_not_shown_half_a_day_as_a_day(monkeypatch):
+    from datetime import datetime
+
+    from halal_trader.market_hours import MARKET_TZ
+    from halal_trader.recommendation import engine as module
+
+    bars = [{**b, "timestamp": f"2026-10-{i:02d}"} for i, b in enumerate(_bars(100.0, 0.5, 30), 1)]
+    bars.append({**bars[-1], "timestamp": "2026-12-15T05:00:00Z", "close": 999.0, "volume": 1})
+    broker = _FakeBroker(bars_by_symbol={"NVDA": bars})
+    answer = {"symbol": "NVDA", "conviction": 0.5, "thesis": "t", "halal_note": "h"}
+
+    async def shown(hour: int) -> tuple[float, str]:
+        at = datetime(2026, 12, 15, hour, 41, tzinfo=MARKET_TZ)
+        monkeypatch.setattr(module, "now_eastern", lambda: at)
+        llm = _FakeLLM(answer)
+        rec = await _engine(llm, broker, universe=["NVDA"]).generate()
+        return rec["candidates"]["NVDA"]["price"], llm.last_prompt or ""
+
+    price, prompt = await shown(13)
+    assert price == round(bars[-2]["close"], 2)
+    assert "It is 13:41 in New York" in prompt
+    price, prompt = await shown(16)  # the session is over: its bar is a day's
+    assert price == 999.0 and "in New York" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_a_live_option_price_is_not_set_beside_yesterday_s_close(monkeypatch):
+    """A stock that closed at 100 trades at 110: the 100 straddle is worth 12, and 10 of that
+    is the rise already made, not a move the options expect."""
+    from datetime import datetime
+
+    from halal_trader.market_hours import MARKET_TZ
+    from halal_trader.recommendation import engine as module
+
+    def quote(mid: float) -> dict[str, Any]:
+        return {"latestQuote": {"bp": mid - 0.1, "ap": mid + 0.1}}
+
+    class Options(_FakeBroker):
+        async def get_option_chain(self, symbol: str, **_: Any) -> dict[str, Any]:
+            legs = {
+                "NVDA261218C00100000": 11.0,
+                "NVDA261218P00100000": 1.0,
+                "NVDA261218C00110000": 2.5,
+                "NVDA261218P00110000": 2.5,
+            }
+            return {"snapshots": {k: quote(v) for k, v in legs.items()}}
+
+    bars = [
+        {**b, "timestamp": f"2026-11-{i:02d}", "close": 100.0}
+        for i, b in enumerate(_bars(98.0, 0.0, 30), 1)
+    ]
+    bars.append({**bars[-1], "timestamp": "2026-12-15T05:00:00Z", "high": 111.0, "close": 110.0})
+    broker = Options(bars_by_symbol={"NVDA": bars})
+    monkeypatch.setattr(module, "today_eastern", lambda: datetime(2026, 12, 15).date())
+
+    async def shown(hour: int) -> tuple[dict[str, Any], str]:
+        at = datetime(2026, 12, 15, hour, 41, tzinfo=MARKET_TZ)
+        monkeypatch.setattr(module, "now_eastern", lambda: at)
+        llm = _FakeLLM({"symbol": "NVDA", "conviction": 0.5, "thesis": "t", "halal_note": "h"})
+        rec = await _engine(llm, broker, universe=["NVDA"]).generate()
+        return rec["candidates"]["NVDA"], llm.last_prompt or ""
+
+    nvda, prompt = await shown(13)
+    assert nvda["price"] == 100.0
+    assert not [k for k in nvda if k.startswith("impl")]
+    assert "impl=" not in prompt and "impl is left out, because options are quoted live" in prompt
+    nvda, prompt = await shown(16)  # the session is over: the close and the options agree
+    assert (nvda["price"], nvda["impl_move_pct"]) == (110.0, 3.864)
+    assert "impl=" in prompt and "impl is left out" not in prompt
