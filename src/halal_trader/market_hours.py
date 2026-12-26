@@ -303,6 +303,18 @@ def effective_close_time(d: date) -> time:
     return MARKET_CLOSE
 
 
+def last_close(now: datetime) -> datetime:
+    """The newest regular close at or before ``now``, in Eastern time."""
+    now = now.astimezone(MARKET_TZ)
+    day = now.date()
+    if is_trading_day(day):
+        closed = datetime.combine(day, effective_close_time(day), MARKET_TZ)
+        if closed <= now:
+            return closed
+    day = previous_trading_day(day)
+    return datetime.combine(day, effective_close_time(day), MARKET_TZ)
+
+
 def is_market_open_local() -> bool:
     """Fast, local check for whether the US stock market is open *right now*.
 

@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# Two share classes of one company count as one wherever names are counted for a reader.
+SHARE_CLASSES: dict[str, str] = {"GOOGL": "GOOG"}
+
 
 @dataclass
 class NewsEvent:

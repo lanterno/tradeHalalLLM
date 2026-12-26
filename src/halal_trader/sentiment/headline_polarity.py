@@ -7,8 +7,7 @@ context — a "beats earnings" headline reads identical to a "misses
 guidance" one downstream.
 
 This module is a small curated lexicon over the financial-news
-register, scored the same way ``trading/fed_speak.py`` scores Fed
-speeches. The shipping principle is the same: pure stdlib, no
+register. The shipping principle: pure stdlib, no
 HuggingFace install, deterministic + fast (we score every news item
 on every cycle, so a transformer model would be overkill).
 

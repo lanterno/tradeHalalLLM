@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,7 +21,7 @@ class PortfolioRiskState:
     """Snapshot of portfolio-level risk metrics for a single cycle."""
 
     correlation_matrix: dict[str, dict[str, float]] = field(default_factory=dict)
-    avg_correlation: float = 0.0
+    avg_correlation: float | None = None  # among what is held; None under two holdings
     adjusted_position_pcts: dict[str, float] = field(default_factory=dict)
     portfolio_heat: float = 0.0
     portfolio_heat_pct: float = 0.0
@@ -76,7 +77,9 @@ class PortfolioRiskEngine:
             self._equity_peak = total_equity
 
         state.correlation_matrix = self._compute_correlations(klines_by_symbol)
-        state.avg_correlation = self._average_correlation(state.correlation_matrix)
+        state.avg_correlation = self._average_correlation(
+            state.correlation_matrix, open_positions_value
+        )
 
         state.adjusted_position_pcts = self._compute_adjusted_sizing(
             indicators_cache, state.correlation_matrix, list(open_positions_value.keys())
@@ -150,17 +153,14 @@ class PortfolioRiskEngine:
 
         return matrix
 
-    def _average_correlation(self, corr_matrix: dict[str, dict[str, float]]) -> float:
-        """Compute average off-diagonal correlation."""
-        if not corr_matrix:
-            return 0.0
-        values = []
-        symbols = list(corr_matrix.keys())
-        for i, a in enumerate(symbols):
-            for j, b in enumerate(symbols):
-                if i < j:
-                    values.append(corr_matrix[a][b])
-        return float(np.mean(values)) if values else 0.0
+    def _average_correlation(
+        self, corr_matrix: dict[str, dict[str, float]], held: Iterable[str]
+    ) -> float | None:
+        """Average pairwise correlation of what is held; None when no two holdings
+        have one. (It was the average of the whole list, said of the portfolio.)"""
+        symbols = [s for s in held if s in corr_matrix]
+        values = [corr_matrix[a][b] for i, a in enumerate(symbols) for b in symbols[i + 1 :]]
+        return float(np.mean(values)) if values else None
 
     def _adaptive_corr_threshold(self, indicators_cache: dict[str, dict[str, Any]]) -> float:
         """Tighten the correlation cutoff when realised vol runs hot.
@@ -177,11 +177,7 @@ class PortfolioRiskEngine:
         if not indicators_cache or self._atr_baseline <= 0:
             return self._high_corr_threshold
 
-        atrs = [
-            ind.get("atr_pct", ind.get("atr_14", 0))
-            for ind in indicators_cache.values()
-            if not ind.get("error")
-        ]
+        atrs = [ind.get("atr_pct", 0) for ind in indicators_cache.values() if not ind.get("error")]
         atrs = [float(a) for a in atrs if a and a > 0]
         if not atrs:
             return self._high_corr_threshold
@@ -214,7 +210,7 @@ class PortfolioRiskEngine:
 
             pct = self._base_max_position_pct
 
-            raw_atr = indicators.get("atr_pct", indicators.get("atr_14", 0))
+            raw_atr = indicators.get("atr_pct", 0)
             atr_pct = float(raw_atr) if raw_atr is not None else 0.0
             if atr_pct > 0 and self._atr_baseline > 0:
                 vol_scale = min(2.0, max(0.3, self._atr_baseline / atr_pct))
@@ -238,19 +234,15 @@ class PortfolioRiskEngine:
         """Format the risk state as text for the LLM prompt."""
         lines = []
 
-        if state.avg_correlation > 0:
+        if state.avg_correlation is not None:
             corr_label = (
                 "HIGH"
                 if state.avg_correlation > 0.7
                 else ("MODERATE" if state.avg_correlation > 0.4 else "LOW")
             )
             lines.append(
-                f"Portfolio Correlation: {state.avg_correlation:.2f} ({corr_label}) — "
-                + (
-                    "reduce exposure, positions move together"
-                    if corr_label == "HIGH"
-                    else "diversification is adequate"
-                )
+                f"Average correlation of your holdings (daily moves, two months): "
+                f"{state.avg_correlation:.2f} ({corr_label})"
             )
 
         if state.portfolio_heat != 0:
@@ -269,11 +261,24 @@ class PortfolioRiskEngine:
             adjusted = []
             for sym, pct in sorted(state.adjusted_position_pcts.items()):
                 if abs(pct - self._base_max_position_pct) > 0.01:
-                    adjusted.append(f"{sym}: {pct:.0%}")
+                    adjusted.append(f"{sym} {pct:.0%}")
             if adjusted:
-                lines.append("Risk-Adjusted Position Limits: " + ", ".join(adjusted))
+                lines.append(
+                    f"Suggested largest position, as a share of the portfolio (smaller for a "
+                    f"name whose usual daily range is wide or that moves with one you hold; "
+                    f"advice, the code enforces only {self._base_max_position_pct:.0%}): "
+                    + ", ".join(adjusted)
+                    + f". Names not listed: {self._base_max_position_pct:.0%}, or not known."
+                )
 
         if state.is_halted:
             lines.append(f"⚠ RISK HALT: {state.halt_reason}")
 
-        return "\n".join(lines) if lines else ""
+        if not lines:
+            if not state.adjusted_position_pcts:
+                return ""  # no bars were read: nothing is known, which is not "nothing to flag"
+            return (
+                f"Nothing to flag: {self._base_max_position_pct:.0%} is the largest position "
+                "for every name."
+            )
+        return "\n".join(lines)

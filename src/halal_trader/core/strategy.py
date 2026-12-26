@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -10,6 +11,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from halal_trader.core.llm.quota import is_quota_error
+from halal_trader.core.prompt_log import PromptLog
 from halal_trader.core.tracing import tracer
 from halal_trader.db.repos import LlmDecisionRepo
 from halal_trader.domain.ports import LLMBackend
@@ -42,6 +44,10 @@ class BaseStrategy:
     alerting) lives here.
     """
 
+    # Keeps the text of each prompt beside its decision (core/prompt_log.py).
+    _prompt_log: PromptLog | None = None
+    _repair_prompt: str | None = None  # the repair pass's prompt, when one was sent
+
     def __init__(
         self,
         llm: LLMBackend,
@@ -61,6 +67,24 @@ class BaseStrategy:
         # Optional operator alerter (AlertSink) — attached by the
         # composition root after construction.
         self._alert_sink: Any | None = None
+
+    def attach_prompt_log(self, log: PromptLog) -> None:
+        self._prompt_log = log
+
+    async def _keep_prompt(
+        self, decision_id: int, system: str, user: str, version: str | None, tool: Any
+    ) -> None:
+        if self._prompt_log is None:
+            return
+        sent = {
+            "version": version,
+            "model": self._llm.model,
+            "system": system,
+            "user": user,
+            "tool": json.dumps(tool.input_schema) if tool is not None else None,
+            "repair": self._repair_prompt,
+        }
+        await asyncio.to_thread(self._prompt_log.keep, decision_id, sent)
 
     def attach_alert_sink(self, sink: Any) -> None:
         """Wire the rate-limited operator AlertSink for LLM credit alerts.
@@ -104,6 +128,7 @@ class BaseStrategy:
             falls back to the legacy ``generate_json`` + repair path.
         """
         t0 = time.monotonic()
+        self._repair_prompt = None
         use_tool = tool is not None and getattr(self._llm, "supports_tool_use", False)
         try:
             async with tracer.aspan(
@@ -135,7 +160,7 @@ class BaseStrategy:
                 )
 
             usage = getattr(self._llm, "last_usage", None)
-            await self._repo.record_decision(
+            decision_id = await self._repo.record_decision(
                 provider=self._llm_provider_name,
                 model=self._llm.model,
                 prompt_summary=prompt_summary,
@@ -151,6 +176,9 @@ class BaseStrategy:
                 cache_write_tokens=getattr(usage, "cache_write_tokens", None) if usage else None,
                 cost_usd=float(usage.cost_usd) if usage and usage.cost_usd else None,
             )
+            await self._keep_prompt(
+                decision_id, system_prompt, user_prompt, prompt_version, tool if use_tool else None
+            )
 
             logger.info(
                 "%s analysis complete in %dms: %s",
@@ -164,13 +192,16 @@ class BaseStrategy:
         except Exception as e:  # noqa: BLE001 — a failed LLM call is recorded and yields an empty plan
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             self._on_llm_failure(e, elapsed_ms, log_prefix)
-            await self._repo.record_decision(
+            decision_id = await self._repo.record_decision(
                 provider=self._llm_provider_name,
                 model=self._llm.model,
                 prompt_summary=f"FAILED {log_prefix.lower()} analysis",
                 raw_response=str(e),
                 execution_ms=elapsed_ms,
                 prompt_version=prompt_version,
+            )
+            await self._keep_prompt(
+                decision_id, system_prompt, user_prompt, prompt_version, tool if use_tool else None
             )
             if self._alert_sink is not None and is_quota_error(e):
                 # Credit exhaustion is non-transient: without a top-up
@@ -244,6 +275,7 @@ class BaseStrategy:
                 errors=str(schema_err),
                 previous=json.dumps(raw),
             )
+            self._repair_prompt = repair_prompt
             try:
                 repaired = await self._llm.generate_json(repair_prompt, system=system_prompt)
             except Exception as repair_err:

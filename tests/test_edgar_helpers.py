@@ -1,42 +1,12 @@
 """Tests for the pure helpers in :mod:`trading.edgar_catalysts`.
 
 The full source's HTTP path is covered in `test_edgar_catalysts.py`.
-This file pins the two pure helpers underneath: `_parse_filing_date`
-and `_summarize_items`.
+This file pins the pure helper underneath, `_summarize_items`.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
-from halal_trader.trading.edgar_catalysts import (
-    _parse_filing_date,
-    _summarize_items,
-)
-
-# ── _parse_filing_date ──────────────────────────────────────
-
-
-def test_parse_iso_date_attaches_utc():
-    """A naive ISO date gets stamped UTC (EDGAR returns dates without tz)."""
-    out = _parse_filing_date("2026-05-10")
-    assert out == datetime(2026, 5, 10, tzinfo=UTC)
-
-
-def test_parse_iso_datetime_attaches_utc():
-    out = _parse_filing_date("2026-05-10T14:00:00")
-    assert out == datetime(2026, 5, 10, 14, 0, tzinfo=UTC)
-
-
-def test_parse_empty_returns_none():
-    assert _parse_filing_date("") is None
-
-
-def test_parse_garbage_returns_none():
-    """Defensive — never raise on a malformed EDGAR date."""
-    assert _parse_filing_date("not-a-date") is None
-    assert _parse_filing_date("2026-13-99") is None
-
+from halal_trader.trading.edgar_catalysts import _summarize_items
 
 # ── _summarize_items ────────────────────────────────────────
 

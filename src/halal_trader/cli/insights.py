@@ -53,17 +53,11 @@ def purification_cmd() -> None:
 
 @insights.command("catalysts")
 @click.argument("symbols", nargs=-1, required=True)
-@click.option(
-    "--lookahead",
-    default=24,
-    show_default=True,
-    help="Hours of history/forward-window for time-bound sources",
-)
-def catalysts_cmd(symbols: tuple[str, ...], lookahead: int) -> None:
+def catalysts_cmd(symbols: tuple[str, ...]) -> None:
     """Inspect what catalysts the stock cycle will surface for SYMBOLS.
 
     Constructs the same source bundle the live trading scheduler builds
-    (FRED + EDGAR + Options-IV + Fed-speak), runs each for the given
+    (FRED + EDGAR), runs each for the given
     symbols, and prints the assembled catalyst list — exactly what the
     LLM would see in the next cycle's prompt.
     """
@@ -98,23 +92,18 @@ def catalysts_cmd(symbols: tuple[str, ...], lookahead: int) -> None:
         else:
             console.print("[yellow]✗[/] EDGAR disabled (no EDGAR_USER_AGENT)")
 
-        from halal_trader.trading.fed_speak_adapter import FedSpeakCatalystSource
-
-        sources.append(FedSpeakCatalystSource())
-        console.print("[green]✓[/] Fed-speak enabled (always-on)")
         console.print()
 
         feed = StockCatalystFeed(sources=sources)
         catalysts = await feed.fetch_all([s.upper() for s in symbols])
 
         console.print(f"[bold]Catalysts for {', '.join(s.upper() for s in symbols)}:[/]")
-        if not catalysts:
-            console.print("[yellow](no catalysts in window)[/]")
-            return
-        text = format_catalysts_for_prompt(
-            catalysts, symbols=[s.upper() for s in symbols], max_age_hours=lookahead
+        console.print(
+            format_catalysts_for_prompt(
+                catalysts, symbols=[s.upper() for s in symbols], unread=feed.unread
+            ),
+            markup=False,
         )
-        console.print(text or "[yellow](all catalysts older than lookahead)[/]")
 
         # Close any sources that hold open clients.
         for src in sources:

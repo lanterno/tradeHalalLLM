@@ -253,6 +253,11 @@ class TradeExecutor:
         # on each buy (core/risk_meter.py). None: not read yet, or unreadable.
         self.risk_level: int | None = None
 
+    @property
+    def buy_lockout_minutes(self) -> int:
+        """How long before the close every BUY is refused (0: never)."""
+        return self._no_new_positions_minutes_before_close
+
     async def execute_reactor_entry(
         self,
         symbol: str,
@@ -389,14 +394,18 @@ class TradeExecutor:
     def _extract_intraday_change_pct(self, snapshot: Any, symbol: str) -> float | None:
         """Fractional session move (latest vs prior close / today's open).
 
-        Returns None when the snapshot lacks a usable reference price —
+        Returns None when the snapshot lacks a usable reference price, or its
+        last trade is of an earlier day (its move is that day's, not today's) —
         the caller treats that as "can't confirm, don't enter".
         """
+        from halal_trader.market_hours import MARKET_TZ, today_eastern
         from halal_trader.trading.bars import parse_snapshot
 
         s = parse_snapshot(snapshot, symbol)
         latest = self._extract_price(snapshot, symbol)
         if s is None or latest <= 0:
+            return None
+        if (at := s.last_trade_at) and at.astimezone(MARKET_TZ).date() < today_eastern():
             return None
         # The prior session's close, else today's open.
         ref = next((p for p in (s.prev_close, s.daily_open) if p and p > 0), None)

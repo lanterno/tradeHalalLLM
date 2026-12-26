@@ -44,6 +44,7 @@ class StockTimeframeAnalyzer(TimeframeAnalyzer):
     """TimeframeAnalyzer subclass that pulls bars from Alpaca."""
 
     _timeframes = _STOCK_TIMEFRAMES
+    _spans = {"1Hour": "7 days", "1Day": "60 days", "1Week": "a year"}  # _DAYS_BY_INTERVAL
 
     def __init__(self, broker: Broker) -> None:
         super().__init__(broker)

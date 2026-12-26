@@ -21,8 +21,22 @@ from typing import Any, ClassVar
 from halal_trader.core import events
 from halal_trader.db.repos import StrategyAdjustmentRepo, TradeRepo
 from halal_trader.domain.ports import LLMBackend
+from halal_trader.portfolio.core_account import configured_day_trader
 
 logger = logging.getLogger(__name__)
+
+OBSERVATION_DAYS = 10  # trading days an observation is shown for
+
+
+def observation_kind(account: str) -> str:
+    """The ``strategy_adjustments.parameter`` of one account's observations.
+
+    The table has no account column, so the name carries it. Rows named plainly
+    ``self_review_observation`` are older (until 2026-12): they are of the paper
+    account, by an earlier model, and were shown to the live one for weeks.
+    """
+    return f"self_review_observation.{account}"
+
 
 _STOCK_SYSTEM_PROMPT = """\
 You are reviewing your own stock trading decisions. Your goal is to identify patterns \
@@ -176,17 +190,16 @@ Analyze these trades and execution failures, and suggest improvements.
             result = self._parse_review(raw)
 
             # Persist observations so they survive into tomorrow's
-            # session prompt. Stored as StrategyAdjustment rows with
-            # parameter="self_review_observation" so we avoid a new
-            # table / Alembic migration; the strategy reader filters
-            # on that exact parameter.
+            # session prompt, as StrategyAdjustment rows named for this
+            # account; the cycle reads only those (observation_kind).
+            kind = observation_kind(configured_day_trader())
             for obs in result.observations:
                 obs_text = (obs or "").strip()
                 if not obs_text:
                     continue
                 try:
                     await self._strategy_adjustments.record_strategy_adjustment(
-                        parameter="self_review_observation",
+                        parameter=kind,
                         old_value=None,
                         new_value=0.0,
                         reasoning=obs_text[:500],
@@ -268,4 +281,4 @@ Analyze these trades and execution failures, and suggest improvements.
         )
 
 
-__all__ = ["StockTradeSelfReview"]
+__all__ = ["OBSERVATION_DAYS", "StockTradeSelfReview", "observation_kind"]

@@ -30,6 +30,12 @@ class CycleStage(Protocol):
     async def run(self, state: CycleState) -> CycleState: ...
 
 
+def _unread(source: Any) -> list[str]:
+    """What a feed says it could not read in its last fetch."""
+    unread = getattr(source, "unread", None)
+    return unread if isinstance(unread, list) else []
+
+
 # ── Build-timeframe stage ────────────────────────────────────────
 
 
@@ -43,8 +49,10 @@ class BuildTimeframeStage:
 
     async def run(self, state: CycleState) -> CycleState:
         from halal_trader.signals.timeframes import build_timeframe_text
+        from halal_trader.trading.bars import extract_last_price
 
-        state.timeframe_text = await build_timeframe_text(self._analyzer, state.halal_pairs)
+        prices = {s: extract_last_price(snap, s) for s, snap in state.snapshots.items()}
+        state.timeframe_text = await build_timeframe_text(self._analyzer, state.halal_pairs, prices)
         return state
 
 
@@ -112,7 +120,7 @@ class BuildActiveAdjustmentsStage:
 class BuildCatalystsStage:
     """Stocks-side catalyst feed → ``state.catalysts_text``.
 
-    Pulls news / earnings / insider events from the configured
+    Pulls company filings and the economy's dates from the configured
     ``StockCatalystFeed`` (or any object exposing ``fetch_all``) and
     formats them via :func:`trading.catalysts.format_catalysts_for_prompt`.
     No-op when no feed is wired.
@@ -131,10 +139,12 @@ class BuildCatalystsStage:
             from halal_trader.trading.catalysts import format_catalysts_for_prompt
 
             cats = await self._feed.fetch_all(state.halal_pairs)
-            state.catalysts_text = format_catalysts_for_prompt(cats, symbols=state.halal_pairs)
+            state.catalysts_text = format_catalysts_for_prompt(
+                cats, symbols=state.halal_pairs, unread=_unread(self._feed)
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.debug("Catalyst feed unavailable: %r", exc)
-            state.catalysts_text = ""
+            logger.warning("Catalyst feed unavailable: %r", exc)
+            state.catalysts_text = "Could not be read at this look, so not known."
         return state
 
 
@@ -220,8 +230,10 @@ class FetchStockNewsStage:
             from halal_trader.sentiment.feed import format_news_for_prompt
 
             events = await self._news_collector.fetch_for_symbols(list(state.halal_pairs))
-            state.news_text = format_news_for_prompt(events, symbol_filter=state.halal_pairs)
+            state.news_text = format_news_for_prompt(
+                events, symbol_filter=state.halal_pairs, unread=_unread(self._news_collector)
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.debug("Stock news fetch failed: %r", exc)
-            state.news_text = ""
+            logger.warning("Stock news fetch failed: %r", exc)
+            state.news_text = "Could not be read at this look, so not known."
         return state

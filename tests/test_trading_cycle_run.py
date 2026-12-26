@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from halal_trader.db.models import Trade
+from halal_trader.db.models import StrategyAdjustment, Trade
 from halal_trader.domain.models import (
     Account,
     Position,
@@ -19,6 +19,7 @@ from halal_trader.domain.models import (
     TradeDecision,
     TradingPlan,
 )
+from halal_trader.market_hours import MARKET_TZ
 from halal_trader.trading.cycle import TradingCycleService
 
 
@@ -63,6 +64,7 @@ class _Executor:
     # The cycle reads the executor's gate windows to know which symbols it would refuse.
     _recent_close_cooldown_minutes = 30
     _stop_loss_reentry_cooldown_minutes = 120
+    buy_lockout_minutes = 30
 
     def __init__(self) -> None:
         self.plans: list[tuple[TradingPlan, list[Position]]] = []
@@ -77,6 +79,15 @@ def _buy(symbol: str) -> TradingPlan:
         action=TradeAction.BUY, symbol=symbol, quantity=1, confidence=0.7, reasoning="test"
     )
     return TradingPlan(decisions=[decision], market_outlook="test")
+
+
+@pytest.fixture(autouse=True)
+def _mid_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    _at(monkeypatch, datetime(2026, 12, 23, 10, 45, tzinfo=MARKET_TZ))
+
+
+def _at(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
+    monkeypatch.setattr("halal_trader.trading.cycle.now_eastern", lambda: now)
 
 
 def _service(
@@ -113,7 +124,8 @@ async def test_a_cycle_shows_the_strategy_the_screen_and_executes_its_plan() -> 
 
     [call] = strategy.calls
     assert call["halal_symbols"] == ["AAPL", "MSFT"]
-    assert set(call["snapshots"]) == set(call["bars"]) == {"AAPL", "MSFT"}
+    assert set(call["bars"]) == {"AAPL", "MSFT"}
+    assert set(call["snapshots"]) == {"AAPL", "MSFT", "SPY"}  # the market, to compare with
     assert call["positions"] == held
     assert call["today_pnl"] == 12.5
     assert executor.plans == [(plan, held)]
@@ -257,3 +269,68 @@ async def test_the_strategy_sees_how_long_each_holding_has_been_open(engine: Asy
     assert set(minutes) == {"AAPL", "NVDA"}
     assert 9 < minutes["AAPL"] < 12
     assert 199 < minutes["NVDA"] < 202
+
+
+@pytest.mark.parametrize(
+    ("now", "held", "asked"),
+    [
+        (datetime(2026, 12, 23, 15, 15, tzinfo=MARKET_TZ), False, True),
+        (datetime(2026, 12, 23, 15, 30, tzinfo=MARKET_TZ), False, False),
+        (datetime(2026, 12, 23, 15, 30, tzinfo=MARKET_TZ), True, True),  # it may still sell
+        (datetime(2026, 12, 24, 12, 15, tzinfo=MARKET_TZ), False, True),  # a half day
+        (datetime(2026, 12, 24, 12, 30, tzinfo=MARKET_TZ), False, False),
+    ],
+)
+async def test_a_look_that_could_do_nothing_is_not_paid_for(
+    monkeypatch: pytest.MonkeyPatch, now: datetime, held: bool, asked: bool
+) -> None:
+    _at(monkeypatch, now)
+    positions = [Position(symbol="AAPL", qty=1, avg_entry_price=1, current_price=1)] if held else []
+    svc, _, strategy, _ = _service(symbols=["AAPL"], positions=positions)
+
+    await svc._run_cycle_impl()
+
+    assert bool(strategy.calls) is asked
+
+
+async def test_only_this_accounts_recent_observations_are_shown(
+    monkeypatch: pytest.MonkeyPatch, engine: AsyncEngine
+) -> None:
+    """The live account was shown seven-week-old criticism of the paper one."""
+    now = datetime(2026, 12, 23, 10, 45, tzinfo=MARKET_TZ)
+    monkeypatch.setattr("halal_trader.trading.cycle.configured_day_trader", lambda: "live")
+
+    def row(kind: str, text: str, days_ago: int) -> StrategyAdjustment:
+        return StrategyAdjustment(
+            parameter=kind, new_value=0.0, reasoning=text, timestamp=now - timedelta(days=days_ago)
+        )
+
+    async with AsyncSession(engine) as session:
+        session.add_all(
+            [
+                row("self_review_observation", "an older row, of nobody in particular", 1),
+                row("self_review_observation.paper", "of the paper account", 1),
+                row("self_review_observation.live", "of this account, long ago", 40),
+                row("self_review_observation.live", "of this account, yesterday", 1),
+            ]
+        )
+        await session.commit()
+    svc, _, strategy, _ = _service(symbols=["AAPL"], engine=engine)
+
+    await svc._run_cycle_impl()
+
+    shown = strategy.calls[0]["learnings_text"]
+    assert "22 Dec: of this account, yesterday" in shown
+    assert shown.count("•") == 1
+
+
+async def test_a_tape_that_fails_is_shown_as_not_read_and_the_cycle_goes_on() -> None:
+    svc, _, strategy, _ = _service(symbols=["AAPL"])
+    reader = AsyncMock()
+    reader.read.side_effect = RuntimeError("down")
+    svc._tape_reader = reader
+
+    await svc._run_cycle_impl()
+
+    [call] = strategy.calls
+    assert call["tape"].unread and call["tape"].through is None

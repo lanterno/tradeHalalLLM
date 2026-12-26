@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from halal_trader.signals.indicators import compute_all
@@ -23,6 +24,9 @@ class TimeframeAnalyzer:
     # Per-timeframe (interval, cache_ttl_seconds) pairs. Subclasses
     # set a broker-appropriate list.
     _timeframes: list[tuple[str, int]] = []
+    # The span each timeframe's bars cover: its VWAP is the average over all of
+    # it, not the day's.
+    _spans: dict[str, str] = {}
 
     def __init__(self, broker: Any) -> None:
         self._broker = broker
@@ -145,7 +149,10 @@ class TimeframeAnalyzer:
                 )
 
             if "vwap" in ind:
-                levels.append({"level": ind["vwap"], "type": "pivot", "source": f"VWAP ({tf})"})
+                span = self._spans.get(tf, tf)
+                levels.append(
+                    {"level": ind["vwap"], "type": "pivot", "source": f"average price of {span}"}
+                )
 
             if "ema_50" in ind:
                 levels.append(
@@ -171,17 +178,21 @@ class TimeframeAnalyzer:
 
         macd_hist = indicators.get("macd_histogram")
         if macd_hist is not None:
-            parts.append("MACD=" + ("bullish" if macd_hist > 0 else "bearish"))
+            parts.append("MACD " + ("above" if macd_hist > 0 else "below") + " its signal")
 
         ema9 = indicators.get("ema_9")
         ema21 = indicators.get("ema_21")
         if ema9 is not None and ema21 is not None:
-            parts.append("EMA=" + ("bull cross" if ema9 > ema21 else "bear cross"))
+            parts.append("EMA9 " + ("above" if ema9 > ema21 else "below") + " EMA21")
 
         return ", ".join(parts) if parts else "N/A"
 
 
-async def build_timeframe_text(analyzer: TimeframeAnalyzer | None, symbols: list[str]) -> str:
+async def build_timeframe_text(
+    analyzer: TimeframeAnalyzer | None,
+    symbols: list[str],
+    prices: Mapping[str, float | None] | None = None,
+) -> str:
     """Run the analyzer and render its block for the prompt.
 
     Called by the stock cycle's ``BuildTimeframeStage``. Returns
@@ -194,14 +205,29 @@ async def build_timeframe_text(analyzer: TimeframeAnalyzer | None, symbols: list
     try:
         tf_results = await analyzer.analyze(symbols)
         if tf_results:
-            return format_timeframes_for_prompt(tf_results)
+            return format_timeframes_for_prompt(tf_results, prices)
     except Exception as exc:  # noqa: BLE001
         logger.debug("Multi-timeframe analysis unavailable: %r", exc)
     return ""
 
 
-def format_timeframes_for_prompt(tf_results: dict[str, dict[str, Any]]) -> str:
-    """Format multi-timeframe analysis into a text block for the LLM prompt."""
+def nearest_levels(
+    levels: list[dict[str, Any]], price: float, *, each_side: int = 2
+) -> list[dict[str, Any]]:
+    """The levels closest to ``price``, up to ``each_side`` below and above, low to high."""
+    below = sorted((lv for lv in levels if lv["level"] <= price), key=lambda lv: lv["level"])
+    above = sorted((lv for lv in levels if lv["level"] > price), key=lambda lv: lv["level"])
+    return below[-each_side:] + above[:each_side]
+
+
+def format_timeframes_for_prompt(
+    tf_results: dict[str, dict[str, Any]], prices: Mapping[str, float | None] | None = None
+) -> str:
+    """Format multi-timeframe analysis into a text block for the LLM prompt.
+
+    ``prices`` are the last trades the levels are measured from; without one a
+    name's levels are left out, since which of them matter is not known.
+    """
     if not tf_results:
         return "No multi-timeframe data available."
 
@@ -209,16 +235,20 @@ def format_timeframes_for_prompt(tf_results: dict[str, dict[str, Any]]) -> str:
     for symbol, data in sorted(tf_results.items()):
         alignment = data.get("alignment_score", 0)
         direction = "BULLISH" if alignment > 0.3 else ("BEARISH" if alignment < -0.3 else "MIXED")
-        lines.append(f"  {symbol}: Trend Alignment={alignment:+.2f} ({direction})")
+        lines.append(f"  {symbol}: {direction} ({alignment:+.2f})")
 
         per_tf = data.get("per_tf", {})
         for tf, summary in per_tf.items():
             lines.append(f"    {tf}: {summary}")
 
-        sr = data.get("support_resistance", [])
-        if sr:
-            nearest = sr[:3] + sr[-3:] if len(sr) > 6 else sr
-            sr_text = ", ".join(f"${lv['level']:,.2f} ({lv['source']})" for lv in nearest[:4])
-            lines.append(f"    Key levels: {sr_text}")
+        price = (prices or {}).get(symbol)
+        if price and (near := nearest_levels(data.get("support_resistance", []), price)):
+            lines.append(
+                "    Nearest levels: "
+                + ", ".join(
+                    f"${lv['level']:,.2f} ({lv['level'] / price - 1:+.1%}, {lv['source']})"
+                    for lv in near
+                )
+            )
 
     return "\n".join(lines)

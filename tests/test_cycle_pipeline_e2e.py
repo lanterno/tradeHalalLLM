@@ -107,7 +107,6 @@ async def test_pipeline_runs_with_no_deps_wired():
     for stage in stages:
         await stage.run(state)
     # Every text field is still the empty default.
-    assert state.regime_text == ""
     assert state.timeframe_text == ""
     assert state.performance_text == ""
     assert state.active_adjustments == ""

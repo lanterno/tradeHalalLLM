@@ -97,6 +97,20 @@ def test_snapshot_rows_parse_alpaca_shapes() -> None:
     assert snapshots.quote_row("SPUS", after_hours, in_session=True)["price"] == 61.2
 
 
+def test_before_the_open_the_move_shown_is_the_last_sessions() -> None:
+    """A first pre-market trade turned it to 0.00%: the close against itself."""
+    snap = {
+        "latestTrade": {"p": 142.3, "t": "2026-12-28T13:05:00Z"},  # Monday 08:05 in New York
+        "dailyBar": {"c": 141.85, "t": "2026-12-24T05:00:00Z"},
+        "prevDailyBar": {"c": 140.74, "t": "2026-12-23T05:00:00Z"},
+    }
+    before = {"symbol": "NVDA", "price": 141.85, "prev_close": 140.74}
+    assert snapshots.quote_row("NVDA", snap, in_session=False) == before
+    # Seconds after the open the same snapshot is a new session's, from Thursday's close.
+    opened = {"symbol": "NVDA", "price": 142.3, "prev_close": 141.85}
+    assert snapshots.quote_row("NVDA", snap, in_session=True) == opened
+
+
 class FakeBroker:
     async def account_payload(self) -> dict:
         return {"equity": "105500", "cash": "1050", "last_equity": "105000"}

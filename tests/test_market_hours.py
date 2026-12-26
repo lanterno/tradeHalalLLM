@@ -7,7 +7,9 @@ holidays or skips half-days entirely.
 
 from __future__ import annotations
 
-from datetime import UTC, date, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+
+import pytest
 
 from halal_trader.market_hours import (
     EARLY_CLOSE,
@@ -164,3 +166,18 @@ def test_one_off_closures_and_historic_half_days() -> None:
     assert effective_close_time(date(2018, 12, 24)) == EARLY_CLOSE
     assert effective_close_time(date(2020, 11, 27)) == EARLY_CLOSE
     assert effective_close_time(date(2021, 12, 23)) == MARKET_CLOSE  # Christmas observed Fri 24
+
+
+@pytest.mark.parametrize(
+    ("now", "closed"),
+    [
+        (datetime(2026, 12, 23, 10, 0), datetime(2026, 12, 22, 16, 0)),
+        (datetime(2026, 12, 23, 16, 0), datetime(2026, 12, 23, 16, 0)),
+        (datetime(2026, 12, 24, 14, 0), datetime(2026, 12, 24, 13, 0)),  # a half day
+        (datetime(2026, 12, 28, 9, 30), datetime(2026, 12, 24, 13, 0)),  # over Christmas
+    ],
+)
+def test_the_last_close(now: datetime, closed: datetime) -> None:
+    from halal_trader.market_hours import last_close
+
+    assert last_close(now.replace(tzinfo=MARKET_TZ)) == closed.replace(tzinfo=MARKET_TZ)

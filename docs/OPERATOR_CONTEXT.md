@@ -63,6 +63,22 @@ churn kills this bot.
   the free live feed is one small exchange (IEX), 2 to 6% of the shares traded, and
   its gaps read as a thin market with wide spreads. The daily bars are the whole
   market's. Bring them back only from a feed that covers the market.
+- **What the day-trader is told was repaired** (end of December 2026; the exact day is
+  the first `llm_decisions` row whose `prompt_version` differs from
+  the one before). No rule for buying or selling changed. Until then every 09:30 look
+  measured the day's move from the close of two sessions ago; the rule against chasing
+  was applied to the move since yesterday's close, though it was tested on the move
+  since the open with more volume than usual; one economic release, undated, filled the
+  block meant for company filings, and none filed after a close could appear; it was not
+  told the time; it was told of a trailing stop that does not exist and that a target
+  is no ceiling, when the code sells everything there; and the live account read the
+  paper account's old reviews. **Looks before and after are not one record.** It is now
+  shown the whole market's tape, 16 minutes late and marked so (`trading/tape.py`),
+  which gives back today's volume, as a ratio to the usual.
+- **Left as they were, for the operator:** whether to switch the trailing stop on at
+  the numbers below and stop selling at the target; whether Alphabet's two share
+  classes should share one position cap (each has its own 20% today); and ranking the
+  20 largest names by today's market value instead of the screen's 36-month average.
 - **Exits must be patient**: default trailing stops WIDE (≈2–3% activation,
   1.5–2% trail). Don't tighten on small profits — that exits winners early.
 - **Momentum positions are LLM-untouchable.** A position entered on a reactor

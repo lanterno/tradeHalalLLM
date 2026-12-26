@@ -80,7 +80,6 @@ class CycleState:
 
     # ── Prompt-context blocks (each owned by one stage) ────────
     risk_text: str = ""
-    regime_text: str = ""  # no stage writes it now; the strategy prompt keeps the slot
     timeframe_text: str = ""
     news_text: str = ""
     catalysts_text: str = ""

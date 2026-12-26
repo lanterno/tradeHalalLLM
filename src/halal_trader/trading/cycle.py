@@ -1,14 +1,26 @@
 """Intraday trading cycle — gathers market data, analyzes, and executes."""
 
+import asyncio
 import logging
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from halal_trader.core.cycle import BaseCycleService
 from halal_trader.domain.ports import Broker, ComplianceScreener
-from halal_trader.market_hours import is_market_open_local, now_eastern
+from halal_trader.market_hours import (
+    MARKET_TZ,
+    effective_close_time,
+    is_market_open_local,
+    now_eastern,
+    trading_days_back,
+)
+from halal_trader.portfolio.core_account import configured_day_trader
+from halal_trader.research.intraday_entry import BENCHMARK
 from halal_trader.trading.executor import TradeExecutor
 from halal_trader.trading.portfolio import PortfolioTracker
+from halal_trader.trading.self_improve import OBSERVATION_DAYS, observation_kind
 from halal_trader.trading.strategy import TradingStrategy
+from halal_trader.trading.tape import Tape, TapeReader, from_daily
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -29,6 +41,13 @@ _MAX_SYMBOLS_PER_CYCLE = 20
 # indicators ran on near-empty input. 60 calendar days ≈ 42 trading days,
 # comfortably clearing the 30-bar floor in a single Alpaca call per symbol.
 _BARS_LOOKBACK_DAYS = 60
+
+_TAPE_TIMEOUT_S = 60
+
+
+def _day_of(at: datetime) -> date:
+    """The New York date of a database time (UTC, with or without its zone)."""
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(MARKET_TZ).date()
 
 
 class TradingCycleService(BaseCycleService):
@@ -54,6 +73,7 @@ class TradingCycleService(BaseCycleService):
         analytics: Any = None,
         self_review: Any = None,
         news_collector: Any = None,
+        tape_reader: TapeReader | None = None,
     ) -> None:
         super().__init__(alerts=alerts, engine=engine)
         self._live_mode_checker = live_mode_checker
@@ -92,6 +112,9 @@ class TradingCycleService(BaseCycleService):
         # ``FetchStockNewsStage`` is a no-op and ``state.news_text``
         # stays empty.
         self._news_collector = news_collector
+        # The whole market's tape, 16 minutes late (trading/tape.py). Without a
+        # reader the prompt says today's open, range and volume are not known.
+        self._tape_reader = tape_reader
 
     async def _pre_cycle_checks(self) -> bool:
         now = now_eastern()
@@ -123,14 +146,22 @@ class TradingCycleService(BaseCycleService):
         return False
 
     async def _post_cycle(self) -> None:
-        """Run a reconciliation pass after each cycle (cheap; cycle is 15-min)."""
-        if self._engine is None:
-            return
+        """After the orders: reconcile (cheap), then read what the next look needs."""
+        if self._engine is not None:
+            await self._reconcile(self._engine)
+        if self._tape_reader is not None:
+            try:
+                async with asyncio.timeout(_TAPE_TIMEOUT_S):
+                    await self._tape_reader.prepare()
+            except Exception as exc:  # noqa: BLE001 — the next look reads it itself
+                logger.warning("The usual volume was not read ahead: %r", exc)
+
+    async def _reconcile(self, engine: AsyncEngine) -> None:
         try:
             from halal_trader.core.reconcile import reconcile_stocks
 
             await reconcile_stocks(
-                engine=self._engine,
+                engine=engine,
                 broker=self._broker,
                 alerts=self._alerts,
             )
@@ -161,7 +192,6 @@ class TradingCycleService(BaseCycleService):
             return None
         from halal_trader.config import get_settings
         from halal_trader.core import drawdown, events
-        from halal_trader.portfolio.core_account import configured_day_trader
 
         state, tripped_now = await drawdown.check(
             self._engine,
@@ -201,6 +231,12 @@ class TradingCycleService(BaseCycleService):
 
         positions = await self._broker.get_all_positions()
 
+        if not positions and self._buys_locked(now_eastern()):
+            # Every buy would be refused and there is nothing to sell: no answer
+            # could do anything, so it is not paid for.
+            logger.info("Nothing held and new buys are refused until the close: no LLM call")
+            return
+
         halal_symbols = await self._screener.get_halal_symbols()
         if not halal_symbols:
             logger.warning("No halal symbols available, skipping cycle")
@@ -208,6 +244,13 @@ class TradingCycleService(BaseCycleService):
 
         snapshots, bars = await self._fetch_market_data(halal_symbols)
         today_pnl = await self._portfolio.get_current_pnl()
+
+        now = now_eastern()
+        tape = await self._read_tape(halal_symbols[:_MAX_SYMBOLS_PER_CYCLE], bars, now)
+        try:
+            snapshots[BENCHMARK] = await self._broker.get_stock_snapshot(BENCHMARK)
+        except Exception as e:  # noqa: BLE001 — shown as not known
+            logger.warning("Failed to get snapshot for %s: %r", BENCHMARK, e)
 
         # ── Drive a single CycleState through the stage list ──
         from halal_trader.core.cycle_pipeline import CycleState, run_stages
@@ -267,7 +310,7 @@ class TradingCycleService(BaseCycleService):
         # 2026-07-02: ADBE/INTU proposed and auto-rejected on consecutive
         # cycles). Empty / failing fetch degrades to the default
         # "no recent closes" string — never aborts the cycle.
-        recent_closed_text = "No closed trades in the last 60 min."
+        recent_closed_text = "No closed trades in the last two hours."
         slippage_text = "No slippage data yet."
         learnings_text = "No prior observations yet."
         # Per-symbol "minutes since open" so the LLM can pick SELL
@@ -277,8 +320,6 @@ class TradingCycleService(BaseCycleService):
         # cycles 11:15, 11:30, 11:45, 12:30 — all wasted cycles).
         holding_minutes_by_symbol: dict[str, float] = {}
         try:
-            from datetime import UTC, datetime
-
             from halal_trader.db.repos import RepoBundle
             from halal_trader.trading.strategy import (
                 _format_learnings,
@@ -362,15 +403,17 @@ class TradingCycleService(BaseCycleService):
                 for sym, ts in youngest_ts_by_sym.items():
                     holding_minutes_by_symbol[sym] = (now_utc - ts).total_seconds() / 60.0
 
-                # Self-review observations land in strategy_adjustments
-                # with parameter="self_review_observation" — read the
-                # most recent N here.
+                # This account's own self-review observations of the last
+                # trading days (trading/self_improve.py:observation_kind).
                 try:
+                    kind = observation_kind(configured_day_trader())
+                    since = trading_days_back(now.date(), OBSERVATION_DAYS)[0]
                     adjustments = await repos.strategy_adjustments.get_recent_adjustments(limit=30)
                     obs = [
-                        (row.get("reasoning") or "")
+                        (day, row.get("reasoning") or "")
                         for row in adjustments
-                        if row.get("parameter") == "self_review_observation"
+                        if row.get("parameter") == kind
+                        and (day := _day_of(row["timestamp"])) >= since
                     ]
                     learnings_text = _format_learnings(obs)
                 except Exception as exc:  # noqa: BLE001
@@ -385,8 +428,10 @@ class TradingCycleService(BaseCycleService):
             snapshots=snapshots,
             bars=bars,
             today_pnl=today_pnl,
+            tape=tape,
+            now=now_eastern(),
+            lockout_minutes=self._executor.buy_lockout_minutes,
             risk_text=state.risk_text,
-            regime_text=state.regime_text,
             timeframe_text=state.timeframe_text,
             catalysts_text=state.catalysts_text,
             performance_text=state.performance_text,
@@ -414,6 +459,23 @@ class TradingCycleService(BaseCycleService):
             logger.info("No trades to execute this cycle")
 
     # ── Private helpers ──────────────────────────────────────────
+
+    def _buys_locked(self, now: datetime) -> bool:
+        """Is it so late that the executor refuses every buy? (Its own rule:
+        ``TradeExecutor._check_market_close_lockout``.)"""
+        minutes = self._executor.buy_lockout_minutes
+        close = datetime.combine(now.date(), effective_close_time(now.date()), MARKET_TZ)
+        return minutes > 0 and now >= close - timedelta(minutes=minutes)
+
+    async def _read_tape(self, symbols: list[str], bars: dict[str, Any], now: datetime) -> Tape:
+        """The tape, or one that says it could not be read. Never fails the cycle."""
+        if self._tape_reader is not None:
+            try:
+                async with asyncio.timeout(_TAPE_TIMEOUT_S):
+                    return await self._tape_reader.read(symbols, now=now, daily=bars)
+            except Exception as exc:  # noqa: BLE001 — the prompt says it is not known
+                logger.warning("Tape not read: %r", exc)
+        return from_daily(bars, today=now.date(), unread=True)
 
     async def _handle_execution_results(self, results: list[dict[str, Any]]) -> None:
         """Process executor results: notify on fills, record failures.

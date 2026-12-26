@@ -32,12 +32,20 @@ async def test_observations_are_stored_for_the_next_sessions():
     result = await review.review()
     assert result.observations == ["buys at the open lost", " "]
     adjustments.record_strategy_adjustment.assert_awaited_once_with(
-        parameter="self_review_observation",
+        parameter="self_review_observation.paper",
         old_value=None,
         new_value=0.0,
         reasoning="buys at the open lost",
     )
     trades.get_completed_stock_round_trips.assert_awaited_once_with(limit=100, lookback_days=1)
+
+
+async def test_each_account_keeps_its_own_observations():
+    """The live account read criticism of the paper one for weeks (until 2026-12)."""
+    from halal_trader.trading.self_improve import observation_kind
+
+    assert observation_kind("live") != observation_kind("paper")
+    assert "self_review_observation" not in (observation_kind("live"), observation_kind("paper"))
 
 
 async def test_a_limit_the_model_suggests_goes_nowhere():

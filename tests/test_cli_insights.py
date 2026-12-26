@@ -44,4 +44,4 @@ def test_catalysts_says_when_there_are_none(monkeypatch: pytest.MonkeyPatch) -> 
 
     result = CliRunner().invoke(cli, ["insights", "catalysts", "MSFT"])
     assert result.exit_code == 0, result.output
-    assert "no catalysts in window" in result.output
+    assert "none since the close of" in result.output

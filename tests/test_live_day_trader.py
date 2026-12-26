@@ -169,7 +169,7 @@ async def test_the_prompt_asks_for_what_the_account_can_buy(fractional: bool) ->
     assert ("FRACTIONS of a share" in system) is fractional
     # The bot is asked for what the executor accepts (they once disagreed).
     assert (f"at least ${MIN_FRACTIONAL_BUY_USD:.2f}" in system) is fractional
-    assert ('"quantity": <integer>' in system) is not fractional
+    assert ("in shares (whole shares only)" in system) is not fractional
 
 
 # ── an account that cannot borrow ──────────────────────────────
