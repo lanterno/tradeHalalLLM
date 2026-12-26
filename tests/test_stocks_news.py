@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
 from halal_trader.core.cycle_pipeline import CycleState
 from halal_trader.core.cycle_stages import FetchStockNewsStage
+from halal_trader.market_hours import MARKET_TZ
 from halal_trader.sentiment.events import NewsEvent
 from halal_trader.sentiment.stocks_news import (
     StockNewsCollector,
@@ -208,7 +211,7 @@ async def test_fetch_stock_news_stage_renders_events():
                 title="AAPL Q4 beat",
                 source="Reuters",
                 url="u",
-                published_at="2024-06-01T00:00:00+00:00",
+                published_at=datetime.now(UTC).isoformat(),
                 sentiment="positive",
                 symbols=["AAPL"],
                 importance="hot",
@@ -218,8 +221,7 @@ async def test_fetch_stock_news_stage_renders_events():
     stage = FetchStockNewsStage(news_collector=collector)
     state = CycleState(halal_pairs=["AAPL"])
     out = await stage.run(state)
-    assert "AAPL Q4 beat" in out.news_text
-    assert "Reuters" in out.news_text
+    assert "[AAPL] AAPL Q4 beat (Reuters, " in out.news_text
 
 
 @pytest.mark.asyncio
@@ -231,7 +233,7 @@ async def test_fetch_stock_news_stage_swallows_collector_failure():
     stage = FetchStockNewsStage(news_collector=collector)
     state = CycleState(halal_pairs=["AAPL"])
     out = await stage.run(state)
-    assert out.news_text == ""
+    assert "not known" in out.news_text  # and never "no news"
 
 
 def test_the_prompt_gets_the_newest_headlines_tagged_with_their_ticker() -> None:
@@ -258,9 +260,64 @@ def test_the_prompt_gets_the_newest_headlines_tagged_with_their_ticker() -> None
     )
     events.sort(key=lambda e: e.published_at, reverse=True)  # what the collector does
 
-    block = format_news_for_prompt(events, limit=4)
+    now = datetime(2026, 10, 1, 12, 30, tzinfo=MARKET_TZ)
+    block = format_news_for_prompt(events, limit=4, now=now)
 
     assert "news 0h ago" in block and "news 1h ago" in block
     assert "news 4h ago" not in block  # the stalest are the ones dropped
     assert "[AAPL]" in block and "[MSFT]" in block
-    assert format_news_for_prompt(events, limit=10, symbol_filter=["AAPL"]).count("[MSFT]") == 0
+    assert "[MSFT]" not in format_news_for_prompt(events, limit=10, symbol_filter=["AAPL"], now=now)
+
+
+def test_the_newest_articles_are_taken_whatever_order_finnhub_sends() -> None:
+    from halal_trader.sentiment.stocks_news import _parse_finnhub_payload
+
+    raw = [{"headline": f"n{i}", "url": "u", "datetime": 1790870400 + i * 60} for i in range(9)]
+    kept = _parse_finnhub_payload("AAPL", raw, limit=2)
+    assert [e.title for e in kept] == ["n8", "n7"]
+
+
+async def test_finnhub_reaches_back_to_the_last_close_and_names_what_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from halal_trader.sentiment import finnhub, stocks_news
+
+    asked: dict[str, int] = {}
+
+    async def company_news(client, key, symbol, *, days=1, today=None):
+        asked[symbol] = days
+        if symbol == "AMD":
+            raise httpx.ConnectError("down")
+        return []
+
+    monkeypatch.setattr(finnhub, "company_news", company_news)
+    # The close four days before today, as after a long weekend.
+    back = datetime.now(UTC) - timedelta(days=4)
+    monkeypatch.setattr(stocks_news, "last_close", lambda now: back)
+    collector = stocks_news.FinnhubNewsCollector(api_key="k")
+    assert await collector.fetch_for_symbols(["AAPL", "AMD"]) == []
+    assert asked == {"AAPL": 4, "AMD": 4}
+    assert collector.unread == ["AMD"]
+    await collector.close()
+
+
+async def test_finnhub_is_asked_again_after_a_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Five failures used to silence the news until the bot restarted, as "no news"."""
+    from halal_trader.sentiment import finnhub, stocks_news
+
+    calls = 0
+
+    async def company_news(*_: object, **__: object) -> list[dict]:
+        nonlocal calls
+        calls += 1
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(finnhub, "company_news", company_news)
+    collector = stocks_news.FinnhubNewsCollector(api_key="k")
+    names = [f"S{i}" for i in range(8)]
+    await collector.fetch_for_symbols(names)
+    assert calls == 5 and collector.unread == names
+    collector._silent_until -= stocks_news._BREAKER_REST_S + 1
+    await collector.fetch_for_symbols(["S0"])
+    assert calls == 6
+    await collector.close()
