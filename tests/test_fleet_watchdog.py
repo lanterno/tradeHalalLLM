@@ -14,7 +14,6 @@ from halal_trader.core.heartbeat import (
     CORE_TRADE,
     MARKET_SNAPSHOT,
     RESEARCH,
-    SHADOW_PROCESS,
     STOCK_CYCLE,
     STOCK_EOD,
     STOCK_LEDGER,
@@ -38,10 +37,7 @@ def et(y: int, mo: int, d: int, h: int, mi: int = 0) -> datetime:
 
 
 def _fresh_processes(now: datetime) -> dict[str, Beat]:
-    return {
-        c: Beat(c, now - timedelta(seconds=30), None)
-        for c in (STOCK_PROCESS, SHADOW_PROCESS, STOCK_MONITOR)
-    }
+    return {c: Beat(c, now - timedelta(seconds=30), None) for c in (STOCK_PROCESS, STOCK_MONITOR)}
 
 
 # ── assess ────────────────────────────────────────────────────────────
@@ -156,7 +152,7 @@ class FakeSender:
 
 
 async def _beat_all(engine: AsyncEngine, now: datetime, *, skip: str = "") -> None:
-    for c in (STOCK_PROCESS, SHADOW_PROCESS, STOCK_MONITOR, MARKET_SNAPSHOT, STOCK_CYCLE):
+    for c in (STOCK_PROCESS, STOCK_MONITOR, MARKET_SNAPSHOT, STOCK_CYCLE):
         if c != skip:
             await beat(engine, c, now=now)
 
@@ -165,19 +161,19 @@ async def test_watchdog_alerts_after_two_failing_passes_then_recovers(engine: As
     sender = FakeSender()
     t0 = et(2026, 10, 6, 11).astimezone(UTC)
     await _beat_all(engine, t0)
-    await beat(engine, SHADOW_PROCESS, now=t0 - timedelta(minutes=10))  # the shadow died
+    await beat(engine, STOCK_MONITOR, now=t0 - timedelta(minutes=10))  # the monitor died
 
     first = await watchdog.check_once(engine, sender, now=t0)
     assert first["alerted"] == []  # one failing pass could be a deploy
 
     t1 = t0 + timedelta(minutes=5)
-    await _beat_all(engine, t1, skip=SHADOW_PROCESS)
+    await _beat_all(engine, t1, skip=STOCK_MONITOR)
     second = await watchdog.check_once(engine, sender, now=t1)
-    assert second["alerted"] == [SHADOW_PROCESS]
-    assert "shadow engine" in sender.messages[-1]
+    assert second["alerted"] == [STOCK_MONITOR]
+    assert "take-profit monitor" in sender.messages[-1]
 
     t2 = t1 + timedelta(minutes=5)
-    await _beat_all(engine, t2, skip=SHADOW_PROCESS)
+    await _beat_all(engine, t2, skip=STOCK_MONITOR)
     third = await watchdog.check_once(engine, sender, now=t2)
     assert third["alerted"] == []  # already alerted: not repeated
     assert len(sender.messages) == 1
@@ -185,8 +181,18 @@ async def test_watchdog_alerts_after_two_failing_passes_then_recovers(engine: As
     t3 = t2 + timedelta(minutes=5)
     await _beat_all(engine, t3)
     fourth = await watchdog.check_once(engine, sender, now=t3)
-    assert fourth["recovered"] == [SHADOW_PROCESS]
+    assert fourth["recovered"] == [STOCK_MONITOR]
     assert "is back" in sender.messages[-1]
+
+
+async def test_a_component_no_longer_watched_is_not_said_to_be_back(engine: AsyncEngine) -> None:
+    now = et(2026, 10, 6, 11).astimezone(UTC)
+    await _beat_all(engine, now)
+    await beat(engine, watchdog.WATCHDOG, {"alerting": ["shadow.process"]}, now=now)
+    sender = FakeSender()
+
+    assert (await watchdog.check_once(engine, sender, now=now))["recovered"] == []
+    assert sender.messages == []
 
 
 async def test_watchdog_state_survives_a_web_restart(engine: AsyncEngine) -> None:

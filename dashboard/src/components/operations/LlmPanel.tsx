@@ -8,7 +8,7 @@ import { usd } from "./format";
 
 const CONSUMERS: Record<string, { label: string; what: string; color: string }> = {
   stock: { label: "Stock bot", what: "strategy, news classifier, stock of the day", color: "#60a5fa" },
-  shadow: { label: "Shadow engine", what: "belief theses for the Belief Board", color: "#fb923c" },
+  shadow: { label: "Shadow engine", what: "retired; past spending only", color: "#fb923c" },
   research: { label: "Research", what: "evening run: headline scoring", color: "#c084fc" },
 };
 const consumer = (c: string) => CONSUMERS[c] ?? { label: c, what: "", color: "#6b7280" };

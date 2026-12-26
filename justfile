@@ -161,7 +161,7 @@ db-restore file="halabot-db.dump":
 test-db-reset:
     docker exec halal-trader-pg psql -U trader -d postgres -c 'DROP DATABASE IF EXISTS halal_trader_test'
 
-# ── The fleet (postgres + migrate + stocks + shadow + agent + web, in docker) ──
+# ── The fleet (postgres + migrate + stocks + agent + web, in docker) ──
 # What the server runs (docs/DEPLOY.md). All go through {{compose}}.
 
 # Build the bot image (multi-stage: deps + venv → slim runtime), then drop
@@ -171,7 +171,7 @@ build:
     {{compose}} build
     docker builder prune -f --filter until=72h
 
-# Start the fleet (postgres + migrate + stocks + shadow + agent + web) in the background
+# Start the fleet (postgres + migrate + stocks + agent + web) in the background
 up:
     {{compose}} up -d
 
@@ -209,7 +209,7 @@ docker-status:
 # Exit 0 only if every long-running container is running AND the API answers
 health:
     #!/usr/bin/env sh
-    for c in halal-trader-pg trader-stocks trader-shadow trader-agent trader-web; do
+    for c in halal-trader-pg trader-stocks trader-agent trader-web; do
         [ "$(docker inspect -f '{{{{.State.Status}}' "$c" 2>/dev/null)" = running ] \
             || { echo "$c not running"; exit 1; }
     done
@@ -225,14 +225,14 @@ logs-snapshot:
 # pg_dump the database into <dest>/halal_trader.dump (restore: just db-restore <file>).
 # Rows that can be rebuilt from free sources are left out (their schema is kept):
 #   daily_bars, market_assets, monthly_bars, minute_bars -> `halal-trader data backfill`,
-#     `data pit-universe`, `events intraday`
+#     `data pit-universe`; minute_bars only with the code at the tag archive/shadow-engine
 #   events, event_facts, event_labels                    -> `events backfill all`,
 #     `events extract`, the evening run's labelling
 #   eps_facts, annual_fundamentals, etf_holdings         -> `events backfill eps`,
 #     `data fundamentals`, `compliance etf-history`
 #   news_stories                                         -> `events stories build`
-#   hb_playbook_run, hb_playbook_story, hb_playbook_trade -> simulations (mode sim)
-#     are recomputed from code and data
+#   hb_playbook_run, hb_playbook_story, hb_playbook_trade -> the simulations (mode sim)
+#     of the retired shadow engine: only from the code at the tag archive/shadow-engine
 # event_scores goes with events (it references them). What cannot be rebuilt --
 # the live reactor's headlines with the time it saw them, and every score
 # (the post-cutoff LLM evidence) -- is exported to live_events.jsonl.gz, keyed by
@@ -264,8 +264,8 @@ backup dest:
              FROM events e LEFT JOIN event_scores s ON s.event_id = e.id
              WHERE e.payload->>'backfill' IS NULL OR s.id IS NOT NULL
              GROUP BY e.id) t" | gzip > "{{dest}}/live_events.jsonl.gz"
-    # The shadow engine creates the playbook tables itself: a database it has
-    # not run against yet has none, and the export is then empty. jsonb_agg,
+    # The retired shadow engine created the playbook tables itself: a database it
+    # never ran against has none, and the export is then empty. jsonb_agg,
     # not json_agg: json_agg puts a line break between the rows it collects.
     runs="SELECT row_to_json(t) FROM (
             SELECT r.*,

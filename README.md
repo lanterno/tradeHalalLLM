@@ -22,8 +22,6 @@ plus the research platform used to decide which strategies deserve capital.
 - **Researches**: ten years of daily market data, an in-house AAOIFI-style
   screen from SEC filings validated against halal ETFs' holdings, and
   backtests of candidate strategies against SPUS and HLAL.
-- **Shadows**: `src/halabot`, a belief-based engine, runs alongside and
-  records what it would have done, so it can be compared with the live bot.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how the pieces fit.
 
@@ -41,8 +39,8 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how the pieces fit.
 
 ```bash
 cp .env.example .env          # fill in the keys; see the comments in the file
-just build                    # the image (bot, shadow engine and dashboard)
-just up                       # postgres, migrations, the bot, the shadow engine, the dashboard
+just build                    # the image (bot, agent and dashboard)
+just up                       # postgres, migrations, the bot, the agent, the dashboard
 just health                   # exits 0 only if the bot's heartbeat is fresh
 just docker-logs              # follow the bot
 ```

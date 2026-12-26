@@ -1,7 +1,8 @@
 # News decision engine: roadmap
 
 *Started 2026-10-10. Owner: the operator. Status (2026-10-11): Phase 0 complete, Phase 1 failed its
-gate, so the playbook line is shelved before any LLM work (see "Outcome" at the end).*
+gate, so the playbook line is shelved before any LLM work (see "Outcome" at the end). Its code left main
+on 2026-12-26 and is at the tag `archive/shadow-engine`; the commands below run only there.*
 
 The news reactor today does one thing: a positively scored headline plus a
 rising price buys half a position. The goal is an engine that reasons about a

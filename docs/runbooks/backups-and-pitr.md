@@ -13,8 +13,8 @@
 - **What the dump leaves out.** Rows that can be rebuilt: bars and
   assets, the event store with its scores, fundamentals and ETF holdings,
   `news_stories` (rebuilt from the event store) and the playbook
-  simulations (`hb_playbook_*` runs with mode `sim`, rerun from code and
-  data). Their tables keep their schema and come back empty. The
+  simulations (`hb_playbook_*` runs with mode `sim`). The simulations and the
+  minute bars need the code at the tag `archive/shadow-engine` to be made again. Their tables keep their schema and come back empty. The
   justfile's `backup` recipe lists the tables, and
   `web/operations.py:NOT_DUMPED` matches it. What cannot be rebuilt goes
   into the two exports instead: the live reactor's headlines with every
@@ -38,14 +38,14 @@
   `halal-trader ledger sync` refills whatever the dump missed. The tables
   that exist nowhere else are the bot's annotations: `trades` reasoning
   and entry types, `daily_pnl` baselines, `llm_decisions`, the halal
-  cache and compliance tables, and the shadow's `hb_*` history.
+  cache and compliance tables, and the retired shadow engine's `hb_*` history.
 - **Restore drill:** `just restore-drill <dump>` restores into a scratch
   database, compares table counts and schema revision with the live
   database, and drops the scratch copy. First run 2026-10-01: a 1.3 GB
   database restored in 27 s, every table and the Alembic revision matched.
   Run it after any change to the backup path, and before going live.
 - **Before live capital (gate G1):** an hourly dump of the books (all
-  tables except the shadow's `hb_event_log` / `hb_belief_state`, which are
+  tables except the retired shadow engine's `hb_event_log` / `hb_belief_state`, which are
   most of the size) or the WAL archiving described below, plus a drill.
 
 ## Target design (not configured)
@@ -71,7 +71,7 @@ is the source of truth for every audit-trail table:
 | Halal compliance audit | `halal_screenings`, `halal_screen_results`, `halal_cache`, `sharia_exceptions`, `purification_entries`, `purification_accruals`, `zakat_assessments` |
 | Research | `quant_trials`, `forward_book_days`, the event store |
 | Strategy adjustments | `strategy_adjustments` |
-| The shadow engine | the `hb_*` tables |
+| The shadow engine (retired 2026-12-26) | the `hb_*` tables |
 
 The bot's own filesystem state (`models/`, `logs/`, `dashboard/dist/`)
 is rebuildable from source + the database; no separate backup needed.

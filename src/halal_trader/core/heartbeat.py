@@ -1,6 +1,6 @@
 """Cross-process liveness: components upsert a heartbeat row, readers age it.
 
-The stock bot, the shadow engine and the dashboard run in separate
+The stock bot, the trading agent and the dashboard run in separate
 containers, so in-process state (the old RuntimeView) cannot say whether the
 bot is alive. Each long-running component calls :func:`beat`; the web and the
 home stack's health probe call :func:`read_beats` and judge each row with
@@ -16,7 +16,6 @@ should -- as a stale heartbeat.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -41,7 +40,6 @@ MARKET_SNAPSHOT = "market.snapshot"  # the session's per-minute account/benchmar
 RESEARCH = "research.daily"  # the evening run: bars, weekly screen, forward books
 CORE_TRADE = "core.trade"  # the core portfolio's 15:40 run finished (traded, held or refused)
 WEEKLY_DIGEST = "digest.weekly"  # Friday's Telegram summary went out
-SHADOW_PROCESS = "shadow.process"  # the halabot shadow engine's event loop is turning
 AGENT_PROCESS = "agent.process"  # the trading agent's run loop is turning (agent/runner.py)
 WATCHDOG = "web.watchdog"  # the web's watchdog ran; its detail is what it has alerted
 CORE_READINESS = "core.readiness"  # the evening's live-money gate verdict, in its detail
@@ -56,7 +54,6 @@ ALERT_MARKS = "alerts.sent"
 # multiples of each component's cadence, so a slow tick is not an alarm.
 STALE_AFTER: dict[str, timedelta] = {
     STOCK_PROCESS: timedelta(minutes=3),  # beats every 60 s
-    SHADOW_PROCESS: timedelta(minutes=3),  # beats every 60 s
     AGENT_PROCESS: timedelta(minutes=5),  # beats every 60 s; loading its data may delay one
     STOCK_MONITOR: timedelta(minutes=5),  # ticks every 30 s
     STOCK_CYCLE: timedelta(minutes=45),  # every 15 min, market hours only
@@ -68,7 +65,7 @@ STALE_AFTER: dict[str, timedelta] = {
 }
 
 # Loops that beat all the time: a missing row is as bad as a stale one.
-CONTINUOUS = (STOCK_PROCESS, SHADOW_PROCESS, STOCK_MONITOR)
+CONTINUOUS = (STOCK_PROCESS, STOCK_MONITOR)
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,18 +136,6 @@ async def beat(
             )
     except Exception as exc:  # noqa: BLE001 -- liveness must not break the bot
         logger.warning("heartbeat %s not recorded: %r", component, exc)
-
-
-async def beat_forever(engine: AsyncEngine, component: str, *, interval_s: float = 60.0) -> None:
-    """Beat ``component`` every ``interval_s`` until cancelled.
-
-    For a process whose main loop is not this package's (the shadow engine):
-    run it as a task on that process's event loop, and the beat stops when
-    the loop does -- a hung or dead process shows up as a stale row.
-    """
-    while True:
-        await beat(engine, component)
-        await asyncio.sleep(interval_s)
 
 
 async def read_beats(engine: AsyncEngine) -> dict[str, Beat]:
@@ -422,7 +407,7 @@ async def claim_once(engine: AsyncEngine, key: str, *, keep_days: int = 40) -> b
     """True the first time ``key`` is claimed -- by any process, ever; False after.
 
     For "alert once a day"-style dedup that has to survive a restart and be
-    shared by the bot and the shadow (they bill the same LLM pool). One
+    shared by every process that bills the same LLM pool. One
     statement, so two processes racing for the same key cannot both win.
     Keys older than ``keep_days`` are dropped. Fails OPEN: if the database
     cannot answer, the caller alerts -- a duplicate beats a missed alert.

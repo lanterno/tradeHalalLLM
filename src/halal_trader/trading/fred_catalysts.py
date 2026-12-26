@@ -8,13 +8,13 @@
   release 326, used until 2026-12, is the Summary of Economic Projections, which
   comes with only four of the eight.
 
-The dates become :class:`Catalyst` rows, one per symbol asked for (the shadow
-engine keeps them per name); the prompt's formatter shows each once. A date stays
-until its own day is over in New York. A release FRED did not answer for is named
-in ``unread`` and asked for again at the next fetch. So is one whose next date FRED
-does not list: all three come out every month, so ``_NEXT_WITHIN_DAYS`` without one
-is a calendar not yet filled in, not a quiet month (in December 2026 January's CPI
-and jobs report were missing, and nothing said so).
+The dates become :class:`Catalyst` rows, one per symbol asked for; the prompt's
+formatter shows each once. A date stays until its own day is over in New York. A
+release FRED did not answer for is named in ``unread`` and asked for again at the
+next fetch. So is one whose next date FRED does not list: all three come out every
+month, so ``_NEXT_WITHIN_DAYS`` without one is a calendar not yet filled in, not a
+quiet month (in December 2026 January's CPI and jobs report were missing, and
+nothing said so).
 """
 
 from __future__ import annotations

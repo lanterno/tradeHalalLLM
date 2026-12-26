@@ -3,7 +3,8 @@
 > **Status, 2026-10-08:** a working document from mid-2026, kept as history. Since then
 > crypto trading was removed (2026-10-01), and Zoya with its sandbox (2026-10-08): the
 > in-house strict screen is the only halal screen. Passages about them describe what
-> was. The current state is `docs/OPERATOR_CONTEXT.md` and `docs/ARCHITECTURE.md`.
+> was. The engine it describes, `src/halabot`, was built, ran in shadow, and was taken
+> out on 2026-12-26 (tag `archive/shadow-engine`). The current state is `docs/OPERATOR_CONTEXT.md` and `docs/ARCHITECTURE.md`.
 
 > **Status:** Proposal / design — not yet implemented.
 > **Scope:** Replace the per-cycle transactional trading loop with a continuously-maintained

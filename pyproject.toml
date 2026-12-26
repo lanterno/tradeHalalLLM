@@ -60,14 +60,13 @@ dev = [
 
 [project.scripts]
 halal-trader = "halal_trader.cli:cli"
-halabot = "halabot.cli:cli"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/halal_trader", "src/halabot"]
+packages = ["src/halal_trader"]
 
 [tool.ruff]
 target-version = "py314"
@@ -134,7 +133,7 @@ exclude_lines = [
 python_version = "3.14"
 # All of src, strict: every package was brought clean on 2026-10-24, so a new
 # module is checked from its first commit.
-files = ["src/halal_trader", "src/halabot"]
+files = ["src/halal_trader"]
 ignore_missing_imports = true
 warn_redundant_casts = true
 warn_unused_ignores = false

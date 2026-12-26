@@ -1042,7 +1042,6 @@ async def test_facts_are_the_ones_published_strictly_before(engine: AsyncEngine)
 
 
 def test_a_daily_point_names_its_fields() -> None:
-    # The simulator reads .open and .close (halabot.playbooks.interfaces.DailyPointLike).
     assert [f.name for f in fields(DailyPoint)] == [
         "day",
         "open",

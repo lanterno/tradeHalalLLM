@@ -56,18 +56,3 @@ JOB_CATCH_UP: Final[str] = "scheduler.catch_up"
 
 # ── Tracing ─────────────────────────────────────────────────────
 TRACE_SPAN: Final[str] = "trace.span"
-
-# ── Research simulator (halabot/playbooks: research runs, never trades) ──
-# A sim.run: its start, each batch of outcomes written, and its summary.
-SIM_RUN_START: Final[str] = "playbooks.sim.run.start"
-SIM_RUN_BATCH: Final[str] = "playbooks.sim.run.batch"
-SIM_RUN_DONE: Final[str] = "playbooks.sim.run.done"
-
-# ── News research (events/: descriptive and pre-registered runs, never trades) ──
-# The atlas's rebuilt stories that differ from their news_stories rows (one per run).
-ATLAS_STORIES_MISMATCH: Final[str] = "events.atlas.stories_mismatch"
-# A Phase 0 gate's run, written to the ledger (events/sim_gate.py), or its refusal.
-SIM_GATE_RUN: Final[str] = "research.sim_gate.run"
-SIM_GATE_REFUSED: Final[str] = "research.sim_gate.refused"
-# A gate's unit set re-pinned with a reason (halabot/playbooks/loader.register_gate_units).
-GATE_UNITS_REPINNED: Final[str] = "research.sim_gate.repinned"

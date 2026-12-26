@@ -26,8 +26,7 @@ throughput, not review.
 - **Hard invariants that override all of the above** (never violate for
   throughput): paper only until a strategy passes the written capital gates,
   except the small live experiment of 2026-12-15 (both below); halal compliance is non-negotiable (long-only, no short/interest/
-  leverage/derivatives); never destabilize the live bot; the `src/halabot`
-  engine never trades (see below).
+  leverage/derivatives); never destabilize the live bot.
 
 ## Direction (decided 2026-10-01)
 
@@ -138,7 +137,8 @@ churn kills this bot.
   on the tech rule; the broad book continues as `core-broad`, and the
   live-money gate's 20-day record restarts with the new book.
 - **The engine becomes context- and industry-aware, the LLM a tech-industry
-  expert**, measured before it trades (`events tech-score` / `tech-eval`).
+  expert**, measured before it trades (that test failed; its code is at the tag
+  `archive/shadow-engine`).
 - **The news reactor is to be improved, not removed.** Its pre-registered
   minute-bar test failed as built (buying 60 s after positively scored
   headlines lost 0.30% the same day, t -12, net of cost), and so did three
@@ -171,7 +171,7 @@ The operator wants one control over how much risk the day trader takes
 (HAL-13 to HAL-16; the levels are `core/risk_meter.py:LEVELS`).
 
 - **Day trader only.** The core keeps its own rules; the meter never touches
-  it, the reactor (in shadow) or the shadow engine.
+  it or the reactor (in shadow).
 - **Five levels, 1 Cautious to 5 Max; level 3 is the bot's settings as they
   were** (largest position 20%, five positions, 2% daily loss). Every level is
   long-only and halal-gated; no level adds leverage or a new kind of order.
@@ -312,7 +312,7 @@ decision succeeded after 2026-11-13 while every container stayed healthy.
 - **Cost:** a trading call is about 13-16k tokens in and a few hundred out,
   about 550 calls a month. Claude costs more than GLM for the trading decision
   and less, on Haiku, for the small calls. The operator's
-  budget is $150 a month in all: $50 live (day-trader, reactor, shadow; at most
+  budget is $150 a month in all: $50 live (day-trader, reactor; at most
   $5 a day), $75 for the trading agents, $15 research, $8 the stock pages' deep
   dives (at most $2 a day; taken from the headroom on 2026-12-19), $2 headroom.
   The trading decision runs on Opus 5.5,
@@ -359,63 +359,38 @@ decision succeeded after 2026-11-13 while every container stayed healthy.
 3. **Claude API credit** — running out is a top-up in the Claude Console, not a
    code fix.
 
-## The `src/halabot` shadow engine — safety + lessons
+## The shadow engine — retired, and what it taught
 
-A strangler-fig rebuild (`src/halabot/`, sibling to legacy `halal_trader/`,
-shared Postgres via isolated `hb_` tables outside the Alembic chain). Spec:
-`docs/REARCHITECTURE.md`. An always-on **Sense→Understand→Convict→Act** engine
-around a persistent per-asset `BeliefState`.
+`src/halabot`, a belief-based engine that ran beside the bot from May to December 2026
+and only wrote down what it would have done, was taken out on 2026-12-26, with October's
+news experiment (the H1 trial, its gates and simulator). After eleven weeks its own
+measure said it did not beat random entries (40.4% of 99 trades won, 43.7% for its
+random baseline). It never placed an order.
 
-**Safety invariant — do not violate:** the engine is **shadow-only / read-only**;
-the `execution/` layer is **DORMANT** (`app.build_engine` never imports it — a
-dormancy test enforces this). Live trading only arms via `ENGINE_LIVE` + a dated
-`ENGINE_LIVE_TOKEN`, and only after the Phase-3 significance gate passes. **Keep
-`ENGINE_LIVE` unset.** Halal is a hard gate on entry AND holds. Quality bar:
-`ruff`/`mypy`(strict)/`pytest tests/halabot/` all green (needs Postgres :5433).
+- **The code** is at the tag `archive/shadow-engine`. Its rule that its execution
+  layer stays dormant went with it: there is no such layer to guard any more.
+- **The tables stay**, with their rows: `hb_*` (the engine's, which no migration ever
+  made and no model describes; `alembic/env.py` keeps autogenerate from proposing to
+  drop them), `news_stories`, `minute_bars` and the rest. The verdicts are in
+  `quant_trials`. A new database has no `hb_*` tables.
 
-**Hard-won engineering lessons (paid for once — don't repeat):**
+**Lessons (paid for once — don't repeat):**
 
-- **Validate every edge change with `halabot backtest` before shipping it
-  default-on.** The bar-cache (`--cache-write`/`--cache-read`) + disjoint
-  out-of-sample splits (`--oos-splits N`) are the methodological backbone —
-  they killed re-fetch drift between A/B arms (comparing across separate live
-  invocations is INVALID — each re-fetches different bars) and exposed
-  nested/overlapping windows masquerading as independent evidence.
-- **Nested/overlapping windows oversell.** Always OOS on *disjoint* windows
-  before trusting a default-on change.
-- **Market-relative signals pay off; per-asset technicals don't.** What SHIPPED
-  ON and survived disjoint-OOS: the **market-regime gate** ("don't fight the
-  tape" — block buys while SPY < its 50-bar SMA) and **relative-strength vs
-  SPY**. What was **NO-GO**: a structural/breakout regime signal (Donchian
-  breakout entries *lose* in 4/5 windows), and the Appendix-H exit ladder (a
-  trailing stop fights the conviction-decay slow-out and exits winners early —
-  conviction-decay IS the slow-out).
-- **Conviction is already near-optimal; the edge is better INPUTS, not
-  reshaping conviction.** Conviction predicts wins (sharp threshold ~0.40) but
-  every *mechanical* lever to exploit it fails its A/B (convex sizing, raising
-  the entry band, forecaster reweighting). Don't chase post-hoc conviction
-  reshaping; add better signals instead.
-- **Chronos foundation-model forecaster** (`forecaster_enabled`, `[ml]` extra)
-  shipped ON — cleanest OOS profile of any edge (helps in aggregate, never
-  hurts a disjoint window); loads lazily and degrades to a silent no-op without
-  `[ml]`/weights, so default-on can't crash the engine.
-- **Known limitation**: `EvidenceRegimeClassifier` regime is *circular at entry*
-  — `signed>0 → TRENDING_UP` is derived from the same weighted evidence sum that
-  drives conviction, so every entry is `trending_up` (BREAKOUT never emitted).
-  This is why market-relative + structural signals were explored as
-  non-circular inputs.
-- **The merge-dedup bug**: evidence merge must key on `(source, event_id)`, not
-  `event_id` alone — the latter silently dropped all-but-the-first interpreter's
-  evidence per bar (the engine ran on ~1 signal). Don't reintroduce it.
-- **Finding dead code here**: run static import-reachability from the entrypoints
-  (`halal_trader.cli`, `halabot.cli`/`app`, the FastAPI `create_app`), NOT grep —
-  a large removed "wave" dead-code layer cross-referenced itself, so grep shows
-  false "live". (That cleanup already happened; `halal_trader` is the actual live
-  single-user paper bot only.)
-- The LLM everywhere in halabot is now **GLM-5.2** (via `create_llm`), not the
-  OpenAI backend the older code comments mention. The sparse LLM touches (thesis
-  writer, news scorer) degrade to no-ops if the LLM can't init (INV-1: an
-  LLM-down run still updates beliefs).
+- **Test on disjoint windows, over the same stored bars.** Two runs that each fetch
+  their own bars can't be compared, and overlapping windows pass for independent
+  evidence.
+- **Market-relative signals paid off, single-stock technicals didn't.** Not buying
+  while SPY is below its 50-bar average, and strength relative to SPY, survived;
+  breakout entries lost in four windows of five, and a trailing stop fought the slow
+  exit.
+- **Better inputs beat reshaping a score.** Every mechanical lever on conviction (convex
+  sizing, a higher entry band, new weights) failed its test.
+- **A signal made from what it is judged by is circular**: the engine's regime came from
+  the same evidence as its conviction, so every entry was "trending up".
+- **Merge evidence on (source, event), not the event alone**: that bug left the engine
+  running on one signal without a word.
+- **Find dead code by import reachability from the entry points**, not by grep: dead
+  layers refer to each other.
 
 ## Advisory features — these NEVER trade
 
@@ -425,5 +400,3 @@ dormancy test enforces this). Live trading only arms via `ENGINE_LIVE` + a dated
   the strict in-house screen passes (no pick when the screen is stale). A failed
   run retries once after 15 minutes. Advisory only — kept out of the execution
   path entirely.
-- **Belief Board** (`/beliefs` on the :8082 dashboard): renders the shadow
-  engine's live per-asset beliefs + decision stream. Advisory only.

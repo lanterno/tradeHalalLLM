@@ -171,10 +171,10 @@ class LLMSettings(_Group):
 
     # The trading decision, the daily pick and the self-review.
     model: str = "claude-opus-5-5"
-    # The many small calls: headline scores and the shadow engine's theses.
+    # The many small calls: headline scores.
     classifier_model: str = "claude-haiku-5-5"
     # Spend caps, always enforced (core/llm/spend.py): a daily total over every
-    # process on the key, and monthly pools: "live" (the bot and the shadow),
+    # process on the key, and monthly pools: "live" (the bot),
     # "agent", "research" and "readings" (the stock pages' deep dives,
     # portfolio/stock_reading.py, with a daily cap of their own). Together they
     # leave $2 of the operator's $150 a month (2026-12-16) as headroom; the

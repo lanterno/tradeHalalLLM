@@ -1,8 +1,7 @@
 # Halal Trader Dashboard
 
 React + TypeScript + Vite SPA over the trader's database: the accounts
-and core portfolio, the daily stock pick, the halabot shadow engine's
-beliefs, positions, trades and P&L, LLM decisions with token counts and
+and core portfolio, the daily stock pick, positions, trades and P&L, LLM decisions with token counts and
 cost, halal compliance, zakat and purification, and the kill-switch.
 
 ## Running
@@ -37,7 +36,6 @@ What the SPA reads (one `src/api/*.ts` client per group):
 | `GET /api/home` | Home |
 | `GET /api/core` | Core portfolio |
 | `GET /api/recommendation{,/history,/scorecard}` | Stock of the Day |
-| `GET /api/halabot/{beliefs,overview,decisions}` | Belief Board (shadow engine) |
 | `GET /api/positions`, `GET /api/trades` | Positions, Trades |
 | `GET /api/analytics`, `GET /api/pnl/daily` | Analytics |
 | `GET /api/decisions`, `GET /api/adjustments`, `GET /api/metrics/rejections` | Decisions |

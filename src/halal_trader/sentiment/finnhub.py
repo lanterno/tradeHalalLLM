@@ -1,7 +1,6 @@
 """Finnhub's company-news endpoint: the one request every news reader makes.
 
-The day-trader's prompt (stocks_news.py), the reactor (stocks_events.py) and
-the shadow's perception (halabot/perception/sources/finnhub_news.py) each
+The day-trader's prompt (stocks_news.py) and the reactor (stocks_events.py) each
 poll it with their own pacing and failure handling; the request, the key's
 transport and the timestamp format are here.
 """

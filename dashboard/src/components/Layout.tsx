@@ -13,7 +13,6 @@ import {
   Microscope,
   Star,
   PieChart,
-  Telescope,
   Menu,
   X,
 } from "lucide-react";
@@ -47,7 +46,6 @@ const NAV_GROUPS: { heading: string | null; note?: string; items: NavItem[] }[] 
     note: "advisory",
     items: [
       { to: "/recommendation", icon: Star, label: "Stock of the Day" },
-      { to: "/beliefs", icon: Telescope, label: "Belief Board" },
     ],
   },
   {

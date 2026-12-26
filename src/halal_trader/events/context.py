@@ -240,11 +240,7 @@ class PreEvent:
 
 @dataclass(frozen=True, slots=True)
 class DailyPoint:
-    """One session's raw daily bar and its adjustment factor A.
-
-    The simulator reads ``open`` and ``close`` (its official prices) through
-    ``halabot.playbooks.interfaces.DailyPointLike``.
-    """
+    """One session's raw daily bar and its adjustment factor A."""
 
     day: date
     open: float

@@ -44,7 +44,6 @@ PROCESSES: tuple[tuple[str, str, str], ...] = (
     (hb.STOCK_MONITOR, "Stop-loss / take-profit monitor", "ticks every 30 s"),
     (hb.STOCK_CYCLE, "Trading cycle", "every 15 min, 10:00 to the close"),
     (hb.MARKET_SNAPSHOT, "Market snapshot", "every minute, 09:00-17:00 ET on trading days"),
-    (hb.SHADOW_PROCESS, "Shadow engine", "beats every 60 s · proposals only, never trades"),
     (hb.AGENT_PROCESS, "Trading agent", "beats every 60 s · two sessions a day, paper"),
     (hb.WATCHDOG, "Watchdog", "every 5 min · alerts on Telegram"),
 )
@@ -482,21 +481,6 @@ async def _database(engine: AsyncEngine) -> dict[str, Any]:
         revision = (
             await conn.execute(text("SELECT version_num FROM alembic_version"))
         ).scalar_one_or_none()
-        # The shadow engine creates its tables itself (outside Alembic), so a
-        # database it has not run against yet has none.
-        shadow = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT (ingested_at AT TIME ZONE 'UTC')::date AS day, count(*) AS n "
-                        "FROM hb_event_log WHERE ingested_at >= now() - interval '7 days' "
-                        "GROUP BY 1 ORDER BY 1"
-                    )
-                )
-            ).all()
-            if await conn.scalar(text("SELECT to_regclass('hb_event_log') IS NOT NULL"))
-            else []
-        )
     live = sum(t.n_live_tup for t in tables)
     dead = sum(t.n_dead_tup for t in tables)
     total = sum(t.bytes for t in tables) or 1
@@ -528,7 +512,6 @@ async def _database(engine: AsyncEngine) -> dict[str, Any]:
         "dead_most": [
             table(t) for t in sorted(tables, key=lambda t: -t.n_dead_tup)[:3] if t.n_dead_tup
         ],
-        "shadow_events": [{"day": r.day.isoformat(), "events": r.n} for r in shadow],
     }
 
 
@@ -562,10 +545,10 @@ def _config(settings: Any, *, core_enabled: bool) -> dict[str, Any]:
         ],
         "llm": [
             ["Model", llm.model],
-            ["Small calls", f"{llm.classifier_model} (headlines, shadow theses)"],
+            ["Small calls", f"{llm.classifier_model} (headlines)"],
             ["Budget mode", "enforce: calls stop once a cap is spent; exits keep working"],
             ["Daily cap", f"${llm.daily_usd_cap:.2f} a day, live pool"],
-            ["LLM_MONTHLY_LIVE_USD", f"${llm.monthly_live_usd:.2f} a month, stock bot + shadow"],
+            ["LLM_MONTHLY_LIVE_USD", f"${llm.monthly_live_usd:.2f} a month, the stock bot"],
             ["Agent's budget", f"${llm.monthly_agent_usd:.2f} a month, the agents and their twins"],
             ["LLM_MONTHLY_RESEARCH_USD", f"${llm.monthly_research_usd:.2f} a month, research"],
             [

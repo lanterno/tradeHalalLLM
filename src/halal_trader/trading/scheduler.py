@@ -270,8 +270,8 @@ class TradingBot:
 
         # Halal screener
         # The strict in-house screen decides (fails closed when stale). Its
-        # universe is rebuilt now, so the reactor's watchlist below and the
-        # shadow (which reads the same cache) never start from an old one.
+        # universe is rebuilt now, so the reactor's watchlist below
+        # never starts from an old one.
         self.screener = HalalScreener(repo, engine=self._engine)
         try:
             await self.screener.ensure_cache(force=True)
@@ -336,7 +336,7 @@ class TradingBot:
 
         # Post-close fan-out: without this the stocks side never wrote the
         # rag_rationales store, so the retrieval corpus (setup→outcome
-        # memory; halabot slice-2 grounding + query_rag) stayed EMPTY
+        # memory; query_rag) stayed EMPTY
         # (found 2026-07-03: store size 0 after weeks of stocks closes).
         # Recording only — the monitor wraps record_close in try/except,
         # so a recorder failure can never affect an exit.
@@ -550,7 +550,7 @@ class TradingBot:
             news_collector=self._stocks_news,
             tape_reader=TapeReader(self._market_data) if self._market_data else None,
             # Multi-timeframe trend alignment (1H/1D/1W via Alpaca) — the strongest
-            # signal in halabot's per-source attribution. Uses the shared
+            # signal in the retired shadow engine's attribution. Uses the shared
             # signals.timeframes math; errors degrade to an empty block (cycle-safe).
             timeframe_analyzer=StockTimeframeAnalyzer(self.broker),
             # Telegram alert per fill. The cycle always supported it; the

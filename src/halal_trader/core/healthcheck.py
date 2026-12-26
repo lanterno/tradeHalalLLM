@@ -4,7 +4,7 @@
 
 Exit 0 when the ``heartbeats`` row for the component is younger than the
 limit (seconds), 1 when it is older or missing, 2 when the database cannot
-be asked. Compose runs it for trader-stocks, trader-shadow and trader-agent so ``docker
+be asked. Compose runs it for trader-stocks and trader-agent so ``docker
 ps`` says "unhealthy" for a process that is running but no longer beating.
 
 Kept deliberately small: one synchronous query with the ``psycopg`` driver
