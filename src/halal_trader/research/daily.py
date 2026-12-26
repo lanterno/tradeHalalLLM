@@ -518,8 +518,8 @@ async def _core_holdings(engine: AsyncEngine) -> set[str]:
 
 
 # Filings that can change a screen's inputs: annual and quarterly reports,
-# their amendments and transition reports, and a foreign issuer's (whose
-# interim reports come on 6-K).
+# their amendments and transition reports, and a foreign issuer's. Its interim
+# accounts come on 6-K, and so does every notice it gives: see ``_reports``.
 SCREEN_FORMS = frozenset(
     {
         "10-K", "10-K/A", "10-KT", "10-KT/A",
@@ -527,6 +527,17 @@ SCREEN_FORMS = frozenset(
         "20-F", "20-F/A", "40-F", "40-F/A", "6-K", "6-K/A",
     }
 )  # fmt: skip
+
+
+def _reports(recent: dict[str, Any], i: int) -> bool:
+    """Whether filing ``i`` of a submissions page can change a screen's inputs. A 6-K does
+    only when it carries accounts, which SEC marks as data (XBRL): AstraZeneca filed 106
+    in a year, and its half-year accounts came with one of them."""
+    form = str(recent["form"][i])
+    if not form.startswith("6-K"):
+        return form in SCREEN_FORMS
+    marks = recent.get("isXBRL") or []
+    return form in SCREEN_FORMS and i < len(marks) and bool(marks[i])
 
 
 def _accepted(recent: dict[str, Any], i: int) -> datetime | None:
@@ -578,8 +589,8 @@ async def _holdings_reported(engine: AsyncEngine, sec: Any, screened: datetime) 
             continue
         recent = subs["filings"]["recent"]
         await recorder.record(filing_records(recent, canonical.get(cik, symbols[0])))
-        for i, form in enumerate(recent.get("form") or []):
-            accepted = _accepted(recent, i) if form in SCREEN_FORMS else None
+        for i in range(len(recent.get("form") or [])):
+            accepted = _accepted(recent, i) if _reports(recent, i) else None
             if accepted is not None and accepted > screened:
                 out.update(symbols)
                 break

@@ -40,6 +40,13 @@ def known(cik: int | None, as_of: date) -> bool:
     return as_of < SINCE or (cik is not None and any(c in READ for c in lineage(cik)))
 
 
+def cleared(cik: int | None, as_of: date) -> bool:
+    """Whether somebody has read the company and found nothing: what its industry code
+    says it may hide (``aaoifi.MIXED_ACTIVITY_SIC``) is then answered. Dutch Bros sells
+    coffee under the code of restaurants that sell alcohol."""
+    return as_of >= SINCE and known(cik, as_of)
+
+
 # CIK -> the filer's name, by name.
 READ: Final[dict[int, str]] = {
     824142: "AAON, INC.",

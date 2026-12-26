@@ -265,7 +265,10 @@ def _judge(f: Fundamentals) -> ScreenResult:
         else None
     )
     cash_ratio = _ratio(held, market_cap)
-    receivables_ratio = _ratio(f.receivables or 0.0, market_cap)
+    # Of a US company, no receivables on file is usually no receivables. A foreign one files
+    # them under names we do not read.
+    owed = f.receivables if f.foreign_filer else f.receivables or 0.0
+    receivables_ratio = _ratio(owed, market_cap)
     # Unreported interest income is not zero: Microsoft has not tagged it under
     # a standard concept since 2013, nor Apple since 2023 (they use their own
     # elements, which frames do not carry). It is then estimated as ESTIMATED_YIELD on

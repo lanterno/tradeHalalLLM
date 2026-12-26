@@ -83,7 +83,7 @@ async def _run(engine: AsyncEngine, name: str, *, last: str = "2026-12-18") -> t
             {"n": name},
         )
     (r,) = await run_screen(FakeSec(), engine, ["SOFT"], AS_OF)  # type: ignore[arg-type]
-    return r.verdict, r.reasons[0] if r.reasons else ""
+    return r.verdict, "; ".join(r.reasons)
 
 
 @pytest.fixture
@@ -107,8 +107,8 @@ async def test_common_stock_priced_this_week_passes(engine: AsyncEngine, read: N
 async def test_what_is_not_a_companys_traded_common_stock_is_doubtful(
     engine: AsyncEngine, read: None, name: str, last: str, why: str
 ) -> None:
-    verdict, reason = await _run(engine, name, last=last)
-    assert verdict == "doubtful" and why in reason
+    verdict, reasons = await _run(engine, name, last=last)
+    assert verdict == "doubtful" and why in reasons
 
 
 async def test_prices_that_stopped_for_everybody_say_nothing_of_one_company(

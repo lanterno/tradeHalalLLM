@@ -131,7 +131,7 @@ from halal_trader.compliance.aaoifi import (
     screen,
 )
 from halal_trader.compliance.sec import Company, Fact, SecClient, SecUnavailable
-from halal_trader.compliance.securities import kind_of
+from halal_trader.compliance.securities import DEPOSITARY_10K, kind_of
 from halal_trader.compliance.successors import lineage
 from halal_trader.compliance.untagged_debt import untagged
 from halal_trader.core.num import to_float
@@ -200,6 +200,7 @@ MAX_STOPPED_TOGETHER = 10
 # Every 10-K is due within 90 days of its year's end. The frames do not say when a
 # figure was first filed, so a screen of a past day waits that long to see it.
 ANNUAL_REPORT_DUE = timedelta(days=90)
+BAD_PRICES = "price (closes below zero in its stored history)"
 UNMAPPED = "not an SEC registrant (or ticker not mapped)"
 _MIN_MONTHS = 12
 
@@ -340,6 +341,8 @@ _INTEREST_EXPENSE = (
     "InterestExpenseDebt",
     "InterestPaidNet",
 )
+# Currencies in which some company keeps US-GAAP accounts (on file in December 2026).
+_CURRENCIES = ("CAD", "CNY", "EUR", "GBP", "HKD", "ILS", "INR", "JPY", "SGD")
 _REVENUE = (
     "Revenues",
     "RevenueFromContractWithCustomerExcludingAssessedTax",
@@ -544,6 +547,16 @@ def _latest(facts: Sequence[Fact | None]) -> Fact | None:
     return next((f for f in present if newest and newest - f.end <= SAME_YEAR), None)
 
 
+def _sales(facts: Sequence[Fact | None]) -> Fact | None:
+    """``_latest`` of the revenue names, passing over a nought beside a real figure of the
+    same year: Flowserve files "Revenues" of 0 next to billions of contract revenue."""
+    newest = _latest(facts)
+    if newest is None or newest.val != 0:
+        return newest
+    same = (f for f in facts if f is not None and abs(f.end - newest.end) <= SAME_YEAR)
+    return next((f for f in same if f.val), newest)
+
+
 def recent_quarter_instants(as_of: date, n: int = 5) -> list[str]:
     """SEC instant-frame periods for the last ``n`` completed quarters, newest first."""
     year, quarter = as_of.year, (as_of.month - 1) // 3  # quarters fully before as_of
@@ -623,6 +636,22 @@ async def _annual(sec: SecClient, concept: str, as_of: date) -> list[dict[int, F
         await sec.frame("us-gaap", concept, "USD", f"CY{as_of.year - 1}"),
         await sec.frame("us-gaap", concept, "USD", f"CY{as_of.year - 2}"),
     ]
+
+
+async def _other_currencies(sec: SecClient, as_of: date) -> dict[int, tuple[date, str]]:
+    """CIK -> the newest balance sheet it keeps in another currency than dollars.
+
+    Canadian companies may file 10-Ks (Imperial Oil, Canadian Pacific) and Chinese ones put
+    a dollar column beside their yuan. We read dollars alone, so all we would have of these
+    is what they happen to give in dollars.
+    """
+    out: dict[int, tuple[date, str]] = {}
+    for unit in _CURRENCIES:
+        for frame in await _instant(sec, _ASSETS, as_of, unit=unit):
+            for cik, fact in frame.items():
+                if cik not in out or fact.end > out[cik][0]:
+                    out[cik] = (fact.end, unit)
+    return out
 
 
 async def _mapped_by_name(engine: AsyncEngine) -> dict[str, tuple[int, str]]:
@@ -864,6 +893,7 @@ async def gather(
             *_REVENUE,
         )
     }
+    elsewhere = await _other_currencies(sec, as_of)
     asked = [s.upper() for s in symbols]
     closes = await last_closes(engine, [*asked, *BENCHMARKS], on_or_before=as_of)
     priced = {sym: closes[sym] for sym in asked if sym in closes}
@@ -885,13 +915,21 @@ async def gather(
                       AND day <= :as_of AND day > :as_of - INTERVAL '36 months'
                     ORDER BY symbol, date_trunc('month', day), day DESC
                 )
-                SELECT symbol, avg(close) AS avg_close FROM month_end
+                SELECT symbol, avg(close) AS avg_close, min(close) AS lowest FROM month_end
                 GROUP BY symbol HAVING count(*) >= :min_months
                 """
             ),
             {"s": [s.upper() for s in symbols], "as_of": as_of, "min_months": _MIN_MONTHS},
         )
-        adjusted_averages = {r.symbol: float(r.avg_close) for r in rows}
+        averaged = {r.symbol: (float(r.avg_close), float(r.lowest)) for r in rows}
+        adjusted_averages = {s: average for s, (average, _) in averaged.items()}
+        for sym, (_, lowest) in averaged.items():
+            if lowest <= 0:
+                # International Paper's adjusted closes before its spin-off: no price is below
+                # zero, so none of them is right, and no value can be told from the raw one.
+                logger.warning("halal screen: %s has closes below zero; re-fetch them", sym)
+                prices.pop(sym, None)
+                unpriced.setdefault(sym, (BAD_PRICES,))
         rows = await conn.execute(
             text(
                 "SELECT symbol, close FROM daily_bars WHERE adjustment = 'all' AND (symbol, day) "
@@ -953,6 +991,14 @@ async def gather(
             continue
         cik = company.cik
         sic, sic_desc, foreign = records[sym]
+        dollars = _newest_fact(frames[_ASSETS], cik)
+        other = max((elsewhere[c] for c in lineage(cik) if c in elsewhere), default=None)
+        foreign = (
+            foreign
+            or kind == "depositary"
+            or cik in DEPOSITARY_10K
+            or (other is not None and (dollars is None or dollars.end <= other[0]))
+        )
         meta[sym] = (cik, sic_desc)
         titles[sym] = company.title
 
@@ -971,14 +1017,14 @@ async def gather(
         holds = held_of(v)
         files_xbrl = holds.cash is not None or _newest(shares, cik) is not None
         debt, readings = debt_of(v)
-        if debt is None and files_xbrl:
+        if debt is None and files_xbrl and not foreign:
             debt = 0.0  # tags no debt at all; interest expense is the check (aaoifi)
         old: tuple[str, ...] = ()
         if (more := untagged(cik, as_of)) is not None:
             debt = (debt or 0.0) + more.usd
             if more.too_old(as_of):
                 old = (f"borrowing its filings do not tag (last read for {more.end})",)
-        sales = _latest(years(_REVENUE))
+        sales = _sales(years(_REVENUE))
         in_year = (
             _mean(held_of(on(day)).all for day in (sales.end, sales.end - timedelta(days=365)))
             if sales is not None
@@ -1015,7 +1061,10 @@ async def gather(
         on_basis = _Rebase(
             sec,
             cik,
-            actions.splits.get(sym, []),
+            # A jump in a depositary share's price is often a change of how many ordinary
+            # shares it stands for (Embraer's went from four to one), and those are what a
+            # foreign company counts: their number did not change.
+            [] if foreign else actions.splits.get(sym, []),
             priced[sym][0] if sym in priced else as_of,
         )
         receivables = _largest(*(v(c) for c in _RECEIVABLES))
@@ -1055,7 +1104,7 @@ async def gather(
                 interest_income=interest,
                 revenue=sales.val if sales is not None else None,
                 average_price=averages.get(sym),
-                foreign_filer=foreign or kind == "depositary",
+                foreign_filer=foreign,
                 receivables=receivables,
                 cik=cik,
                 interest_expense=audit[sym]["interest_expense"],
@@ -1084,7 +1133,10 @@ async def _records(
     mapped = {s: c for s in (x.upper() for x in symbols) if (c := company_of(companies, s))}
     for sym, company in mapped.items():
         try:
-            out[sym] = (*await sec.sic(company.cik), await sec.foreign_filer(company.cik))
+            sic, described = await sec.sic(company.cik)
+            # A new registrant has no annual report yet: what its predecessor filed says it.
+            foreign = [await sec.foreign_filer(cik) for cik in lineage(company.cik)]
+            out[sym] = (sic, described, any(foreign))
         except SecUnavailable as exc:
             # One company's submissions record is not worth the night's
             # screen: without its industry code it is doubtful, never halal.
@@ -1163,6 +1215,7 @@ async def assess(
 
     fundamentals, meta, titles, audit = await gather(sec, engine, symbols, as_of)
     boards = boards or await boards_at(sec, engine, as_of)
+    foreigners = {f.symbol for f in fundamentals if f.foreign_filer}
     results = apply_veto(
         [screen(f) for f in fundamentals],
         titles,
@@ -1170,7 +1223,7 @@ async def assess(
         peers,
         parents=boards.parents,
         abroad=boards.abroad,
-        foreign={f.symbol for f in fundamentals if f.foreign_filer},
+        foreign=foreigners,
         as_of=as_of,
     )
     unjudged = {
@@ -1187,6 +1240,7 @@ async def assess(
         titles,
         boards.funds,
         ciks={f.symbol: f.cik for f in fundamentals},
+        foreign=foreigners,
         as_of=as_of,
     )
     return Screened(as_of, fundamentals, results, meta, audit)

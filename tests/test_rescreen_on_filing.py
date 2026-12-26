@@ -16,8 +16,11 @@ SCREENED_AT = datetime(2026, 10, 3, 0, 30, tzinfo=UTC)  # the evening run of 10-
 
 
 class FakeSec:
-    def __init__(self, filings: dict[int, list[tuple[str, str]]]) -> None:
+    def __init__(
+        self, filings: dict[int, list[tuple[str, str]]], *, data: tuple[str, ...] = ()
+    ) -> None:
         self.filings = filings
+        self.data = data  # days whose filings carry accounts as data
         self.asked: list[int] = []
 
     async def submissions(self, cik: int) -> dict[str, Any]:
@@ -29,6 +32,7 @@ class FakeSec:
                     "form": [f for f, _ in rows],
                     "filingDate": [d for _, d in rows],
                     "acceptanceDateTime": [f"{d}T16:05:00.000Z" for _, d in rows],
+                    "isXBRL": [int(d in self.data) for _, d in rows],
                     "accessionNumber": [f"{cik}-{i}" for i in range(len(rows))],
                 }
             }
@@ -97,9 +101,20 @@ async def test_a_report_the_screen_already_read_does_not_bring_the_next_one_forw
     """Accepted at 16:05 UTC on the screen's own day, before the evening run: the
     screen read it. A date-based window re-triggered on it the next evening."""
     await _seed(engine)
-    sec = FakeSec({1: [("10-Q", "2026-10-02")], 2: [("6-K", "2026-10-03")]})
+    sec = FakeSec({1: [("10-Q", "2026-10-02")], 2: [("6-K", "2026-10-03")]}, data=("2026-10-03",))
 
     assert await _holdings_reported(engine, sec, SCREENED_AT) == ["OLDQ"]
+
+
+async def test_a_foreign_companys_notices_do_not_bring_the_screen_forward(
+    engine: AsyncEngine,
+) -> None:
+    """AstraZeneca filed 106 6-Ks in a year; one carried its half-year accounts."""
+    await _seed(engine)
+    notices = [("6-K", "2026-10-04"), ("6-K", "2026-10-05"), ("6-K/A", "2026-10-06")]
+    assert await _holdings_reported(engine, FakeSec({1: notices}), SCREENED_AT) == []
+    sec = FakeSec({1: notices}, data=("2026-10-05",))
+    assert await _holdings_reported(engine, sec, SCREENED_AT) == ["HELD"]
 
 
 async def test_a_held_second_share_class_counts_through_its_company(

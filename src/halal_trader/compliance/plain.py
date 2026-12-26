@@ -253,6 +253,8 @@ def _unknown(reasons: Sequence[str], funds: Mapping[str, str], activity: str | N
         return Plain(
             "unknown", "These are preferred shares. We screen a company's common stock only."
         )
+    if "last traded on" in said:
+        return Plain("unknown", _missing(said, alone=True))
     unverified = next((r for r in reasons if r.startswith(UNVERIFIED)), None)
     hidden = unverified and unverified.removeprefix(UNVERIFIED).split("; impermissible")[0]
     refused = _refused(reasons)
@@ -285,8 +287,11 @@ def _missing(said: str, *, alone: bool) -> str:
     """What the screen could not read, of the reasons ``said``; ``alone``: only that."""
     if m := re.search(r"last traded on (\S+)\)", said):
         return (
-            f"We have had no price for it since {_day(m[1])}. It may have been bought or renamed."
+            f"It no longer trades: its last price is of {_day(m[1])}. It was probably bought or "
+            "renamed."
         )
+    if "closes below zero" in said:
+        return "The prices we stored for it are damaged, so we cannot tell yet."
     if "foreign issuer" in said:
         if alone:
             return (

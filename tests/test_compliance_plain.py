@@ -166,7 +166,7 @@ def test_a_number_over_its_limit_is_given_with_the_limit(kw: dict[str, object], 
 @pytest.mark.parametrize(
     ("kw", "words"),
     [
-        ({"foreign_filer": True}, "how many of its shares"),
+        ({"foreign_filer": True, "receivables": 0.0}, "how many of its shares"),
         ({"foreign_filer": True, "revenue": None}, "do not read its accounts yet"),
         ({"sic": None}, "could not match this company"),
         ({"revenue": None}, "could not read a number"),
@@ -178,7 +178,7 @@ def test_a_number_over_its_limit_is_given_with_the_limit(kw: dict[str, object], 
         ),
         (
             {"data_issues": ("price (last traded on 2026-10-30)",), "sic": None},
-            "no price for it since 30 October 2026",
+            "no longer trades: its last price is of 30 October 2026",
         ),
         (
             {

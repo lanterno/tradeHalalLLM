@@ -20,7 +20,7 @@ alcohol sales). Strict means the exclusion stands here as well.
   pass because a file could not be read. Such a "no" is a guess, so it fails the
   company that day and is not noted as the fund's word (``ScreenResult.funds``).
 * **Not a US company:** one that a halal fund of the world outside the United
-  States holds (``abroad``: SPWO, UMMA; ``held_abroad``), or that files as a
+  States holds (``abroad``: SPWO, UMMA; ``held_exactly``), or that files as a
   foreign issuer (``foreign``), is in neither parent index, however large
   (Shopify, Waste Connections, Toyota). Its absence says nothing, and that fund's
   own Shariah board passed it. A company on the S&P 500's own list is a US one
@@ -176,20 +176,28 @@ def held(view: IndexView, symbol: str, title: str) -> bool:
     return bool(key) and key in view.names
 
 
-def held_abroad(view: IndexView, symbol: str, title: str, *, foreign: bool = False) -> bool:
-    """``held``, for a halal fund of the world outside the United States.
+# A company's name on its filings -> its name on a fund's list, where the two differ by more
+# than the way they are written (each as ``full_name_key``; read on the lists of 2026-12-28).
+LISTED_AS: Final[Mapping[str, str]] = {
+    "alcon inc": "alcon ag",
+    "canadian natural resources ltd": "canadian nat res ltd",
+    "novo nordisk a s": "novo nordisk a",  # "A/S": the slash ends the name
+    "sanofi": "sanofi sa",
+}
 
-    Most of its lines carry no US ticker, and there a likeness of names proves too
-    little: the match lifts both US funds' word. So the whole name must agree,
-    except for a company that files as a foreign issuer, which a US index does not
-    hold anyway (Alcon Inc on its filings is Alcon AG on the list).
+
+def held_exactly(view: IndexView, symbol: str, title: str) -> bool:
+    """``held``, where a likeness of names proves too little.
+
+    So for a halal fund of the world outside the United States: most of its lines carry
+    no US ticker, and the match lifts both US funds' word. And for a foreign company on
+    any list: a fund's word is what lets it pass. The whole name must agree, or be the
+    one ``LISTED_AS`` gives.
     """
     if held_by_ticker(view, symbol) or held_as(view, symbol) is not None:
         return True
-    if foreign:
-        return held(view, symbol, title)
     key = full_name_key(title)
-    return bool(key) and key in view.full_names
+    return bool(key) and (key in view.full_names or LISTED_AS.get(key) in view.full_names)
 
 
 async def cusip_symbols(engine: AsyncEngine) -> dict[str, str]:
@@ -323,11 +331,7 @@ def apply_veto(
     caps.update({r.symbol: r.metrics.get("market_cap") for r in results})
     titles = {**{s: p.title for s, p in peers.items()}, **titles}
     funds = [
-        {
-            w.etf: HOLDS
-            for w in abroad
-            if held_abroad(w, r.symbol, titles.get(r.symbol, ""), foreign=r.symbol in foreign)
-        }
+        {w.etf: HOLDS for w in abroad if held_exactly(w, r.symbol, titles.get(r.symbol, ""))}
         for r in results
     ]
     elsewhere = [
@@ -345,7 +349,7 @@ def apply_veto(
                 floor = float(np.percentile(priced, SIZE_PERCENTILE))
         for i, r in enumerate(out):
             title, cap = titles.get(r.symbol, ""), caps.get(r.symbol)
-            if held(view, r.symbol, title):
+            if (held_exactly if r.symbol in foreign else held)(view, r.symbol, title):
                 funds[i][view.etf] = HOLDS
                 continue
             why = None
@@ -379,6 +383,7 @@ def require_board(
     views: Sequence[IndexView],
     *,
     ciks: Mapping[str, int | None] | None = None,
+    foreign: Collection[str] = (),
     as_of: date | None = None,
 ) -> list[ScreenResult]:
     """A pass in a mixed-activity sector stands only if a Shariah index holds it.
@@ -390,7 +395,8 @@ def require_board(
     size) the verdict is doubtful. With no index holdings on file for the date,
     every such pass is doubtful. A company named in ``exclusions.NEEDS_A_BOARD``
     (``ciks``) is treated the same whatever its code, and so is one whose business
-    nobody has read (``businesses_read``), from the day the others were (``as_of``).
+    nobody has read (``businesses_read``), from the day the others were (``as_of``). One
+    that has been read is not doubted for its code. ``foreign`` as for ``apply_veto``.
 
     What the activity is stays on every result (``ScreenResult.activity``), whatever
     failed it: it is often why a fund left the company out.
@@ -399,10 +405,12 @@ def require_board(
     out = []
     for r in results:
         cik = (ciks or {}).get(r.symbol)
-        activity = mixed_activity(sics.get(r.symbol), cik)
+        read = as_of is not None and businesses_read.cleared(cik, as_of)
+        activity = None if read else mixed_activity(sics.get(r.symbol), cik)
         r = replace(r, activity=activity)
         title = titles.get(r.symbol, "")
-        board = HOLDS in r.funds.values() or any(held(v, r.symbol, title) for v in views)
+        holds = held_exactly if r.symbol in foreign else held
+        board = HOLDS in r.funds.values() or any(holds(v, r.symbol, title) for v in views)
         if r.verdict == "halal" and not board:
             if activity is None and as_of is not None and not businesses_read.known(cik, as_of):
                 activity = UNREAD

@@ -39,7 +39,7 @@ from halal_trader.market_hours import MARKET_TZ
 logger = logging.getLogger(__name__)
 
 _MIN_INTERVAL_S = 0.12  # under EDGAR's 10 requests/second
-_FRAME_MEMO = 640  # parsed frames kept per client; one screen reads about 530
+_FRAME_MEMO = 640  # parsed frames kept per client; one screen reads about 590
 _FOREIGN_ANNUAL = {"20-F", "40-F"}
 _DOMESTIC_ANNUAL = {"10-K"}
 _RETRIES = 4  # after the first try: five in all

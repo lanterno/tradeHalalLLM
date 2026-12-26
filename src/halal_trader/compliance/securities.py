@@ -18,6 +18,10 @@ from typing import Final, Literal
 
 Kind = Literal["common", "fund", "depositary", "preferred"]
 
+# Companies whose US shares are depositary shares although they file 10-Ks like a US company.
+# Known by their number, so that a change of the listed name cannot make common stock of them.
+DEPOSITARY_10K: Final[dict[int, str]] = {1651308: "BeOne Medicines Ltd."}
+
 COMPANY: Final[frozenset[Kind]] = frozenset({"common", "depositary"})  # a share in a company
 
 _KINDS: Final[tuple[tuple[Kind, re.Pattern[str]], ...]] = (
