@@ -26,7 +26,7 @@ from halal_trader.market_hours import MARKET_TZ, last_close, now_eastern
 logger = logging.getLogger(__name__)
 
 MACRO_KINDS = frozenset({"cpi", "nfp", "fomc", "gdp"})
-_SOURCE_TIMEOUT_S = 90  # a look waits no longer for one source
+_SOURCE_TIMEOUT_S = 30  # a look waits no longer for one source
 _MACRO_DAYS = 7  # how far ahead a release is worth a line to somebody trading today
 
 

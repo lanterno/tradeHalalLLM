@@ -17,12 +17,18 @@ emits one :class:`Catalyst` per filing.
 * **Asked again at each look**: the submissions are kept ten minutes, a filing's
   acceptance time for good, the ticker map for a day. ``SecClient`` paces the
   requests under EDGAR's limit.
+* **A look waits little for it**, since the prices beside it grow old meanwhile:
+  each question is asked once, whatever Retry-After says, and the whole fetch ends
+  after ``_FETCH_S`` with what it has. www.sec.gov (the headers, the ticker map)
+  refuses more often than data.sec.gov (the filings): once it fails, it is left
+  alone for ``_WWW_REST_S`` and the list's times stand.
 * **A name EDGAR did not answer for is in ``unread``**, never shown as "no filing".
 * An empty ``user_agent`` (SEC wants a contact) turns the source off.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -41,6 +47,10 @@ logger = logging.getLogger(__name__)
 
 _FILINGS_TTL_S = 10 * 60
 _TICKER_MAP_TTL_S = 24 * 60 * 60
+_FETCH_S = 20.0  # the whole fetch; twenty names take about 3 s when EDGAR is well
+_FILINGS_S = 5.0  # one company's filings
+_WWW_S = 5.0  # everything asked of www.sec.gov in one fetch
+_WWW_REST_S = 40 * 60  # over two looks
 
 # A small lookup that turns 8-K item numbers into a short label so the
 # prompt can flag the most-actionable event types directly. The full
@@ -82,51 +92,72 @@ class EDGAREightKSource:
     _map_at: float | None = None  # when EDGAR's ticker map was read
     _filings: dict[int, tuple[float, dict[str, Any]]] = field(default_factory=dict)
     _accepted: dict[str, datetime] = field(default_factory=dict)  # accession -> when
+    _www_left: float = 0.0  # seconds this fetch may still wait for www.sec.gov
+    _www_rests_until: float = 0.0
 
     async def fetch(self, symbols: Sequence[str]) -> list[Catalyst]:
         self.unread = []
         if not symbols or not self.user_agent:
             return []
-        try:
-            await self._ensure_ciks([s.upper() for s in symbols])
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("EDGAR ticker-map fetch failed: %r", exc)
-            self.unread = [self.label]
-            return []
-
+        self._www_left = _WWW_S
+        wanted = list(dict.fromkeys(s.upper() for s in symbols))
         since = last_close(now_eastern())
-        out: list[Catalyst] = []
-        missed = []
-        for symbol in (s.upper() for s in symbols):
-            cik = self._ciks.get(symbol)
-            try:
-                if cik is None:
-                    raise LookupError("not in EDGAR's list of tickers")
-                out += await self._filed_since(symbol, cik, since)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("EDGAR 8-K fetch failed for %s: %r", symbol, exc)
-                missed.append(symbol)
-        if missed:
-            self.unread = [f"{self.label} of {', '.join(missed)}"]
-        return out
+        read: dict[str, list[Catalyst]] = {}
+        try:
+            async with asyncio.timeout(_FETCH_S):
+                await self._ensure_ciks(wanted)
+                for symbol in wanted:
+                    try:
+                        if (cik := self._ciks.get(symbol)) is None:
+                            raise LookupError("no company number for this ticker")
+                        read[symbol] = await self._filed_since(symbol, cik, since)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("EDGAR 8-K fetch failed for %s: %r", symbol, exc)
+        except TimeoutError:
+            logger.warning("EDGAR is slow: %d of %d names read", len(read), len(wanted))
+        if missed := [s for s in wanted if s not in read]:
+            self.unread = [f"{self.label} of {', '.join(missed)}" if read else self.label]
+        return [c for filings in read.values() for c in filings]
 
     async def _ensure_ciks(self, symbols: list[str]) -> None:
+        """Learn the company numbers it can; a name left without one is not read."""
         if self.ciks is not None and not all(s in self._ciks for s in symbols):
-            self._ciks.update(await self.ciks(symbols))
+            try:
+                self._ciks.update(await self.ciks(symbols))
+            except Exception as exc:  # noqa: BLE001 -- EDGAR's own map may still answer
+                logger.warning("Company numbers of the halal screen not read: %r", exc)
         if all(s in self._ciks for s in symbols):
             return
         if self._map_at is not None and time.monotonic() - self._map_at < _TICKER_MAP_TTL_S:
             return
-        companies = await self._get_sec().companies()
-        self._ciks = {ticker: c.cik for ticker, c in companies.items()} | self._ciks
-        self._map_at = time.monotonic()
+        companies = await self._ask_www(lambda sec: sec.companies())
+        if companies is not None:
+            self._ciks = {ticker: c.cik for ticker, c in companies.items()} | self._ciks
+            self._map_at = time.monotonic()
+
+    async def _ask_www[T](self, ask: Callable[[SecClient], Awaitable[T]]) -> T | None:
+        """An answer of www.sec.gov, or None: it failed, or did lately, or this
+        fetch has waited long enough for it."""
+        started = time.monotonic()
+        if started < self._www_rests_until or self._www_left <= 0:
+            return None
+        try:
+            async with asyncio.timeout(self._www_left):
+                return await ask(self._get_sec())
+        except (SecUnavailable, httpx.HTTPError, TimeoutError, ValueError) as exc:
+            logger.warning("www.sec.gov left alone for %d min: %r", _WWW_REST_S // 60, exc)
+            self._www_rests_until = time.monotonic() + _WWW_REST_S
+            return None
+        finally:
+            self._www_left -= time.monotonic() - started
 
     async def _filed_since(self, symbol: str, cik: int, since: datetime) -> list[Catalyst]:
         cached = self._filings.get(cik)
         if cached and time.monotonic() - cached[0] < _FILINGS_TTL_S:
             recent = cached[1]
         else:
-            payload = await self._get_sec().submissions(cik)
+            async with asyncio.timeout(_FILINGS_S):
+                payload = await self._get_sec().submissions(cik)
             if payload is None:
                 raise LookupError("EDGAR has no filings under this company")
             recent = payload["filings"]["recent"]
@@ -184,11 +215,9 @@ class EDGAREightKSource:
         """
         if accession in self._accepted:
             return self._accepted[accession], True
-        try:
-            at = await self._get_sec().acceptance(cik, accession) if accession else None
-        except (SecUnavailable, httpx.HTTPError) as exc:
-            logger.warning("EDGAR header of %s not read: %r", accession, exc)
-            at = None
+        at = None
+        if accession:
+            at = await self._ask_www(lambda sec: sec.acceptance(cik, accession))
         if at is not None:
             self._accepted[accession] = at
             return at, True
@@ -202,8 +231,8 @@ class EDGAREightKSource:
         if self._sec is None:
             if self._client is None:
                 self._client = httpx.AsyncClient(timeout=10.0)
-            # One retry: a look waits for this, and the next look asks again.
-            self._sec = SecClient(self.user_agent, client=self._client, retries=1, backoff_s=1.0)
+            # No retry: a look waits for this, and the next look asks again.
+            self._sec = SecClient(self.user_agent, client=self._client, retries=0)
         return self._sec
 
     async def aclose(self) -> None:

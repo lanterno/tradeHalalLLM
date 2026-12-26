@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 _API_BASE = "https://query2.finance.yahoo.com/v1/finance/search"
 _CACHE_TTL_S = 10 * 60  # under the 15-min cadence, so each look asks again
 _DEFAULT_NEWS_PER_SYMBOL = 5
-_HTTP_TIMEOUT_S = 10.0
+_HTTP_TIMEOUT_S = 5.0  # a look waits for this, up to the breaker's five times
 # Yahoo blocks Python's default user-agent. A plain browser UA is the
 # minimum that gets a 200 back.
 _UA = (

@@ -137,6 +137,31 @@ async def test_unknown_release_skipped() -> None:
     await src.aclose()
 
 
+@pytest.mark.asyncio
+async def test_a_monthly_release_without_a_next_date_is_named_as_not_known() -> None:
+    """January's CPI was missing from FRED's calendar, and the prompt said nothing of it."""
+    dates = {"release_dates": [{"date": _date(-9)}]}
+    src = _mock_source({FRED_RELEASE_IDS["cpi"]: dates}, enabled=("cpi",))
+    assert await src.fetch(["AAPL"]) == []
+    assert src.unread == ["the next date of the CPI (consumer prices)"]
+    await src.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_next_date_beyond_the_days_shown_is_known_and_not_shown() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["realtime_end"])
+        return httpx.Response(200, json={"release_dates": [{"date": _date(34)}]})
+
+    src = FREDReleaseCalendarSource(api_key="key", enabled_releases=("cpi",))
+    src._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert await src.fetch(["AAPL"]) == [] and src.unread == []
+    assert asked == [_date(45)]
+    await src.aclose()
+
+
 # ── HTTP error handling ──────────────────────────────────────────
 
 
@@ -254,7 +279,8 @@ def test_there_are_eight_meetings_a_year_on_weekdays() -> None:
 @pytest.mark.asyncio
 async def test_a_release_not_answered_for_is_named_and_asked_for_again() -> None:
     """A refusal used to be kept for six hours as "no dates"."""
-    answers = [httpx.Response(500), httpx.Response(200, json={"release_dates": []})]
+    known = httpx.Response(200, json={"release_dates": [{"date": _date(7)}]})
+    answers = [httpx.Response(500), known]
     src = FREDReleaseCalendarSource(api_key="key", enabled_releases=("cpi",))
     src._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: answers.pop(0)))
     await src.fetch(["AAPL"])

@@ -11,7 +11,10 @@
 The dates become :class:`Catalyst` rows, one per symbol asked for (the shadow
 engine keeps them per name); the prompt's formatter shows each once. A date stays
 until its own day is over in New York. A release FRED did not answer for is named
-in ``unread`` and asked for again at the next fetch.
+in ``unread`` and asked for again at the next fetch. So is one whose next date FRED
+does not list: all three come out every month, so ``_NEXT_WITHIN_DAYS`` without one
+is a calendar not yet filled in, not a quiet month (in December 2026 January's CPI
+and jobs report were missing, and nothing said so).
 """
 
 from __future__ import annotations
@@ -63,6 +66,8 @@ _TITLES = {
 _RELEASED_AT = {"cpi": time(8, 30), "nfp": time(8, 30), "gdp": time(8, 30), "fomc": time(14)}
 
 _CACHE_TTL_S = 6 * 60 * 60  # 6 hours
+_NEXT_WITHIN_DAYS = 45
+_HTTP_TIMEOUT_S = 5.0  # a look waits for this, once a release
 _API_BASE = "https://api.stlouisfed.org/fred"
 
 
@@ -105,6 +110,8 @@ class FREDReleaseCalendarSource:
                     )
                     self.unread.append(f"the dates of the {_TITLES[release]}")
                     continue
+                if not any(d >= today for d in days):
+                    self.unread.append(f"the next date of the {_TITLES[release]}")
             else:
                 continue
             dated += [(release, d) for d in days if today <= d <= last]
@@ -135,7 +142,9 @@ class FREDReleaseCalendarSource:
                 "include_release_dates_with_no_data": "true",
                 # FRED returns historical dates; we only want upcoming.
                 "realtime_start": today.isoformat(),
-                "realtime_end": (today + timedelta(days=self.look_ahead_days)).isoformat(),
+                "realtime_end": (
+                    today + timedelta(days=max(self.look_ahead_days, _NEXT_WITHIN_DAYS))
+                ).isoformat(),
                 "sort_order": "asc",
                 "limit": 50,
             },
@@ -155,7 +164,7 @@ class FREDReleaseCalendarSource:
         if self._client is None:
             import httpx
 
-            self._client = httpx.AsyncClient(timeout=10.0)
+            self._client = httpx.AsyncClient(timeout=_HTTP_TIMEOUT_S)
         return self._client
 
     async def aclose(self) -> None:
