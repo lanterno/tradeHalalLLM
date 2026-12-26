@@ -666,3 +666,57 @@ def test_the_verdict_is_negative_whenever_the_record_argues_against_the_pick():
     assert verdict(sufficient=True, conviction_ic=-0.57, avg_excess_5d=0.5) == "negative"
     assert verdict(sufficient=False, conviction_ic=None, avg_excess_5d=1.0) == "unproven"
     assert verdict(sufficient=True, conviction_ic=0.1, avg_excess_5d=1.0) == "positive"
+
+
+# ── when the pick was written ───────────────────────────────────────
+
+
+def _written(written: str) -> dict[str, Any]:
+    from datetime import datetime
+
+    return {"date": "2026-12-15", "created_at": datetime.fromisoformat(written)}
+
+
+def test_a_pick_is_never_scored_from_a_price_older_than_itself():
+    from halal_trader.recommendation.scorecard import _anchors
+
+    assert _anchors(_written("2026-12-15T14:05:00+00:00")) == ("2026-12-15", False)  # 09:05
+    assert _anchors(_written("2026-12-15T18:41:00+00:00")) == ("2026-12-15", True)  # 13:41
+    assert _anchors(_written("2026-12-15T22:00:00+00:00")) == ("2026-12-16", False)  # 17:00
+    assert _anchors({"date": "2026-12-15"}) == ("2026-12-15", False)
+
+
+def test_a_pick_made_in_the_session_buys_at_the_next_open():
+    days = [f"2026-12-{d}" for d in (14, 15, 16, 17, 18, 21, 22)]
+    ohlc = [(d, 100.0 + i, 110.0 + i, 95.0, 104.0 + i) for i, d in enumerate(days)]
+    before = _forward_outcomes(ohlc, "2026-12-15", target=113.0)
+    during = _forward_outcomes(ohlc, "2026-12-15", target=113.0, plan_next_open=True)
+    assert (before["entry_open"], during["entry_open"]) == (101.0, 102.0)
+    assert before["plan_return_5d"] == pytest.approx((113 / 101 - 1) * 100, abs=1e-3)
+    assert during["plan_return_5d"] == pytest.approx((113 / 102 - 1) * 100, abs=1e-3)
+    assert before[5] == during[5]  # the close of the day comes after the pick either way
+    # The next open has not come yet: no plan, and no error.
+    last = _forward_outcomes(ohlc, "2026-12-22", plan_next_open=True)
+    assert last["entry_open"] is None and "plan_return_5d" not in last
+
+
+async def test_the_picks_before_and_after_the_repair_stand_apart():
+    from datetime import date
+
+    from halal_trader.core.repair import Repair
+
+    rows = [
+        {"id": i, "date": d, "symbol": "A", "fwd_return_5d": f, "benchmark_return_5d": 1.0}
+        for i, (d, f) in enumerate([("2026-12-30", 3.0), ("2027-01-04", -1.0)])
+    ]
+
+    class Repo:
+        async def get_recent_recommendations(self, limit: int) -> list[dict[str, Any]]:
+            return rows
+
+    unset = await compute_scorecard(Repo(), mark=Repair(None))
+    assert unset["sides"] == {} and unset["n_scored"] == 2
+    sc = await compute_scorecard(Repo(), mark=Repair(date(2027, 1, 4)))
+    assert sc["sides"]["before"]["avg_excess_5d"] == 2.0
+    assert sc["sides"]["after"]["avg_excess_5d"] == -2.0
+    assert sc["repair"]["on"] == "2027-01-04"

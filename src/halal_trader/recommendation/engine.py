@@ -11,6 +11,7 @@ for the dashboard / CLI / API.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -21,9 +22,15 @@ from halal_trader.core.llm.factory import create_llm
 from halal_trader.core.llm.prompts import register as _register_prompt
 from halal_trader.db.repository import Repository
 from halal_trader.domain.ports import Broker
-from halal_trader.market_hours import today_eastern
+from halal_trader.market_hours import (
+    MARKET_OPEN,
+    effective_close_time,
+    is_trading_day,
+    now_eastern,
+    today_eastern,
+)
 from halal_trader.signals.indicators import compute_all
-from halal_trader.trading.bars import bars_to_klines
+from halal_trader.trading.bars import bars_to_klines, extract_bar_dicts
 
 logger = logging.getLogger(__name__)
 # How many of the screen's largest halal names the pick chooses from: liquid
@@ -85,6 +92,21 @@ thesis, and the stop must sit wide enough that ordinary 1-day noise (rng1d)
 cannot hit it.
 
 Pick the single most promising BUY for today and return the JSON object."""
+
+
+def _in_session(now: datetime) -> bool:
+    day = now.date()
+    return is_trading_day(day) and MARKET_OPEN <= now.time() < effective_close_time(day)
+
+
+def finished_bars(bars: Any, now: datetime) -> list[dict[str, Any]]:
+    """The daily bars without today's while its session runs: half a day's volume
+    beside whole days', and a price so far in the place of a close."""
+    rows = extract_bar_dicts(bars)
+    if not _in_session(now):
+        return rows
+    today = now.date().isoformat()
+    return [b for b in rows if str(b.get("t") or b.get("timestamp") or b.get("time"))[:10] < today]
 
 
 class DailyRecommendationEngine:
@@ -160,6 +182,7 @@ class DailyRecommendationEngine:
     async def _build_candidates(self, universe: list[str]) -> dict[str, dict[str, Any]]:
         """Per-symbol compact technical summary for the LLM context."""
         out: dict[str, dict[str, Any]] = {}
+        now = now_eastern()
         for sym in universe:
             try:
                 # 200 calendar days ≈ 138 trading bars — enough for the HAR
@@ -168,7 +191,7 @@ class DailyRecommendationEngine:
             except Exception as exc:  # noqa: BLE001 — skip a flaky symbol, keep the rest
                 logger.debug("recommendation: bars fetch failed for %s: %r", sym, exc)
                 continue
-            klines = bars_to_klines(bars)
+            klines = bars_to_klines(finished_bars(bars, now))
             if len(klines) < 20:
                 continue
             ind = compute_all(klines)
@@ -341,6 +364,12 @@ class DailyRecommendationEngine:
             band_semantics=band_semantics,
         )
         user += "\n\n" + factor_block
+        now = now_eastern()
+        if _in_session(now):
+            user += (
+                f"\n\nIt is {now:%H:%M} in New York and today's session has begun: every price "
+                "and figure above stops at the close before it."
+            )
         regime_block = await self._regime_block()
         if regime_block:
             user = regime_block + "\n\n" + user

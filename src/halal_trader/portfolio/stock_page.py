@@ -142,7 +142,8 @@ async def history(
 
 
 def quote(bars: list[DailyBar], *, now: datetime) -> dict[str, Any] | None:
-    """The newest close, its change, the 52-week range and the volume against usual."""
+    """The newest close, its change, the 52-week range and the volume against usual.
+    While the session is not ``complete``, its close and volume are those so far."""
     if not bars:
         return None
     last = bars[-1]
@@ -155,6 +156,8 @@ def quote(bars: list[DailyBar], *, now: datetime) -> dict[str, Any] | None:
         "complete": session_complete(last.day, now),
         "close": last.close,
         "change": last.close / prev.close - 1 if prev and prev.close else None,
+        # Beside a session not finished, whose "close" is only its price so far.
+        "previous": {"session": prev.day.isoformat(), "close": prev.close} if prev else None,
         "low_52w": min(b.low for b in year),
         "high_52w": max(b.high for b in year),
         "volume": last.volume,

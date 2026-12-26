@@ -113,6 +113,12 @@ export default function Recommendation() {
               {sc.conviction_mode.of} days, so it carries little information.
             </span>
           )}
+          {Object.entries(sc.sides ?? {}).map(([side, x]) => (
+            <span key={side} className="basis-full">
+              {side === "after" ? "After" : "Before"} the repair of its inputs: {x.n_scored} scored,{" "}
+              {pct(x.avg_excess_5d)} vs {sc.benchmark ?? "SPUS"} per 5 days
+            </span>
+          ))}
           {sc.n_duplicates ? (
             <span className="basis-full">
               One pick per day: {sc.n_duplicates} re-generated row{sc.n_duplicates === 1 ? "" : "s"} below
