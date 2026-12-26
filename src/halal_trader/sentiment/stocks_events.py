@@ -3,11 +3,18 @@
 Polls a news source and fires an emergency-cycle callback on a
 high-impact headline. Two design points:
 
-1. **A pluggable news source.** Alpaca's news API (Benzinga) is the
-   default since 2026-10-02 -- one request covers every symbol, and it is
-   the feed event research is backtested on, so the live reactor reads
-   what the backtests read. Finnhub (one request per symbol) is the
-   fallback for the trading watchlist when Alpaca fails.
+1. **A pluggable news source.** Alpaca's news API is the default since
+   2026-10-02 -- one request covers every symbol. Finnhub (one request per
+   symbol) is the fallback for the trading watchlist when Alpaca fails.
+
+   **Alpaca's feed is no longer the one event research was backtested on.**
+   Until 2026-11-16 it was Benzinga's, out within a minute or two of the
+   news; since then it is fiscal.ai's, sent in batches on the hour and half
+   hour and stamped with the batch's time (events/publishers.py). So a
+   headline's age here is the age of its *delivery*: the age bound below no
+   longer keeps old news out, and the reactor's record since then is not a
+   record of fast news. The scorer is told so. Nothing was scored from
+   2026-11-14 to 2026-12-14.
 
 2. **LLM-scored headlines, not exchange-vote sentiment.** Each new
    headline goes through a :class:`HeadlineClassifier` (default is
@@ -25,8 +32,9 @@ the reactor wins for time-sensitive moves.
 Since 2026-10-02 (the event-driven research plan, Phase 0) the reactor also
 **records** every headline it sees and every score it computes in the
 event store (events/store.py), including an observe-only list of halal
-names it scores but never trades, and it ignores headlines older than
-``max_headline_age_s``, telling the classifier each headline's age.
+names it scores but never trades, and it ignores headlines delivered more
+than ``max_headline_age_s`` ago, telling the classifier how long ago each was
+delivered, which company the ticker is, and when it last filed results.
 """
 
 from __future__ import annotations
@@ -44,6 +52,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from halal_trader.events.publishers import Background
 from halal_trader.events.store import EventRecord, EventRecorder, Score
 from halal_trader.sentiment import finnhub
 
@@ -89,7 +98,8 @@ class FinnhubNewsSource:
 
 
 class AlpacaNewsSource:
-    """Alpaca's news API (Benzinga): every symbol in one or a few requests."""
+    """Alpaca's news API: every symbol in one or a few requests. ``published_at`` is
+    when the feed sent the article, which can be hours after the news."""
 
     name = "alpaca"
 
@@ -179,6 +189,7 @@ class HeadlineClassifier(Protocol):
         headline: str,
         summary: str = "",
         published_at: datetime | None = None,
+        background: str = "",
     ) -> HeadlineClassification: ...
 
 
@@ -277,6 +288,7 @@ class StockNewsEventReactor:
             FinnhubNewsSource(api_key, spacing_s=per_symbol_request_spacing_s) if api_key else None
         )
         self._recorder = recorder
+        self._background = Background(recorder.engine) if recorder is not None else None
         self._pending: list[EventRecord] = []
         # Observe-only symbols: scored and recorded, never dispatched.
         self._observe_provider = observe_provider
@@ -550,6 +562,9 @@ class StockNewsEventReactor:
                 "summary": summary,
                 "url": url,
                 "publisher": str(item.get("source") or ""),
+                # Every symbol the article is filed under: the nightly scorer takes only
+                # headlines about a few, and one without the list reads as about none.
+                **({"symbols": list(item["symbols"])} if item.get("symbols") else {}),
                 "observe_only": symbol not in self._symbols,
                 "timestamp_known": published is not None,
             },
@@ -573,7 +588,13 @@ class StockNewsEventReactor:
             self._observe_count += 1
         try:
             cls = await self._classifier.classify(
-                symbol=symbol, headline=title, summary=summary, published_at=published
+                symbol=symbol,
+                headline=title,
+                summary=summary,
+                published_at=published,
+                background=await self._read_background(
+                    symbol, str(item.get("source") or ""), title, summary
+                ),
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("classifier failed for %s '%s': %r", symbol, title[:60], exc)
@@ -610,6 +631,17 @@ class StockNewsEventReactor:
             published_at=published.isoformat() if published else "",
             classification=cls,
         )
+
+    async def _read_background(
+        self, symbol: str, publisher: str, headline: str, summary: str
+    ) -> str:
+        if self._background is None:
+            return ""
+        try:
+            return await self._background.of(symbol, publisher, headline, summary)
+        except Exception as exc:  # noqa: BLE001 -- judged without it, as before
+            logger.debug("no background for %s: %r", symbol, exc)
+            return ""
 
 
 # ── Default LLM classifier ──────────────────────────────────────
@@ -677,7 +709,14 @@ class GPTHeadlineClassifier:
         "Negative-headline scores stay LOW even if material — this is a "
         "LONG-ONLY momentum reactor; we only act on bullish catalysts. "
         "Be conservative: rumours and analyst notes that just repackage "
-        "old news score <= 0.3."
+        "old news score <= 0.3. "
+        "The time given is when the feed sent the article, not when the news "
+        "broke. The feed sends in batches, usually one to two hours late, and "
+        "can send something weeks old: 'sent 0 minutes ago' is no sign of "
+        "fresh news. Where the company's last filing of results is given, judge "
+        "by that whether the results are dated. The feed also files some "
+        "foreign companies under a US ticker: an article about another company "
+        "than the one named does not move this stock."
     )
 
     def __init__(
@@ -794,6 +833,7 @@ class GPTHeadlineClassifier:
         headline: str,
         summary: str = "",
         published_at: datetime | None = None,
+        background: str = "",
     ) -> HeadlineClassification:
         # Guard 1: session-level quota breaker. Short-circuit (no API call)
         # unless the half-open window has elapsed — then fall through to probe.
@@ -805,10 +845,15 @@ class GPTHeadlineClassifier:
             self._total_short_circuits += 1
             return HeadlineClassification(score=0.0, scored=False)
 
-        prompt = f"Symbol: {symbol}\nHeadline: {headline}"
+        prompt = f"Symbol: {symbol}"
+        if background:
+            prompt += f"\n{background}"
+        prompt += f"\nHeadline: {headline}"
         if published_at is not None:
             age_min = max(0.0, (datetime.now(UTC) - published_at).total_seconds() / 60)
-            prompt += f"\nPublished: {published_at:%Y-%m-%d %H:%M} UTC ({age_min:.0f} minutes ago)"
+            prompt += (
+                f"\nSent by the feed: {published_at:%Y-%m-%d %H:%M} UTC ({age_min:.0f} minutes ago)"
+            )
         if summary:
             prompt += f"\nSummary: {summary[:500]}"
         # Count the attempt BEFORE the call so a hanging provider can't

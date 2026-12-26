@@ -27,7 +27,7 @@ class _Classifier:
         self.score, self.scored = score, scored
         self.calls: list[tuple[str, datetime | None]] = []
 
-    async def classify(self, *, symbol, headline, summary="", published_at=None):
+    async def classify(self, *, symbol, headline, summary="", published_at=None, background=""):
         self.calls.append((symbol, published_at))
         return HeadlineClassification(self.score, "earnings", "why", scored=self.scored)
 
@@ -193,3 +193,29 @@ async def test_observe_only_scoring_stops_at_its_own_daily_allowance() -> None:
     r._observe_cap = 2
     await r._scan_all_symbols()
     assert [s for s, _ in classifier.calls] == ["NFLX", "NFLX", "AAPL"]
+
+
+async def test_a_headline_is_stored_with_its_articles_symbols(engine: AsyncEngine) -> None:
+    """Without the list the nightly scorer reads it as about no company, for good."""
+    item = _item(1) | {"symbols": ["NVDA", "AMD"]}
+    bare = {k: v for k, v in _item(2).items() if k != "symbols"}
+    reactor = _reactor(_Source([("NVDA", item), ("NVDA", bare)]), _Classifier(), engine)
+    await reactor._scan_all_symbols()
+    async with engine.connect() as conn:
+        rows = await conn.execute(text("SELECT payload FROM events ORDER BY source_id"))
+        first, second = rows.scalars()
+    assert first["symbols"] == ["NVDA", "AMD"] and "symbols" not in second
+
+
+async def test_a_time_is_told_as_the_feeds_and_not_the_newss() -> None:
+    llm = AsyncMock()
+    llm.generate_json.return_value = {"score": 0.1}
+    now = datetime.now(UTC)
+    await GPTHeadlineClassifier(llm).classify(
+        symbol="FN", headline="h", published_at=now, background="Company: Fabrinet"
+    )
+    prompt = llm.generate_json.await_args.args[0]
+    assert "Company: Fabrinet\nHeadline: h\nSent by the feed: " in prompt
+    assert "Published" not in prompt
+    system = llm.generate_json.await_args.kwargs["system"]
+    assert "when the feed sent the article, not when the news broke" in system

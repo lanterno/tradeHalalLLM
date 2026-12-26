@@ -51,8 +51,16 @@ class EventRecorder:
         # reactor never does.
         self._raise = raise_errors
 
+    @property
+    def engine(self) -> AsyncEngine:
+        return self._engine
+
     async def record(self, records: Sequence[EventRecord]) -> int:
-        """Store events (first sighting wins) and their scores; returns events written."""
+        """Store events (first sighting wins) and their scores; returns events written.
+
+        A later sighting adds one thing: the article's symbols, where the first had no list.
+        Readers take only headlines about a few companies, and one without a list reads as
+        about none."""
         if not records:
             return 0
         written = 0
@@ -65,7 +73,12 @@ class EventRecorder:
                                 "INSERT INTO events (source, source_id, kind, symbol, "
                                 "published_at, seen_at, payload) VALUES (:src, :sid, :k, :sym, "
                                 ":pub, :seen, CAST(:p AS JSONB)) ON CONFLICT ON CONSTRAINT "
-                                "uq_events_source_item DO UPDATE SET source = EXCLUDED.source "
+                                "uq_events_source_item DO UPDATE SET payload = CASE "
+                                "WHEN EXCLUDED.payload ? 'symbols' "
+                                "AND NOT coalesce(events.payload, '{}'::jsonb) ? 'symbols' "
+                                "THEN coalesce(events.payload, '{}'::jsonb) || "
+                                "jsonb_build_object('symbols', EXCLUDED.payload->'symbols') "
+                                "ELSE events.payload END "
                                 "RETURNING id, (xmax = 0) AS inserted"
                             ),
                             {
