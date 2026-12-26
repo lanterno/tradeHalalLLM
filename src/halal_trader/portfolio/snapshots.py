@@ -12,13 +12,20 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.core.num import to_float
+from halal_trader.market_hours import (
+    MARKET_OPEN,
+    MARKET_TZ,
+    effective_close_time,
+    is_trading_day,
+    previous_trading_day,
+)
 
 BENCHMARKS = ("SPUS", "HLAL", "SPY")
 
@@ -136,11 +143,29 @@ async def snapshot_quotes(
     return len(rows)
 
 
-async def benchmark_moves(engine: AsyncEngine, today: date) -> list[dict[str, Any]]:
-    """Each benchmark's price and move: the bot's quote while it is today's
-    (``live``), else the last two stored closes."""
-    from halal_trader.market_hours import MARKET_TZ
+# A quote older than this is not the price now, session or not.
+LIVE_FOR = timedelta(minutes=10)
 
+
+def _session_of(taken_at: datetime) -> date:
+    """The session a quote's price belongs to: the one open, or the last that was."""
+    at = taken_at.astimezone(MARKET_TZ)
+    if is_trading_day(at.date()) and at.time() >= MARKET_OPEN:
+        return at.date()
+    return previous_trading_day(at.date())
+
+
+async def benchmark_moves(engine: AsyncEngine, now: datetime) -> list[dict[str, Any]]:
+    """Each benchmark's price and its move from the close before.
+
+    The stored closes are the whole market's; the bot's quote is one exchange's
+    (``source`` "iex": 1 to 6% of the volume, and on HLAL often far from the
+    market's price). So the quote is shown only while a session has no stored
+    close yet, and is ``live`` only while that session is open and it is fresh."""
+    local = now.astimezone(MARKET_TZ)
+    is_open = is_trading_day(local.date()) and MARKET_OPEN <= local.time() < effective_close_time(
+        local.date()
+    )
     async with engine.connect() as conn:
         quotes = {r.symbol: r for r in await conn.execute(text("SELECT * FROM quotes"))}
         closes: dict[str, list[tuple[date, float]]] = {}
@@ -158,12 +183,13 @@ async def benchmark_moves(engine: AsyncEngine, today: date) -> list[dict[str, An
     for symbol in BENCHMARKS:
         q = quotes.get(symbol)
         hist = sorted(closes.get(symbol, []))
-        if q is not None and q.taken_at.astimezone(MARKET_TZ).date() == today:
-            price, prev, as_of, live = float(q.price), q.prev_close, q.taken_at.isoformat(), True
-        elif q is not None and hist and q.taken_at.astimezone(MARKET_TZ).date() > hist[-1][0]:
-            price, prev, as_of, live = float(q.price), q.prev_close, q.taken_at.isoformat(), False
+        if q is not None and (not hist or _session_of(q.taken_at) > hist[-1][0]):
+            price, prev, as_of = float(q.price), q.prev_close, q.taken_at.isoformat()
+            live, source = is_open and now - q.taken_at <= LIVE_FOR, "iex"
+            if hist and hist[-1][0] == previous_trading_day(_session_of(q.taken_at)):
+                prev = hist[-1][1]  # the whole market's close before, not the exchange's
         elif hist:
-            price, as_of, live = hist[-1][1], hist[-1][0].isoformat(), False
+            price, as_of, live, source = hist[-1][1], hist[-1][0].isoformat(), False, "close"
             prev = hist[-2][1] if len(hist) > 1 else None
         else:
             continue
@@ -174,6 +200,7 @@ async def benchmark_moves(engine: AsyncEngine, today: date) -> list[dict[str, An
                 "change_pct": round(price / float(prev) - 1, 5) if prev else None,
                 "as_of": as_of,
                 "live": live,
+                "source": source,
             }
         )
     return out

@@ -49,6 +49,15 @@ function Check({
   );
 }
 
+/** The days the broker booked a split late: the account read too low until it did. */
+function lateSplits(r: CoreStatus["readiness"]): string {
+  if (!r.late_splits.length || r.tracking_error_without === null) return "";
+  const days = r.late_splits
+    .map((s) => `${s.symbol} split ${formatDay(s.split_on)}, booked ${formatDay(s.booked_on)}`)
+    .join("; ");
+  return `; ${formatPct(r.tracking_error_without, 2)} without the days a split was booked late (${days})`;
+}
+
 export function GatePanel({ data }: { data: CoreStatus }) {
   const r = data.readiness;
   const te = r.tracking_error;
@@ -130,7 +139,7 @@ export function GatePanel({ data }: { data: CoreStatus }) {
           detail={
             te === null
               ? "needs a few days of the account beside its book"
-              : `${formatPct(te, 2)} a year against the forward book`
+              : `${formatPct(te, 2)} a year against the forward book${lateSplits(r)}`
           }
           progress={te === null ? undefined : 1 - te / r.max_tracking_error}
           when="once measurable"

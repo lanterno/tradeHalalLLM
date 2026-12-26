@@ -37,8 +37,9 @@ function shortDay(iso: string): string {
 function benchmarkNote(benchmarks: HomeStatus["market"]["benchmarks"], open: boolean): string {
   const first = benchmarks[0];
   if (!first) return "";
-  if (open && first.live) return "Live, refreshed every minute · change vs the previous close";
-  if (!first.as_of.includes("T")) return `Close of ${shortDay(first.as_of)}`;
+  if (first.source === "close") return `Whole market's close of ${shortDay(first.as_of)}`;
+  if (open && first.live)
+    return "Live from one exchange (IEX), refreshed every minute: HLAL trades little there and can be off by a point";
   const at = new Date(first.as_of);
   const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "America/New_York" });
   const day = at.toLocaleDateString("en-US", {
@@ -47,7 +48,7 @@ function benchmarkNote(benchmarks: HomeStatus["market"]["benchmarks"], open: boo
     month: "short",
     timeZone: "America/New_York",
   });
-  return `Last price ${day}, ${time} ET · change vs the previous close`;
+  return `Last price on one exchange (IEX), ${day}, ${time} ET, until the market's close is stored`;
 }
 
 export function MarketPanel({ market }: { market: HomeStatus["market"] }) {
