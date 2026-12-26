@@ -95,6 +95,9 @@ def test_what_is_missing_is_not_known() -> None:
 
 def test_an_old_last_trade_says_its_age() -> None:
     assert "$135.23 (12 min old)" in _market(NVDA=_snap(135.23, NOW - timedelta(minutes=12)))
+    # A slow source between the snapshots and the prompt ages every price.
+    assert "$135.23 (2 min old)" in _market(NVDA=_snap(135.23, NOW - timedelta(seconds=95)))
+    assert "min old" not in _market(NVDA=_snap(135.23, NOW - timedelta(seconds=40)))
 
 
 def test_a_sector_shows_how_its_names_move_together() -> None:
@@ -106,8 +109,22 @@ def test_a_sector_shows_how_its_names_move_together() -> None:
         sectors={"NVDA": "Technology", "AMD": "Technology"},
         now=NOW,
     )
-    assert "Technology (average of the 2 names below: " in text
+    assert "Technology (average of the 2 companies below: " in text
     assert "+1.00% since the open):" in text
+
+
+def test_two_share_classes_count_once_in_their_sectors_average() -> None:
+    names = {"GOOG": NVDA, "GOOGL": NVDA, "META": NVDA}
+    text = _format_market(
+        ["GOOG", "GOOGL", "META"],
+        {"GOOG": _snap(133.90 * 0.97), "GOOGL": _snap(133.90 * 0.97), "META": _snap(133.90)},
+        Tape(TODAY, through=TAPE.through, names=names),
+        sectors=dict.fromkeys(names, "Media"),
+        now=NOW,
+    )
+    assert "Media (average of the 2 companies below: " in text
+    assert "-1.50% since the open):" in text  # not -2.00%
+    assert "  GOOG: " in text and "  GOOGL: " in text
 
 
 def test_the_sessions_before_today_on_one_line() -> None:

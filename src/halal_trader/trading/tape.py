@@ -17,6 +17,7 @@ A figure that could not be read is None, never nought.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -45,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 _DAYS_BACK = timedelta(days=14)  # calendar days holding the few sessions shown
 _MINUTE = timedelta(minutes=1)
+_USUAL_TIMEOUT_S = 30  # in a look; without it only the volume is not known
 
 
 class Bars(Protocol):
@@ -173,22 +175,36 @@ def today_so_far(
     )
 
 
-@dataclass(slots=True)
-class _Past:
-    """What does not change during a session: the days before, and the usual volume."""
+@dataclass(frozen=True, slots=True)
+class _Past[T]:
+    """Something that does not change during a session, by symbol."""
 
     today: date
     symbols: frozenset[str]
-    days: dict[str, tuple[DailyBar, ...]]
-    usual: dict[str, list[float]]  # mean volume through the end of each quarter
+    of: dict[str, T]
+
+    def covers(self, wanted: frozenset[str], today: date) -> bool:
+        return self.today == today and wanted <= self.symbols
 
 
 class TapeReader:
-    """Reads the tape at each look; the past is read once a day."""
+    """Reads the tape at each look; the past is read once a day.
+
+    The usual volume takes 45 days of bars, nearly 20 seconds, and no figure needs
+    it before the first quarter hour can be read, at 10:00. So the first look leaves
+    it, and :meth:`prepare` reads it once that look's decision is made.
+    """
 
     def __init__(self, market: Bars) -> None:
         self._market = market
-        self._past: _Past | None = None
+        self._days: _Past[tuple[DailyBar, ...]] | None = None
+        self._usual: _Past[list[float]] | None = None
+        self._last: tuple[frozenset[str], date] | None = None  # what the last look asked
+
+    async def prepare(self) -> None:
+        """Read what the coming looks will need, outside any look. Raises on failure."""
+        if self._last is not None:
+            await self._read_usual(*self._last)
 
     async def read(
         self, symbols: Iterable[str], *, now: datetime, daily: Mapping[str, Any]
@@ -198,13 +214,12 @@ class TapeReader:
         now = now.astimezone(MARKET_TZ)
         today = now.date()
         wanted = frozenset(s.upper() for s in symbols) | {BENCHMARK}
+        self._last = (wanted, today)
         tape = from_daily(daily, today=today)
-        usual: dict[str, list[float]] = {}
         try:
-            past = await self._read_past(wanted, today)
-            usual = past.usual
+            days = await self._read_days(wanted, today)
             names = dict(tape.names)
-            names.update({s: NameTape(days=d) for s, d in past.days.items() if d})
+            names.update({s: NameTape(days=d) for s, d in days.items() if d})
             tape = replace(tape, names=names)
         except Exception as exc:  # noqa: BLE001 -- shown as not known; tried again next look
             logger.warning("The sessions before today could not be read: %r", exc)
@@ -224,6 +239,13 @@ class TapeReader:
             return replace(tape, unread=True)
 
         done = finished_quarters(opened, through)
+        usual: dict[str, list[float]] = {}
+        if done:
+            try:
+                async with asyncio.timeout(_USUAL_TIMEOUT_S):
+                    usual = await self._read_usual(wanted, today)
+            except Exception as exc:  # noqa: BLE001 -- shown as not known
+                logger.warning("The usual volume could not be read: %r", exc)
         names = dict(tape.names)
         for symbol in wanted:
             so_far, volume = today_so_far(minutes.get(symbol, []), opened=opened, through=through)
@@ -235,36 +257,39 @@ class TapeReader:
             )
         return Tape(today, through=through, names=names)
 
-    async def _read_past(self, wanted: frozenset[str], today: date) -> _Past:
-        past = self._past
-        if past is not None and past.today == today and wanted <= past.symbols:
-            return past
-        days: dict[str, list[DailyBar]] = {}
-        for bar in await self._market.daily_bars(
-            wanted, start=today - _DAYS_BACK, adjustment="split"
-        ):
-            if bar.day < today:
-                days.setdefault(bar.symbol, []).append(bar)
-        quarters = await self._market.minute_bars_many(
-            wanted,
-            start=datetime.combine(today - WARM_UP, time(), UTC),
-            end=datetime.combine(today, time(), MARKET_TZ),
-            timeframe="15Min",
-            adjustment="split",
-        )
-        usual = {}
-        for symbol, raw in quarters.items():
-            sessions = [s for d, s in sorted(sessions_of(raw).items()) if d < today]
-            last = sessions[-VOLUME_LOOKBACK:]
-            if len(last) == VOLUME_LOOKBACK:
-                usual[symbol] = [
-                    sum(volumes) / VOLUME_LOOKBACK
-                    for volumes in zip(*(s.cumvol for s in last), strict=True)
-                ]
-        self._past = _Past(
-            today,
-            wanted,
-            {s: tuple(sorted(b, key=lambda x: x.day)) for s, b in days.items()},
-            usual,
-        )
-        return self._past
+    async def _read_days(
+        self, wanted: frozenset[str], today: date
+    ) -> dict[str, tuple[DailyBar, ...]]:
+        """The few sessions before today, oldest first."""
+        if self._days is None or not self._days.covers(wanted, today):
+            days: dict[str, list[DailyBar]] = {}
+            for bar in await self._market.daily_bars(
+                wanted, start=today - _DAYS_BACK, adjustment="split"
+            ):
+                if bar.day < today:
+                    days.setdefault(bar.symbol, []).append(bar)
+            ordered = {s: tuple(sorted(b, key=lambda x: x.day)) for s, b in days.items()}
+            self._days = _Past(today, wanted, ordered)
+        return self._days.of
+
+    async def _read_usual(self, wanted: frozenset[str], today: date) -> dict[str, list[float]]:
+        """Each name's mean volume through the end of each quarter hour."""
+        if self._usual is None or not self._usual.covers(wanted, today):
+            quarters = await self._market.minute_bars_many(
+                wanted,
+                start=datetime.combine(today - WARM_UP, time(), UTC),
+                end=datetime.combine(today, time(), MARKET_TZ),
+                timeframe="15Min",
+                adjustment="split",
+            )
+            usual = {}
+            for symbol, raw in quarters.items():
+                sessions = [s for d, s in sorted(sessions_of(raw).items()) if d < today]
+                last = sessions[-VOLUME_LOOKBACK:]
+                if len(last) == VOLUME_LOOKBACK:
+                    usual[symbol] = [
+                        sum(volumes) / VOLUME_LOOKBACK
+                        for volumes in zip(*(s.cumvol for s in last), strict=True)
+                    ]
+            self._usual = _Past(today, wanted, usual)
+        return self._usual.of

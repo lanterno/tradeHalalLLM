@@ -106,6 +106,21 @@ async def test_a_failed_post_cycle_reconcile_is_a_warning(monkeypatch, caplog):
     )
 
 
+async def test_the_next_looks_volume_is_read_after_this_ones_orders(monkeypatch, caplog):
+    svc = _make_service()
+    svc._tape_reader = MagicMock(prepare=AsyncMock(side_effect=RuntimeError("down")))
+    done = []
+    svc._run_cycle_impl = AsyncMock(
+        side_effect=lambda: done.append(svc._tape_reader.prepare.await_count)
+    )
+    monkeypatch.setattr(svc, "_pre_cycle_checks", AsyncMock(return_value=True))
+    monkeypatch.setattr(svc, "_should_halt", AsyncMock(return_value=False))
+    with caplog.at_level("WARNING", logger="halal_trader.trading.cycle"):
+        await svc.run_cycle()
+    assert done == [0] and svc._tape_reader.prepare.await_count == 1
+    assert "not read ahead" in caplog.text and "cycle failed" not in caplog.text
+
+
 def test_constructor_threads_through_optional_kwargs():
     """The kwargs added across recent parity work all stick."""
     notifier = MagicMock()

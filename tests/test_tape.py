@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -132,7 +133,37 @@ async def test_the_first_looks_know_yesterday_and_not_today(hour: int, minute: i
     assert tape.through is None and not tape.unread
     assert tape.prev_close("AAPL") == 105
     assert tape.of("AAPL").open is None and tape.chased("AAPL", 200) is None
-    assert "1Min" not in [timeframe for timeframe, _ in market.asked]
+    # Nor does it wait for 45 days of volume that none of its lines can use.
+    assert market.asked == []
+
+
+async def test_the_usual_volume_is_read_after_the_first_look_for_the_coming_ones() -> None:
+    market = _Market()
+    reader = TapeReader(market)
+    await reader.prepare()  # before any look there is nothing to prepare
+    assert market.asked == []
+    await reader.read(["AAPL"], now=OPEN, daily={})
+    await reader.prepare()
+    assert [t for t, _ in market.asked] == ["15Min"]
+    tape = await reader.read(["AAPL"], now=OPEN + timedelta(minutes=30, seconds=5), daily={})
+    assert [t for t, _ in market.asked] == ["15Min", "1Min"]
+    assert tape.of("AAPL").volume_ratio is not None
+
+
+async def test_a_usual_volume_that_hangs_costs_only_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Hangs(_Market):
+        async def minute_bars_many(self, symbols: Any, **kw: Any) -> Any:
+            if kw.get("timeframe") == "15Min":
+                await asyncio.sleep(3600)
+            return await super().minute_bars_many(symbols, **kw)
+
+    monkeypatch.setattr("halal_trader.trading.tape._USUAL_TIMEOUT_S", 0.01)
+    async with asyncio.timeout(5):
+        tape = await _read(_Hangs(), 10, 36)
+    assert not tape.unread
+    assert tape.of("AAPL").open == 100 and tape.of("AAPL").volume_ratio is None
 
 
 async def test_the_ten_oclock_look_has_the_first_quarter() -> None:

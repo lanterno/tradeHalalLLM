@@ -146,14 +146,22 @@ class TradingCycleService(BaseCycleService):
         return False
 
     async def _post_cycle(self) -> None:
-        """Run a reconciliation pass after each cycle (cheap; cycle is 15-min)."""
-        if self._engine is None:
-            return
+        """After the orders: reconcile (cheap), then read what the next look needs."""
+        if self._engine is not None:
+            await self._reconcile(self._engine)
+        if self._tape_reader is not None:
+            try:
+                async with asyncio.timeout(_TAPE_TIMEOUT_S):
+                    await self._tape_reader.prepare()
+            except Exception as exc:  # noqa: BLE001 — the next look reads it itself
+                logger.warning("The usual volume was not read ahead: %r", exc)
+
+    async def _reconcile(self, engine: AsyncEngine) -> None:
         try:
             from halal_trader.core.reconcile import reconcile_stocks
 
             await reconcile_stocks(
-                engine=self._engine,
+                engine=engine,
                 broker=self._broker,
                 alerts=self._alerts,
             )

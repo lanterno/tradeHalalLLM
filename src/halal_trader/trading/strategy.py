@@ -629,7 +629,7 @@ def _market_line(symbol: str, snapshot: Any, tape: Tape, now: datetime) -> _Line
         price = None
     else:
         old = (now - at).total_seconds() / 60 if at else 0.0
-        head = f"  {symbol}: ${price:.2f}" + (f" ({old:.0f} min old)" if old >= 2 else "")
+        head = f"  {symbol}: ${price:.2f}" + (f" ({old:.0f} min old)" if old >= 1 else "")
     since_close, since_open = _move(price, close), _move(price, name.open)
     base = f" (${close:.2f})" if close else ""
     head += f" | since the last close{base}: {_pct(since_close)}"
@@ -668,8 +668,8 @@ def _format_market(
     that traded. Ten of that day's 26 looks gave wide quotes as a reason.
     """
     lines = [
-        "Each name's first line is live: its last trade on one exchange, seconds old unless an "
-        "age is shown."
+        "Each name's first line is live: its last trade on one exchange, under a minute old "
+        "unless an age is shown."
     ]
     if tape.through is not None:
         quarter = tape.quarter()
@@ -714,13 +714,18 @@ def _format_market(
     for sector, names in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
         rows = [_market_line(s, snapshots.get(s), tape, now) for s in names]
         title = sector
-        if len(rows) > 1:
+        # One line a company: two share classes would count it twice.
+        by_company = {
+            SHARE_CLASSES.get(s.upper(), s.upper()): r for s, r in zip(names, rows, strict=True)
+        }
+        if len(by_company) > 1:
+            each = list(by_company.values())
             title += (
-                f" (average of the {len(rows)} names below: "
-                f"{_mean([r.since_close for r in rows])} since the last close"
+                f" (average of the {len(each)} companies below: "
+                f"{_mean([r.since_close for r in each])} since the last close"
             )
             if tape.through is not None:
-                title += f", {_mean([r.since_open for r in rows])} since the open"
+                title += f", {_mean([r.since_open for r in each])} since the open"
             title += ")"
         lines.append(f"{title}:")
         lines += [r.text for r in rows]
