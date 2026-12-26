@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from halal_trader.core.num import to_float
 from halal_trader.trading.bars import Snapshot, parse_snapshot
 
@@ -31,6 +33,42 @@ def test_every_envelope_and_key_style_reads_the_same() -> None:
         {"aapl": CAMEL} | {"AAPL": CAMEL},
     ):
         assert parse_snapshot(payload, "AAPL") == EXPECTED
+
+
+def _nvda(traded_at: str) -> dict[str, object]:
+    """NVDA at the 09:30 look of 2026-12-24: Alpaca's daily bar is still the 23rd's."""
+    return {
+        "latestTrade": {"p": 140.19, "t": traded_at},
+        "dailyBar": {"o": 133.9, "c": 140.81, "v": 5e6, "t": "2026-12-23T05:00:00Z"},
+        "prevDailyBar": {"c": 134.93, "t": "2026-12-22T05:00:00Z"},
+    }
+
+
+def test_seconds_after_the_open_the_previous_close_is_yesterdays() -> None:
+    """The bot read +3.8% where the truth was -0.4%, at every 09:30 look."""
+    s = parse_snapshot({"NVDA": _nvda("2026-12-24T14:30:04.123456789Z")}, "NVDA")
+    assert s is not None and s.prev_close == 140.81
+    assert s.daily_open is None and s.daily_volume is None  # today has none yet
+    assert s.daily_close == 140.81
+
+
+def test_after_the_close_the_day_is_still_the_last_trades_own() -> None:
+    """Friday evening or Sunday, the move is Friday's, from Thursday's close."""
+    s = parse_snapshot(_nvda("2026-12-24T00:30:00Z"), "NVDA")  # 19:30 on the 23rd
+    assert s is not None and s.prev_close == 134.93 and s.daily_open == 133.9
+
+
+def test_the_reactors_move_is_todays_or_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import date
+
+    from halal_trader.trading.executor import TradeExecutor
+
+    monkeypatch.setattr("halal_trader.market_hours.today_eastern", lambda: date(2026, 12, 24))
+    executor = TradeExecutor.__new__(TradeExecutor)
+    move = executor._extract_intraday_change_pct(_nvda("2026-12-24T14:30:04Z"), "NVDA")
+    assert move == pytest.approx(140.19 / 140.81 - 1)
+    # A last trade of the evening before confirms nothing about today.
+    assert executor._extract_intraday_change_pct(_nvda("2026-12-24T00:30:00Z"), "NVDA") is None
 
 
 def test_missing_and_unparseable_fields_are_none() -> None:

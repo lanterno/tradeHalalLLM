@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from halal_trader.core.num import to_float
 from halal_trader.domain.models import Kline
+from halal_trader.market_hours import MARKET_TZ
 from halal_trader.signals.indicators import compute_all
 
 logger = logging.getLogger(__name__)
@@ -118,7 +120,15 @@ def bars_to_klines(bars_for_symbol: Any) -> list[Kline]:
 @dataclass(frozen=True, slots=True)
 class Snapshot:
     """One symbol's Alpaca snapshot, whatever shape it came in (each field None
-    when absent or unparseable)."""
+    when absent or unparseable).
+
+    ``prev_close`` is the close before the session of the last trade. Seconds
+    after the open that session has no daily bar yet: Alpaca's ``dailyBar`` is
+    still the session before, and ``prevDailyBar`` the one before that. The
+    previous close is then ``dailyBar``'s, and the new session has no open and no
+    volume (``daily_close`` stays the last session's). Until 2026-12 every 09:30
+    look measured the day's move from the close of two sessions ago.
+    """
 
     last_trade: float | None
     bid: float | None
@@ -128,6 +138,7 @@ class Snapshot:
     daily_close: float | None
     daily_volume: float | None
     prev_close: float | None
+    last_trade_at: datetime | None = None
 
 
 def _field(entry: dict[str, Any], nodes: tuple[str, ...], keys: tuple[str, ...]) -> float | None:
@@ -139,6 +150,20 @@ def _field(entry: dict[str, Any], nodes: tuple[str, ...], keys: tuple[str, ...])
                 value = to_float(inner.get(key))
                 if value is not None:
                     return value
+    return None
+
+
+def _time(entry: dict[str, Any], nodes: tuple[str, ...]) -> datetime | None:
+    """The first node's timestamp, or None when it has none that can be read."""
+    for node in nodes:
+        inner = entry.get(node)
+        raw = inner.get("t", inner.get("timestamp")) if isinstance(inner, dict) else None
+        if raw:
+            try:
+                at = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            return at if at.tzinfo is not None else None
     return None
 
 
@@ -161,15 +186,24 @@ def parse_snapshot(payload: Any, symbol: str) -> Snapshot | None:
     if entry is None:
         return None
     daily = ("dailyBar", "daily_bar")
+    traded_at = _time(entry, ("latestTrade", "latest_trade", "trade"))
+    daily_at = _time(entry, daily)
+    between = (
+        traded_at is not None
+        and daily_at is not None
+        and daily_at.astimezone(MARKET_TZ).date() < traded_at.astimezone(MARKET_TZ).date()
+    )
+    before = daily if between else ("prevDailyBar", "prev_daily_bar")
     return Snapshot(
         last_trade=_field(entry, ("latestTrade", "latest_trade", "trade"), ("p", "price")),
         bid=_field(entry, ("latestQuote", "latest_quote"), ("bp", "bid_price")),
         ask=_field(entry, ("latestQuote", "latest_quote"), ("ap", "ask_price")),
         minute_close=_field(entry, ("minuteBar", "minute_bar"), ("c", "close")),
-        daily_open=_field(entry, daily, ("o", "open")),
+        daily_open=None if between else _field(entry, daily, ("o", "open")),
         daily_close=_field(entry, daily, ("c", "close")),
-        daily_volume=_field(entry, daily, ("v", "volume")),
-        prev_close=_field(entry, ("prevDailyBar", "prev_daily_bar"), ("c", "close")),
+        daily_volume=None if between else _field(entry, daily, ("v", "volume")),
+        prev_close=_field(entry, before, ("c", "close")),
+        last_trade_at=traded_at,
     )
 
 
