@@ -187,6 +187,28 @@ async def test_a_risk_engine_halt_stops_the_cycle_before_the_llm(
     assert svc.last_risk_snapshot is not None and svc.last_risk_snapshot["is_halted"] is True
 
 
+async def test_a_failed_risk_engine_halts_alerts_and_never_shows_the_last_looks_figures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from halal_trader.trading import risk
+
+    def fails(**_: Any) -> Any:
+        raise RuntimeError("no such column")
+
+    monkeypatch.setattr(risk, "evaluate_stock_risk", fails)
+    svc, _, strategy, executor = _service(symbols=["AAPL"], plan=_buy("AAPL"))
+    svc._alerts = AsyncMock()
+    svc.last_risk_snapshot = {"is_halted": False, "summary": "from the look before"}
+
+    await svc._run_cycle_impl()
+
+    assert strategy.calls == [] and executor.plans == []
+    assert svc.last_risk_halt == "the risk engine failed"
+    assert svc.last_risk_snapshot == {"is_halted": True, "halt_reason": "the risk engine failed"}
+    svc._alerts.notify.assert_awaited_once()
+    assert svc._alerts.notify.await_args.args[0] == "stock.risk_engine.failed"
+
+
 async def _store(engine: AsyncEngine, *trades: Trade) -> None:
     async with AsyncSession(engine) as session:
         session.add_all(trades)

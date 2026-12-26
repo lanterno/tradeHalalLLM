@@ -301,6 +301,16 @@ class TradingCycleService(BaseCycleService):
         self.last_risk_halt = (
             str(getattr(rs, "halt_reason", "") or "unspecified") if state.halt else None
         )
+        if state.halt and rs is None:
+            # The engine failed: the last look's figures say nothing about this one.
+            self.last_risk_halt = "the risk engine failed"
+            self.last_risk_snapshot = {"is_halted": True, "halt_reason": self.last_risk_halt}
+            if self._alerts is not None:
+                await self._alerts.notify(
+                    "stock.risk_engine.failed",
+                    "The day trader's risk engine failed, so this look bought nothing and asked "
+                    "no model. Stops and the closing sale still run. The error is in the log.",
+                )
         if state.halt:
             logger.warning("Stocks risk engine halt: %s", self.last_risk_halt)
             return
