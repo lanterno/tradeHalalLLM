@@ -15,7 +15,6 @@ from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
-from halabot.playbooks.interfaces import StoryView
 from halal_trader.data.minutes import session_bounds
 from halal_trader.events import earnings_parse, renames, stories
 from halal_trader.events.aliases import BUILDER_VERSION, AliasMatcher
@@ -819,10 +818,9 @@ def test_a_story_is_a_story_view_for_the_simulator() -> None:
     story = one(
         [news("AAPL", ny(TUE, 8), DOWNGRADE), news("AAPL", ny(TUE, 9), "Apple Unveils Mac")]
     )
-    view: StoryView = story
-    assert view.session == TUE and view.symbol == "AAPL" and view.story_id == "AAPL:2024-05-07"
-    assert list(view.news_times()) == [ny(TUE, 8, 10), ny(TUE, 9, 10)]
-    assert view.card_at(ny(TUE, 8, 10)).family == "NSN_CORE"
+    assert (story.session, story.symbol, story.story_id) == (TUE, "AAPL", "AAPL:2024-05-07")
+    assert list(story.news_times()) == [ny(TUE, 8, 10), ny(TUE, 9, 10)]
+    assert story.card_at(ny(TUE, 8, 10)).family == "NSN_CORE"
 
 
 def test_items_out_of_order_are_refused() -> None:

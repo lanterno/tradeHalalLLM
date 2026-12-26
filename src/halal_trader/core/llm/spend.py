@@ -2,19 +2,19 @@
 
 Every LLM call reports its cost here (claude.py, glm.py) and asks first
 whether it may run. The total lives in the ``llm_spend`` table, one row per
-(UTC day, consumer), so it survives restarts and adds up the stock bot and
-the shadow engine, which share one key and one bill.
+(UTC day, consumer), so it survives restarts and adds up every process, which
+share one key and one bill.
 
 Once the day's total reaches the cap, every further LLM call is refused for
 the rest of the UTC day; an alert goes out at 80% and at the cap. That is
 the actual spend stop -- the kill-switch alone would not be (the classifier
-and the shadow keep calling). Exits keep working: the position monitor does
-not use the LLM. (Observe mode, ``enforce=False``, only alerts; the bot and
-the shadow always enforce, as decided 2026-10-04.)
+keeps calling). Exits keep working: the position monitor does
+not use the LLM. (Observe mode, ``enforce=False``, only alerts; the bot
+always enforces, as decided 2026-10-04.)
 
 On top of the daily cap, each consumer belongs to a **monthly pool** with
 its own cap (operator decision 2026-12-16, $150 a month in all: $50 live for
-the bot and the shadow engine, $75 for the agents, $15 research, $10 headroom).
+the bot, $75 for the agents, $15 research, $10 headroom).
 The pool alerts and refuses exactly like the daily cap, so
 research can never spend the live bot's budget, nor the reverse.
 
@@ -46,7 +46,7 @@ _WARN_FRACTION = Decimal("0.8")
 # consumer -> monthly pool. A consumer not listed is its own pool with no cap.
 POOLS: dict[str, str] = {
     "stock": "live",
-    "shadow": "live",
+    "shadow": "live",  # the retired shadow engine: what it spent still counts
     "agent": "agent",
     "research": "research",
     "readings": "readings",
@@ -221,7 +221,7 @@ class SpendMeter:
         """Alert ``kind`` once per ``day`` -- per pool, across processes and restarts.
 
         The in-memory set alone re-sent "80% of the cap" after every restart,
-        and the bot and the shadow (one pool) each sent their own. The claim
+        and two processes of one pool each sent their own. The claim
         lives in the database (core/heartbeat.py:claim_once), keyed by pool.
         """
         if (day, kind) in self._alerted:

@@ -8,7 +8,6 @@ in a row, judged by `core/heartbeat.py:assess`:
 | Component | Stale when |
 |---|---|
 | `stock.process` | no beat for 3 min (the bot's run loop beats every 60 s) |
-| `shadow.process` | no beat for 3 min (the shadow's event loop beats every 60 s) |
 | `stock.monitor` | no tick for 5 min (stop-loss / take-profit enforcement) |
 | `stock.cycle` | 10:00 ET to the close: no cycle for 45 min |
 | `market.snapshot` | trading days 09:05-17:00 ET: no snapshot for 5 min |
@@ -33,7 +32,7 @@ A second message, "… is back", follows when the component beats again.
 just health                                        # which container is not running / 503
 docker ps --format '{{.Names}} {{.Status}}'        # "unhealthy" = alive but not beating
 curl -s http://127.0.0.1:8082/api/health | jq .bot # each component's status and reason
-just docker-logs trader-stocks                     # or trader-shadow, trader-agent
+just docker-logs trader-stocks                     # or trader-agent
 ```
 
 ## Mitigate

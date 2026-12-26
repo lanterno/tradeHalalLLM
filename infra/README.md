@@ -9,7 +9,6 @@ mode. Every service shares one Postgres + pgvector instance.
 |---|---|---|
 | `postgres` | `pgvector/pgvector:pg16` | Canonical DB (trades, P&L, halal cache, LLM audit, RAG vectors, …). Listens on `127.0.0.1:5433`. |
 | `trader-stocks` | `halal-trader:latest` | Market-hours stock bot (`halal-trader start`). |
-| `trader-shadow` | `halal-trader:latest` | The halabot shadow engine (`halabot shadow`); logs proposals, never trades. |
 | `trader-agent` | `halal-trader:latest` | The trading agent, its twin and four more pairs of them (`halal-trader agent start`), on its own paper account; idles without keys. |
 | `trader-web` | `halal-trader:latest` | FastAPI dashboard + Prometheus `/metrics`, on `127.0.0.1:8082`. |
 

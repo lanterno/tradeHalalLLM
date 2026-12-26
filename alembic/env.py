@@ -47,6 +47,13 @@ def _resolve_url() -> str:
         return config.get_main_option("sqlalchemy.url") or ""
 
 
+def include_name(name: str | None, type_: str, _parents: object) -> bool:
+    """Leave the ``hb_*`` tables out of autogenerate: they hold what the retired
+    shadow engine recorded, no model describes them, and none may be proposed
+    for dropping."""
+    return not (type_ == "table" and (name or "").startswith("hb_"))
+
+
 # ── Offline mode (SQL script generation) ────────────────────────
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode — emit SQL to stdout."""
@@ -68,6 +75,7 @@ def do_run_migrations(connection) -> None:
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
+        include_name=include_name,
         # render_as_batch=False — Postgres supports proper ALTER TABLE.
     )
 

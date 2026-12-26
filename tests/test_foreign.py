@@ -757,7 +757,6 @@ def test_only_what_speaks_to_a_person_can_tell_a_held_back_pass_from_a_doubt() -
         if knows.search(p.read_text())
     }
     assert found - {"cli/compliance.py"} == speaks  # the command prints the preview
-    assert not [p for p in (SRC / "halabot").rglob("*.py") if knows.search(p.read_text())]
 
 
 # ── the table ─────────────────────────────────────────────────────────

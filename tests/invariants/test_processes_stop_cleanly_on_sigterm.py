@@ -1,18 +1,16 @@
-"""INVARIANT: SIGTERM stops the stock bot and the shadow cleanly.
+"""INVARIANT: SIGTERM stops the stock bot cleanly.
 
-Both run as PID 1 in docker, and PID 1 ignores signals it has no handler
+It runs as PID 1 in docker, and PID 1 ignores signals it has no handler
 for: every `docker stop` / redeploy used to end in SIGKILL, so shutdown()
 never ran (monitor/reactor not cancelled, broker subprocess not closed).
 """
 
 from __future__ import annotations
 
-import asyncio
 import signal
 from collections.abc import Callable
 from typing import Any
 
-from halabot.cli import _stop_on_signals
 from halal_trader.trading.scheduler import TradingBot
 
 
@@ -52,16 +50,6 @@ def test_sigint_is_handled_the_same_way() -> None:
     assert bot._running is False
 
 
-def test_sigterm_stops_the_shadow() -> None:
-    stop = asyncio.Event()
-    loop = FakeLoop()
-
-    _stop_on_signals(loop, stop)  # type: ignore[arg-type]
-    loop.deliver(signal.SIGTERM)
-
-    assert stop.is_set()
-
-
 def test_the_fleet_stops_with_an_init_and_a_grace_period() -> None:
     """compose must run an init (signal forwarding, zombie reaping) and give
     shutdown() time to finish before docker escalates to SIGKILL."""
@@ -72,7 +60,7 @@ def test_the_fleet_stops_with_an_init_and_a_grace_period() -> None:
     compose = yaml.safe_load(
         (Path(__file__).resolve().parents[2] / "infra" / "docker-compose.yml").read_text()
     )
-    for name in ("trader-stocks", "trader-shadow", "trader-agent"):
+    for name in ("trader-stocks", "trader-agent"):
         svc = compose["services"][name]
         assert svc.get("init") is True, f"{name}: init: true missing"
         assert svc.get("stop_grace_period"), f"{name}: stop_grace_period missing"

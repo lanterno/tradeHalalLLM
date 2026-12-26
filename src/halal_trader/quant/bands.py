@@ -20,7 +20,8 @@ Phase 1 of ``docs/QUANT_PREDICTION_ROADMAP.md``: the deterministic
   Never trust a theoretical z where a measured one is available.
 
 The ATR-multiple band (`atr_band`) is the naive baseline every model must
-beat on Winkler/coverage (``quant compare-bands``) before shipping.
+beat on Winkler/coverage before shipping (the GARCH and quantile-tree bands
+did not, 2026-07-13; their code is at the tag ``archive/shadow-engine``).
 
 Pure numpy by design. Daily vol units throughout (NOT annualized), matching
 ``quant/volatility.py``; horizons are in trading days.

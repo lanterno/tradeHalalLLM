@@ -438,8 +438,8 @@ class BrokerEquity(SQLModel, table=True):
 class LlmSpend(SQLModel, table=True):
     """LLM spend per UTC day and consumer process (core/llm/spend.py).
 
-    One shared total across the stock bot and the shadow engine, which bill
-    the same OpenRouter key; the daily cap is checked against the sum.
+    One shared total across every process, which bill the same key; the daily
+    cap is checked against the sum.
     """
 
     __tablename__ = "llm_spend"

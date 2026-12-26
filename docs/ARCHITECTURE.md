@@ -6,24 +6,21 @@ only; US stocks; long-only; halal-screened.
 
 ## Processes
 
-Four long-running processes and one database. They share nothing in
+Three long-running processes and one database. They share nothing in
 memory: **the database is the only contract between them.**
 
 ```
                  ┌───────────────────────────── Postgres 16 + pgvector ─────────────────────────────┐
                  │ trades · daily_pnl · llm_decisions · halal_cache · kill_switch · heartbeats       │
-                 │ broker_activities · broker_equity · llm_spend · hb_* (shadow) · daily_bars · ...  │
+                 │ broker_activities · broker_equity · llm_spend · agent_* · daily_bars      · ...  │
                  └───────▲───────────────────────────▲───────────────────────────────▲──────────────┘
                          │                           │                               │
-   trader-stocks  halal-trader start          trader-shadow  halabot shadow    trader-web  uvicorn create_app
-   (the live bot: cycle, monitor,             (belief engine; proposes,         (FastAPI + React SPA;
-    news reactor, after-close jobs)            never trades)                     reads the DB)
+   trader-stocks  halal-trader start     trader-agent  agent start       trader-web  uvicorn create_app
+   (the live bot: cycle, monitor,        (the trading agent, its        (FastAPI + React SPA;
+    news reactor, after-close jobs)       twin and copies; forecasts)    reads the DB)
                          │                           │
-                         └──── Alpaca (paper) via the alpaca-mcp-server subprocess ────┘
+              Alpaca via alpaca-mcp-server   Alpaca over REST (its own paper account)
 ```
-
-The fourth is `trader-agent` (`halal-trader agent start`), the trading agent
-below, which speaks to Alpaca over REST.
 
 `infra/docker-compose.yml` runs them, plus a one-shot `trader-migrate` that
 brings the schema to the Alembic head before anything starts.
@@ -164,14 +161,6 @@ are not cut.
   enforce mode.
 - **Locks**: a Postgres advisory lock allows one stock bot per database.
 
-## The shadow engine (`src/halabot`)
-
-A Sense → Understand → Convict → Act engine around a persistent per-asset
-`BeliefState` (`hb_*` tables). It runs in shadow: it records proposals and
-outcomes, and its `execution/` layer is never imported by the running
-engine (a fresh-interpreter test enforces this). Its halal verdicts come
-from the same universe, refreshed hourly. See `docs/REARCHITECTURE.md`.
-
 ## The dashboard (`web/`, `dashboard/`)
 
 FastAPI routes read the database through `DashboardContext`, with two
@@ -239,7 +228,7 @@ rule is a fixed shape (`lab/rules.py`): rank by gain, gap, move since the open
 or volume against usual at a buy time, keep the top few after filters, sell at
 a time or the close, an optional stop; or the opening-range breakout.
 `lab/engine.py` repeats the two pre-registered tests of 2026-12-20
-(`research/open_gainers.py`, `research/opening_range.py`) on these files;
+(their own code is at the tag `archive/shadow-engine`) on these files;
 sessions before a rule was written down are its test, later ones its paper
 (`lab/book.py`). `/api/market/opening` (`lab/opening.py`) shows today's
 gainers, losers and names in play from 16-minute-late bars, or the last stored
@@ -293,8 +282,9 @@ Separate from the live path; nothing here trades.
   (`ledger.INPUTS`), and one row says what a new version changed and from which
   night. The pages sent are kept beside the agent's (`prompts/foresight/`).
   `record.py` marks the forecasts and works out the bold book
-  (its ten highest, always invested) from them. `learned.py`, a tree model
-  over the same inputs, failed its exam and does not run.
+  (its ten highest, always invested) from them. A tree model
+  over the same inputs failed its exam; its code is at the tag
+  `archive/shadow-engine`.
 
 ## Configuration
 
@@ -305,5 +295,6 @@ directions). Secrets never enter the repo.
 ## Schema
 
 Alembic is the only schema authority for the bot's tables; `init_db()`
-refuses to start on a wrong revision and never runs DDL. The shadow's `hb_*`
-tables are created by halabot itself.
+refuses to start on a wrong revision and never runs DDL. The `hb_*` tables
+hold what the retired shadow engine recorded: no model or migration describes
+them, `alembic/env.py` leaves them out of autogenerate, and nothing drops them.

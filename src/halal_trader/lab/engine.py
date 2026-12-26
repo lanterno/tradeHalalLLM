@@ -1,7 +1,7 @@
 """A rule on one stored session: what it would have bought, and what that returned.
 
 The same mechanics as the two pre-registered tests of 2026-12-20
-(research/open_gainers.py, research/opening_range.py), on the lab's stored
+(their code is at the tag archive/shadow-engine), on the lab's stored
 sessions: the last trade before the buy time decides, the buy is the first
 trade at or after it, a sale is the last trade before the sell time or the
 close, a bar that reaches the stop sells there (the bar of the buy included,

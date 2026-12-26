@@ -1,7 +1,7 @@
 # Deploying to a server (Hetzner, from scratch)
 
 The fleet runs on one Linux server: Postgres, a one-shot migrate, the stock
-bot, the shadow engine and the dashboard, all in Docker (`infra/docker-compose.yml`),
+bot, the trading agent and the dashboard, all in Docker (`infra/docker-compose.yml`),
 plus three systemd units on the host for what Docker cannot do itself: the
 nightly backup (copied off-site if you set that up), a health check that
 alerts, and a failure alert.
@@ -140,9 +140,9 @@ Outside US market hours (before 09:00 or after 16:00 ET):
 sudo -iu halabot
 cd /opt/halabot
 just build          # ~10 min the first time
-just up             # postgres → migrate (to head, on the empty DB) → bot, shadow, agent, web
+just up             # postgres → migrate (to head, on the empty DB) → bot, agent, web
 just health         # exit 0: every container runs and the bot's heartbeat is fresh
-just docker-logs    # the bot; `just docker-logs trader-shadow` etc.
+just docker-logs    # the bot; `just docker-logs trader-agent` etc.
 ```
 
 Watch the first market-hours cycle (`just docker-logs`). The failure mode
@@ -214,14 +214,15 @@ run books create core --strategy core-strict-cap --top 100 --cost-bps 5 --sector
 run books create s1               # the day-trader's research book (momentum, low vol)
 for top in 30 100; do run research factor-backtest --pit --top $top; done
 for s in t3-cap t4-tilt t5-3factor; do run research pit-backtest $s; done
-for s in e1b e1c e3 e1a e1-combo; do run research event-backtest $s; done
 ```
 
-The last three lines put the first ten research trials back in the ledger
+The last two lines put the first five research trials back in the ledger
 (`quant_trials`): it judges every new strategy by how many were ever tried, so
 a database that starts without them makes the pass mark too easy, as this one
-did from 10 October to 21 December 2026. They need the event store, and a
-restored dump already holds them.
+did from 10 October to 21 December 2026. The other five, the event signals
+(e1b, e1c, e3, e1a, e1-combo), need the event store and the code at the tag
+`archive/shadow-engine` (`research event-backtest`). A restored dump already
+holds all ten.
 
 `halal-trader core readiness` then says what the core still needs before
 it may hold real money.
@@ -244,7 +245,7 @@ it may hold real money.
 
 The earnings facts are stored under the label of the parser that read
 them, `benzinga-earnings-v4+<PARSER_SHA>`, and every reader (the story
-build, the event signals and context, the tech expert, h1) selects only
+build and its context) selects only
 the running parser's label. A deploy that changes
 `src/halal_trader/events/earnings_parse.py` changes that label, so from
 the moment the new image runs those readers see no earnings facts until
@@ -280,7 +281,8 @@ The dump leaves out rows that can be rebuilt (bars, the event store,
 fundamentals, the news stories, the playbook simulations); their tables
 come back empty. Step 7 refills the bars, the event store and the
 fundamentals. `events stories build` rebuilds the stories from the event
-store, and a simulation is rerun from code and data. The two exports
+store; the minute bars and a simulation need the code at the tag
+`archive/shadow-engine`. The two exports
 beside the dump hold what cannot be rebuilt: `live_events.jsonl.gz` has
 the live reactor's headlines and scores, and `playbook_runs.jsonl.gz` has
 the playbook runs that are not simulations (shadow, paper, live), one run

@@ -211,6 +211,8 @@ __all__ = [
 ROUNDUP_MAX_SYMBOLS: Final = 3
 NEWS_LAG: Final = timedelta(seconds=600)  # every item usable at public time + 600 s
 REACT_CUTOFF: Final = timedelta(minutes=90)  # before the session's effective close
+# The last entry the news experiment allowed, before that close: what a count goes by.
+ENTRY_CUTOFF: Final = timedelta(minutes=60)
 DUP_JACCARD: Final = 0.60  # the same item repackaged, inside a story
 CORRECTION_JACCARD: Final = 0.50  # a correction's text match against the item it corrects
 REPOST_JACCARD: Final = 0.50  # a follower's text match against a parent item
@@ -337,7 +339,7 @@ class StoryItem:
 class Story:
     """Every admitted item of one symbol that shares a reaction session S.
 
-    Satisfies ``halabot.playbooks.interfaces.StoryView``. ``items`` are in
+    ``items`` are in
     (``available_at``, ``event_id``) order and must not change after the
     story is made: the cards are cached per number of known items.
     """
@@ -1380,14 +1382,12 @@ async def count_stories(
     """Count the persisted stories with S in [start, end] by close type and by NSN.
 
     A story counts as NSN when ``nsn_at`` is no later than S's entry cutoff
-    (the simulator's ``Session.entry_cutoff``). Eligibility is read one year
+    (:data:`ENTRY_CUTOFF`). Eligibility is read one year
     at a time, each year's context loaded for that year's symbols only.
 
     Refuses (:class:`StoriesNotReady`) when a session in [start, end] lies in
     no range completely built from the current inputs (:func:`require_built`).
     """
-    from halabot.playbooks.types import Session
-
     await require_built(engine, start, end)
     counts = StoryCounts()
     for year in range(start.year, end.year + 1):
@@ -1407,7 +1407,7 @@ async def count_stories(
             continue
         ctx = await _context(engine, {r.symbol for r in rows}, lo, hi)
         for r in rows:
-            nsn = r.nsn_at is not None and r.nsn_at <= Session.of(r.session).entry_cutoff
+            nsn = r.nsn_at is not None and r.nsn_at <= (session_bounds(r.session)[1] - ENTRY_CUTOFF)
             at = eligibility_at(r.nsn_at, r.at_news, r.detect_at, r.session)
             elig = ctx.eligibility(r.symbol, r.session, at_news=at)
             counts.reasons[("all", elig.reason)] += 1

@@ -3,7 +3,10 @@
 > **Status, 2026-10-08:** a working document from mid-2026, kept as history. Since then
 > crypto trading was removed (2026-10-01), and Zoya with its sandbox (2026-10-08): the
 > in-house strict screen is the only halal screen. Passages about them describe what
-> was. The current state is `docs/OPERATOR_CONTEXT.md` and `docs/ARCHITECTURE.md`.
+> was. The level map, the GARCH and quantile-tree bands and their commands
+> (`quant compare-bands`, `quant validate-levels`) failed their tests and left the code
+> on 2026-12-26; they are at the tag `archive/shadow-engine`, their verdicts in
+> `quant_trials`. The current state is `docs/OPERATOR_CONTEXT.md` and `docs/ARCHITECTURE.md`.
 
 Working backlog for grounding the stock predictions (the daily stock-of-the-day
 recommendation and the live stock cycle's target/stop levels) in best-in-class

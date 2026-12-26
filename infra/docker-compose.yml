@@ -13,7 +13,6 @@
 #   * postgres        — Postgres 16 + pgvector for the canonical DB.
 #   * trader-migrate  — one-shot Alembic migrate (init container).
 #   * trader-stocks   — the market-hours stock bot.
-#   * trader-shadow   — the halabot shadow engine (never trades).
 #   * trader-agent    — the trading agent and its twin, on its own paper account.
 #   * trader-web      — the FastAPI dashboard + Prometheus /metrics.
 #
@@ -30,12 +29,10 @@
 # ── Secrets: one .env for the operator, only what each process reads ──
 # Every app service loads ../.env (env_file), and its `environment:` --
 # which wins over env_file -- blanks the secrets that process never reads,
-# so a compromise of the dashboard or the shadow does not hand over the
+# so a compromise of the dashboard does not hand over the
 # core account's broker keys. Which process reads what (checked 2026-10-06):
 #
 #   trader-stocks  everything except WEB_API_TOKEN
-#   trader-shadow  ALPACA_* (bars via the MCP server), ANTHROPIC_*, GLM_*, FINNHUB, FRED,
-#                  TELEGRAM_* (a crashed loop's alert)
 #   trader-web     WEB_API_TOKEN, TELEGRAM_* (the watchdog), ALPACA_* and
 #                  ANTHROPIC_*, GLM_* (the dashboard's "generate recommendation" button;
 #                  ALPACA_* also reads the home page's market boxes and the
@@ -153,39 +150,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 180s
-    depends_on:
-      trader-migrate:
-        condition: service_completed_successfully
-
-  # Shadow engine — the always-on Sense→Understand→Convict→Act loop that keeps
-  # the belief board (/beliefs) + hb_* tables live. READ-ONLY / advisory: it
-  # NEVER trades (the execution layer is dormant; ENGINE_LIVE stays unset).
-  trader-shadow:
-    image: halal-trader:latest
-    container_name: trader-shadow
-    restart: unless-stopped
-    env_file:
-      - ../.env
-    environment:
-      <<: [*database-url, *no-core-keys, *no-agent-keys]
-      WEB_API_TOKEN: ""
-    volumes:
-      - trader-data:/app/data
-      - trader-logs:/app/logs
-    command: ["halabot", "shadow", "--interval", "900"]
-    # PID 1 in a container ignores signals it has no handler for; the bot now
-    # installs one, and `init` (tini) forwards signals and reaps the broker
-    # subprocess. The grace period gives shutdown() time to cancel the
-    # monitor/reactor and close the broker before docker sends SIGKILL.
-    init: true
-    stop_grace_period: 30s
-    # The shadow beats shadow.process every 60 s from its event loop.
-    healthcheck:
-      test: ["CMD", "python", "-m", "halal_trader.core.healthcheck", "shadow.process", "180"]
-      interval: 60s
-      timeout: 10s
-      retries: 3
-      start_period: 300s
     depends_on:
       trader-migrate:
         condition: service_completed_successfully

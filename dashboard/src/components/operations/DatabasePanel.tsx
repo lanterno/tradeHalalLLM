@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { OperationsStatus, OpsBackup } from "../../api/types";
-import { cn, formatBytes, formatDate, formatDayTime, formatPct, formatTime } from "../../lib/utils";
+import { cn, formatBytes, formatDayTime, formatPct, formatTime } from "../../lib/utils";
 import { Panel } from "../Panel";
 import { ago, until } from "./format";
 
@@ -28,7 +28,6 @@ export function DatabasePanel({ data }: { data: OperationsStatus }) {
   const db = data.database;
   const b = data.backups;
   const peak = Math.max(...db.biggest.map((t) => t.bytes), 1);
-  const eventsPeak = Math.max(...db.shadow_events.map((d) => d.events), 1);
   const dumpMb = b.nightly.detail?.dump_mb as number | undefined;
   const liveKb = b.nightly.detail?.live_events_kb as number | undefined;
   return (
@@ -50,7 +49,7 @@ export function DatabasePanel({ data }: { data: OperationsStatus }) {
       <p className="mt-4 text-[11px] uppercase tracking-wider text-muted">
         Biggest tables{" "}
         <span className="normal-case tracking-normal">
-          · shadow engine's in orange: {formatPct(db.shadow_share, 1)} of the database
+          · the retired shadow engine's in orange: {formatPct(db.shadow_share, 1)} of the database
         </span>
       </p>
       <ul className="mt-1 space-y-1 text-xs">
@@ -85,7 +84,7 @@ export function DatabasePanel({ data }: { data: OperationsStatus }) {
         "Not in dump": market data the evening run re-fetches, left out of the nightly backup.
       </p>
 
-      <div className="mt-4 grid gap-4 text-xs sm:grid-cols-2">
+      <div className="mt-4 text-xs">
         <div>
           <p className="mb-1 text-[11px] uppercase tracking-wider text-muted">Vacuum</p>
           {db.dead_most.map((t) => (
@@ -101,25 +100,6 @@ export function DatabasePanel({ data }: { data: OperationsStatus }) {
             v={`${(db.xid_age / 1e6).toFixed(1)}M of 200M`}
             tone={db.xid_age > 150e6 ? "text-loss" : undefined}
           />
-        </div>
-        <div>
-          <p className="mb-1 text-[11px] uppercase tracking-wider text-muted">
-            Shadow events written per day
-          </p>
-          {db.shadow_events.length ? (
-            <div className="flex h-14 items-end gap-1">
-              {db.shadow_events.map((d) => (
-                <div
-                  key={d.day}
-                  className="flex-1 rounded-t bg-orange-400/70"
-                  style={{ height: `${(d.events / eventsPeak) * 100}%` }}
-                  title={`${formatDate(d.day)}: ${d.events.toLocaleString()} events`}
-                />
-              ))}
-            </div>
-          ) : (
-            <p className="text-muted">none in the last 7 days</p>
-          )}
         </div>
       </div>
 

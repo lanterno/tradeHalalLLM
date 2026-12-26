@@ -9,7 +9,6 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -77,73 +76,39 @@ def _playbook_export() -> str:
     return found.group(1)
 
 
+# The tables as the retired shadow engine left them, in the columns the export names
+# (their full definition is at the tag archive/shadow-engine).
+_PLAYBOOK_DDL = (
+    "CREATE TABLE IF NOT EXISTS hb_playbook_run (run_id uuid PRIMARY KEY, "
+    "created_at timestamptz NOT NULL, mode text NOT NULL, config_hash text NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS hb_playbook_story (run_id uuid, story_id text, "
+    "PRIMARY KEY (run_id, story_id))",
+    "CREATE TABLE IF NOT EXISTS hb_playbook_trade (run_id uuid, story_id text, "
+    "exit_reason text NOT NULL, PRIMARY KEY (run_id, story_id))",
+)
+
+
 async def _playbook_run(engine: AsyncEngine, mode: str, at: datetime, stories: int) -> str:
     """A run of ``mode`` with ``stories`` stories, each one traded."""
-    from halabot.platform.db import playbook_run, playbook_story, playbook_trade
-
     run_id = uuid.uuid4()
-    day = at.date()
     async with engine.begin() as conn:
         await conn.execute(
-            sa.insert(playbook_run).values(
-                run_id=run_id,
-                created_at=at,
-                mode=mode,
-                playbook="bounce",
-                playbook_version="1",
-                cell="c",
-                feed="sip-rt",
-                window="train",
-                stop_at="end",
-                config={},
-                config_hash="h",
-            )
+            text("INSERT INTO hb_playbook_run VALUES (:id, :at, :mode, 'h')"),
+            {"id": run_id, "at": at, "mode": mode},
         )
         for n in range(stories):
-            story = f"AAPL:{day.isoformat()}:{n}"
+            row = {"id": run_id, "story": f"AAPL:{at.date().isoformat()}:{n}"}
+            await conn.execute(text("INSERT INTO hb_playbook_story VALUES (:id, :story)"), row)
             await conn.execute(
-                sa.insert(playbook_story).values(
-                    run_id=run_id,
-                    story_id=story,
-                    symbol="AAPL",
-                    session=day,
-                    terminal_state="EXITED",
-                    reason="target",
-                )
-            )
-            await conn.execute(
-                sa.insert(playbook_trade).values(
-                    run_id=run_id,
-                    story_id=story,
-                    symbol="AAPL",
-                    family_type="NSN_CORE",
-                    cell="c",
-                    variant="v",
-                    feed="sip-rt",
-                    session=day,
-                    exit_session=day,
-                    sessions_held=1,
-                    start_case="in",
-                    entry_decided_at=at,
-                    entry_active_at=at,
-                    entry_bar_ts=at,
-                    exit_decided_at=at,
-                    exit_active_at=at,
-                    rank=1,
-                    tech=True,
-                    exit_reason="target",
-                    hold_minutes=30,
-                    flags=[],
-                    legs=[],
-                )
+                text("INSERT INTO hb_playbook_trade VALUES (:id, :story, 'target')"), row
             )
     return str(run_id)
 
 
 async def test_the_playbook_export_holds_every_run_but_the_simulations(engine) -> None:
-    from halabot.platform.db import bootstrap_schema
-
-    await bootstrap_schema(engine)
+    async with engine.begin() as conn:
+        for ddl in _PLAYBOOK_DDL:
+            await conn.execute(text(ddl))
     await _playbook_run(engine, "sim", NOW - timedelta(days=4), stories=3)
     shadow = await _playbook_run(engine, "shadow", NOW - timedelta(days=3), stories=2)
     paper = await _playbook_run(engine, "paper", NOW - timedelta(days=2), stories=1)
@@ -179,7 +144,7 @@ async def _seed(engine: AsyncEngine) -> None:
     await _beat(engine, hb.STOCK_CYCLE, NOW - timedelta(minutes=10))
     await _beat(engine, hb.MARKET_SNAPSHOT, fresh)
     await _beat(engine, hb.WATCHDOG, fresh, {"suspect": [], "alerting": []})
-    # No shadow beat at all; the evening research ran Tuesday, not Wednesday.
+    # The evening research ran Tuesday, not Wednesday.
     await _beat(engine, hb.RESEARCH, datetime(2026, 10, 6, 20, 45, tzinfo=MARKET_TZ), {"errors": 0})
     await _beat(
         engine, hb.RECOMMENDATION, datetime(2026, 10, 8, 9, 5, tzinfo=MARKET_TZ), {"symbol": "MSFT"}
@@ -214,11 +179,12 @@ async def _seed(engine: AsyncEngine) -> None:
 
 async def test_the_page_names_every_problem_and_judges_jobs_by_the_calendar(engine) -> None:
     await _seed(engine)
+    await _beat(engine, hb.STOCK_MONITOR, NOW - timedelta(hours=1))
     body = await build(engine, get_settings(), now=NOW)
 
     fleet = body["fleet"]
     assert fleet["alive"] and fleet["verdict"] == "degraded"
-    assert any(p.startswith("Shadow engine") for p in fleet["problems"])
+    assert any(p.startswith("Stop-loss") for p in fleet["problems"])
     assert any(p.startswith("Evening research") for p in fleet["problems"])
     assert body["halt"]["enabled"] is False and body["market"]["open"] is True
     assert body["paper"] is True
@@ -234,7 +200,6 @@ async def test_the_page_names_every_problem_and_judges_jobs_by_the_calendar(engi
     assert not jobs[hb.RESEARCH]["ran_today"]
 
     procs = {p["component"]: p for p in body["processes"]}
-    assert procs[hb.SHADOW_PROCESS]["status"] == "missing"
     assert procs[hb.STOCK_CYCLE]["due"] and procs[hb.STOCK_CYCLE]["status"] == "ok"
     assert procs[hb.STOCK_PROCESS]["age_seconds"] == 30.0
 

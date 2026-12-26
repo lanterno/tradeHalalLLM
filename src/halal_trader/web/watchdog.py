@@ -1,6 +1,6 @@
 """The fleet's watchdog: alert when a process or a daily job stops beating.
 
-It runs in the web, a separate container from the bot and the shadow, so a
+It runs in the web, a separate container from the bots, so a
 dead bot cannot silence its own alarm. Every few minutes it judges the
 heartbeat rows (core/heartbeat.py:assess) and sends a Telegram message when
 a watched component goes stale, and another when it comes back.
@@ -53,7 +53,6 @@ WATCHED: tuple[str, ...] = (
 
 _WHAT = {
     "stock.process": "The stock bot",
-    "shadow.process": "The shadow engine",
     "agent.process": "The trading agent",
     "stock.monitor": "The stop-loss / take-profit monitor",
     "stock.cycle": "The day-trader's cycle",
@@ -112,6 +111,7 @@ async def check_once(
             alerting.add(component)
             sent.append(component)
 
+    alerting &= set(WATCHED)  # one no longer watched did not come back: it was retired
     recovered: list[str] = []
     for component in sorted(alerting - failing):
         message = (
