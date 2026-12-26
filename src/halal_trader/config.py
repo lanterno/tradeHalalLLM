@@ -380,7 +380,7 @@ class Settings(_Group):
     """All application settings, grouped by domain."""
 
     model_config = SettingsConfigDict(**_BASE_CONFIG)
-    ENV = frozenset({"database_url", "data_dir"})
+    ENV = frozenset({"database_url", "data_dir", "inputs_repaired_on"})
 
     alpaca: AlpacaSettings = Field(default_factory=AlpacaSettings)
     fred: FREDSettings = Field(default_factory=FREDSettings)
@@ -403,6 +403,10 @@ class Settings(_Group):
         description="SQLAlchemy connection URL for the Postgres database",
     )
     data_dir: Path = Path("data")  # signing keys, sidecar files
+    # The first session on the repaired inputs, YYYY-MM-DD, set by the operator's
+    # deploy and empty until then: the scores show both sides (core/repair.py). Text,
+    # so that a slip of the pen cannot stop a bot.
+    inputs_repaired_on: str = ""
 
     def resolve_data_dir(self) -> Path:
         """Return an absolute data-dir path, resolving relative paths from project root."""

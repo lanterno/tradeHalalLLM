@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
@@ -23,14 +25,29 @@ def register(app: FastAPI) -> None:
     async def api_decision_quality(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
         """The evening run's score of the last 30 days' round trips against SPY
         (trading/decision_quality.py), with when it was computed; null before the
-        first run."""
+        first run. ``entry_sides`` holds the buys before and after the repair of the
+        inputs apart, once its day is set (core/repair.py)."""
         from halal_trader.core.heartbeat import read_beat
+        from halal_trader.core.repair import repair
         from halal_trader.trading.decision_quality import BEAT
 
         b = await soft("decision quality", read_beat(ctx.engine, BEAT), None)
         if b is None:
             return JSONResponse(None)
-        return JSONResponse({"computed_at": b.beat_at.isoformat(), **(b.detail or {})})
+        kept = b.detail or {}
+        mark = repair(ctx.settings)
+        return JSONResponse(
+            {
+                "computed_at": b.beat_at.isoformat(),
+                **kept,
+                "repair": mark.view("day-trader"),
+                "entry_sides": mark.by_session(
+                    (date.fromisoformat(d["day"]), float(d["entry_edge"]))
+                    for d in kept.get("days") or []
+                    if d.get("entry_edge") is not None
+                ),
+            }
+        )
 
     @app.get("/api/adjustments")
     async def api_adjustments(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:

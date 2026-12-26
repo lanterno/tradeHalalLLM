@@ -229,6 +229,7 @@ it may hold real money.
 | Task | Command |
 |---|---|
 | Deploy new code | `git pull && just build && just up` outside market hours; watch the next cycle |
+| Deploy the repair of the bots' inputs | set `INPUTS_REPAIRED_ON` in `.env` to the next session's date, after a close, then `just build && just up`: every container must be recreated, since each score reads it from its own environment. Then, once, `docker exec trader-web halal-trader lab trim-half-days` |
 | Deploy a parser change | the same, then straight away `docker exec trader-stocks halal-trader events extract --drop-superseded` (see below) |
 | See what a screen change would change | `docker exec trader-stocks halal-trader compliance preview` (stores nothing; about six minutes). Deployed, a newer screen method is in force from the next evening run, which screens again whatever the day |
 | See how a few stocks would be judged | `docker exec trader-stocks halal-trader compliance screen --symbols KTOS,PINS` (stores nothing) |

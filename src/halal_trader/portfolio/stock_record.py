@@ -15,12 +15,13 @@ Nothing is stored: the record is worked out from ``stock_readings`` and
 from __future__ import annotations
 
 import calendar
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Final
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.core.repair import Repair, repair
 from halal_trader.halal import strict
 from halal_trader.market_hours import MARKET_TZ
 from halal_trader.portfolio.stock_reading import STANCES
@@ -168,27 +169,40 @@ async def scored_readings(engine: AsyncEngine) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-async def record(engine: AsyncEngine, symbol: str, *, today: date) -> dict[str, Any]:
-    """This stock's scored readings, newest first, and how all readings have done."""
+def _totals(readings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for months in CHECKS:
+        done = [
+            c for r in readings for c in r["checks"] if c["months"] == months and not c["pending"]
+        ]
+        right_ = sum(1 for c in done if c["right"])
+        out.append({"months": months, "checked": len(done), "right": right_})
+    return out
+
+
+async def record(
+    engine: AsyncEngine, symbol: str, *, today: date, mark: Repair | None = None
+) -> dict[str, Any]:
+    """This stock's scored readings, newest first, and how all readings have done
+    (``sides``: those written before and after the repair of the inputs, once its
+    day is set; core/repair.py)."""
+    mark = mark or repair()
     bars = _Bars(engine)
     await bars.open()
     every = [await _scored(bars, r, today) for r in await scored_readings(engine)]
     mine = [r for r in every if r["symbol"] == symbol][::-1][:SHOWN]
-    totals = []
-    for months in CHECKS:
-        done = [c for r in every for c in r["checks"] if c["months"] == months and not c["pending"]]
-        totals.append(
-            {
-                "months": months,
-                "checked": len(done),
-                "right": sum(1 for c in done if c["right"]),
-            }
-        )
     pending = [c["on"] for r in every for c in r["checks"] if c["pending"]]
     return {
         "against": AGAINST,
         "readings": len(every),
         "this_stock": mine,
-        "all": totals,
+        "all": _totals(every),
+        "sides": {
+            side: _totals(rows)
+            for side, rows in mark.split(
+                every,
+                lambda r: datetime.fromisoformat(r["written_at"]).astimezone(MARKET_TZ).date(),
+            ).items()
+        },
         "next_check": min(pending) if pending else None,
     }

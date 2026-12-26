@@ -23,6 +23,7 @@ from halal_trader.core.heartbeat import (
     CORE_READINESS,
     read_beats,
 )
+from halal_trader.core.repair import repair
 
 
 def _first_last(series: list[tuple[date, float]]) -> tuple[float, float] | None:
@@ -113,6 +114,19 @@ async def build(engine: AsyncEngine, settings: Any, *, today: date) -> str:
             f"Day-trader vs SPY (30 days, {decisions['trips']} trips): "
             f"buys {edge(entry)} to the close, sells {edge(exit_)} saved"
         )
+        mark = repair(settings)
+        sides = mark.by_session(
+            (date.fromisoformat(d["day"]), float(d["entry_edge"]))
+            for d in decisions.get("days") or []
+            if d.get("entry_edge") is not None
+        )
+        if sides:
+            lines.append(
+                f"Its buys by the repair of its inputs ({mark.on}): "
+                + ", ".join(
+                    f"{side} {edge(x)} over {x['sessions']} sessions" for side, x in sides.items()
+                )
+            )
         plans = decisions.get("by_plan") or []
         if plans:
             kept: dict[str, Any] = next((p for p in plans if p.get("plan") == PLANS[0]), {})
