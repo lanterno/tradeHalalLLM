@@ -20,8 +20,7 @@ from halal_trader.agent.toolbox import ToolError, define, string
 from halal_trader.config import AgentSettings, AlpacaSettings, CoreSettings, LLMSettings, Settings
 from halal_trader.core.heartbeat import AGENT_PROCESS, assess, read_beats
 from halal_trader.core.llm.base import CallUsage
-from halal_trader.events.daily import FILINGS_AGAIN
-from halal_trader.events.history import _mark
+from halal_trader.events.daily import FILINGS_AGAIN, FILINGS_OF
 from halal_trader.market_hours import MARKET_TZ, today_eastern
 from halal_trader.portfolio.core_account import AGENT_BOOKS, AGENT_PAIRS
 from tests.agent._support import FakeAlpaca, desk, market, new_session, order, panel
@@ -295,6 +294,7 @@ async def test_both_books_are_told_of_what_they_watch_and_who_has_just_reported(
     """A twin was woken for SNPS with a page that had no SNPS on it."""
     await market(engine)
     p = panel(days=400)
+    p.company = [*range(1, 41), None, None]
     alpaca = FakeAlpaca(AAA=100.0, S00=1.0)
     last = p.last_price("S00")
     assert last is not None
@@ -320,9 +320,22 @@ async def test_both_books_are_told_of_what_they_watch_and_who_has_just_reported(
                 {"s": symbol, "at": at},
             )
     page = await briefing.write(d, p, why="w")
-    assert "Whether anyone has filed results since the close of " in page
-    await _mark(engine, FILINGS_AGAIN, p.as_of.isoformat(), 2)
+    # Nobody was read since that close: S01's is known, and no "none" for the others.
+    assert "is not known: the filings were last read at no known time." in page
+    assert "in no figure here yet: S01 (" in page
+    await _read(engine, evening - timedelta(hours=2), range(1, 41))
     page = await briefing.write(d, p, why="w")
+    assert f"is not known: the filings were last read {evening:%a %d %b} 15:00 New York." in page
+    assert "Results filed with the SEC since" not in page
+
+    await _read(engine, evening + timedelta(hours=3), range(3, 41))
+    page = await briefing.write(d, p, why="w")
+    assert f"(read {evening:%a %d %b} 20:00 New York): S01 (" in page
+    # What the book watches is named first.
+    assert "Not known for 2 of 40 companies" in page and "since then: S00, S01." in page
+    await _read(engine, evening + timedelta(hours=3), range(1, 41))
+    page = await briefing.write(d, p, why="w")
+    assert "Not known for" not in page
     # S02 filed before that day's close, so its figures hold it already.
     assert "no figure here shows yet" in page and f": S01 ({evening:%a %d %b} 17:00)." in page
     assert f"now ${last * 0.95:,.2f} (-5.0% since the close of {p.as_of}). buy it" in page
@@ -332,6 +345,68 @@ async def test_both_books_are_told_of_what_they_watch_and_who_has_just_reported(
     thin.volume[0] = 1.0  # not among the most traded, and on the page all the same
     assert "\nS00\t" in briefing.page(thin, {"S00"})
     assert "\nS00\t" not in briefing.page(thin, set())
+
+
+async def _read(engine: AsyncEngine, at: datetime, ciks: Any) -> None:
+    async with engine.begin() as conn:
+        for cik in ciks:
+            await conn.execute(
+                text(
+                    "INSERT INTO backfill_progress (task, unit, items, done_at) "
+                    "VALUES (:t, :u, 0, :at) ON CONFLICT (task, unit) DO UPDATE SET done_at = :at"
+                ),
+                {"t": FILINGS_OF, "u": str(cik), "at": at},
+            )
+
+
+async def test_a_filing_stored_after_the_figures_were_made_is_named(engine: AsyncEngine) -> None:
+    """EDGAR refused in the evening and answered in the morning."""
+    await market(engine)
+    p = panel(days=400)
+    p.company = [*range(1, 41), None, None]
+    p.results = p.results.copy()
+    p.results[1, 300:] = False  # S01's figures know of no results for 100 sessions
+    noon = datetime.combine(p.as_of, datetime.min.time(), MARKET_TZ).replace(hour=12)
+    async with engine.begin() as conn:
+        for symbol in ("S01", "S02"):
+            await conn.execute(
+                text(
+                    "INSERT INTO events (source, source_id, kind, symbol, published_at, seen_at, "
+                    "payload) VALUES ('sec', :s, '8-k', :s, :at, :at, "
+                    'CAST(\'{"items": ["2.02"]}\' AS JSONB))'
+                ),
+                {"s": symbol, "at": noon},
+            )
+    await _read(engine, noon + timedelta(hours=22), range(1, 41))
+    page = await briefing.write(desk(engine, FakeAlpaca()), p, why="w")
+    assert "New York): none. Filed before that close" in page
+    assert f"too late for the figures here: S01 ({noon:%a %d %b} 12:00)." in page
+
+
+async def test_results_days_say_for_how_many_companies_they_are_old() -> None:
+    p = panel(days=400)
+    p.company = [*range(1, 41), None, None]
+    evening = datetime.combine(p.as_of, datetime.min.time(), MARKET_TZ).replace(hour=20)
+    p.filings_read = evening
+    p.read_at = dict.fromkeys(range(1, 41), evening)
+    assert "last read before that close" not in briefing.market(p)
+    p.read_at[7] = evening - timedelta(days=1)
+    del p.read_at[8]
+    assert "For 2 of 40 companies they were last read before that close" in briefing.market(p)
+
+
+async def test_a_wake_just_before_a_session_is_left_to_that_session(engine: AsyncEngine) -> None:
+    """An 8-K read at 10:05 for the 10:20 session woke the book at 10:08: two sittings on one
+    filing, twelve minutes apart, and one of the day's two wakes gone."""
+    r = Runner(engine, _settings())
+    seat = _seat(r, engine)
+    seat.waiting = ["WATCH filing: 8-K item 2.02"]
+    assert await r._due(seat, _at(10, 4)) == ("wake", seat.waiting[0])
+    assert await r._due(seat, _at(10, 5)) is None
+    assert await r._due(seat, _at(10, 19)) is None and seat.waiting
+    assert await r._due(seat, _at(10, 20)) == ("scheduled", "10:20")
+    await new_session(engine, trigger="10:20")
+    assert await r._due(seat, _at(14, 36)) is None and seat.waiting
 
 
 async def test_filings_are_read_once_before_each_session(

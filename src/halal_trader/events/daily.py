@@ -7,7 +7,9 @@ the only evidence a strategy cannot have been fitted to -- has no gaps:
 * the **recent** SEC filings of every halal, held and watched company each
   evening, and of every other covered company weekly (older pages never
   change), each new one stamped from its EDGAR header. The agent's process
-  reads the first group again before each session (:func:`read_near_filings`);
+  reads the first group again before each session (:func:`read_near_filings`).
+  Each company's reading is marked by itself: one EDGAR did not answer for is
+  asked for again the next evening, and a page can say it is not known;
 * EPS facts again for companies whose newest 10-Q or 10-K is later than their
   last reading;
 * any insider-transaction quarter SEC has published since the last run;
@@ -23,6 +25,7 @@ Each step reports its own error; none blocks the others.
 from __future__ import annotations
 
 import logging
+import time as clock
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -38,8 +41,9 @@ from halal_trader.market_hours import MARKET_TZ
 logger = logging.getLogger(__name__)
 
 FILINGS_EVERY = timedelta(days=7)  # the companies outside near_companies
-# backfill_progress tasks: a mark is a finished reading of EDGAR, its unit the day.
-FILINGS_ALL: Final = "filings-refresh"
+# backfill_progress tasks. One mark a company, its unit the CIK: when EDGAR last gave its
+# filings. The other two are readings of all the near companies, their unit the day.
+FILINGS_OF: Final = "filings-of"
 FILINGS_NEAR: Final = "filings-near"  # each evening
 FILINGS_AGAIN: Final = "filings-near-again"  # before an agent session
 # Off the screen this recently still counts as near: a name that failed a week
@@ -60,7 +64,11 @@ SYMBOLS_TASK: Final = "news-symbols"
 # earnings week's overflow was older than CATCH_UP before a run had
 # requests to spare.
 HEADER_BUDGET = 1000
-GIVE_UP_AFTER = 5  # companies unread with nothing stored: EDGAR is not answering
+# When EDGAR is not answering, each company costs half a minute of retries or more. A
+# reading stops after this many in a row, or this long lost in all, whatever it has stored.
+GIVE_UP_AFTER = 5
+LOST_AT_MOST: Final = timedelta(minutes=10)
+UNREAD_AT_MOST: Final = 0.05  # of the near companies, for the reading to count as made
 CATCH_UP = timedelta(days=30)  # what a run's spare requests correct
 # Whether the facts step deletes the superseded parsers' facts. The bot's
 # evening run does: it runs the fleet's parser. A hand run keeps them unless
@@ -86,21 +94,10 @@ class EventRefresh:
     errors: list[str] = field(default_factory=list)
 
 
-async def _last_unit(engine: AsyncEngine, task: str) -> date | None:
-    """The newest day ``task`` finished: its unit, which is New York's day. The mark's own
-    time is UTC, a day ahead by the evening, and made a weekly pass run every eight days."""
-    async with engine.connect() as conn:
-        value = (
-            await conn.execute(
-                text("SELECT max(unit) FROM backfill_progress WHERE task = :t"), {"t": task}
-            )
-        ).scalar()
-    return date.fromisoformat(value) if value is not None else None
-
-
 async def filings_read(engine: AsyncEngine, *, evening_only: bool = False) -> datetime | None:
-    """When EDGAR was last read for the halal, held and watched names (UTC)."""
-    tasks = [FILINGS_ALL, FILINGS_NEAR] + ([] if evening_only else [FILINGS_AGAIN])
+    """When nearly all the halal, held and watched names were last read at EDGAR (UTC).
+    A reading that was mostly refused does not count; :func:`read_times` has each company."""
+    tasks = [FILINGS_NEAR] + ([] if evening_only else [FILINGS_AGAIN])
     async with engine.connect() as conn:
         value: datetime | None = (
             await conn.execute(
@@ -109,6 +106,15 @@ async def filings_read(engine: AsyncEngine, *, evening_only: bool = False) -> da
             )
         ).scalar()
     return value
+
+
+async def read_times(engine: AsyncEngine) -> dict[int, datetime]:
+    """CIK -> when EDGAR last gave that company's filings (UTC)."""
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text("SELECT unit, done_at FROM backfill_progress WHERE task = :t"), {"t": FILINGS_OF}
+        )
+        return {int(r.unit): r.done_at for r in rows}
 
 
 async def _mark(engine: AsyncEngine, task: str, unit: str, items: int) -> None:
@@ -141,8 +147,11 @@ async def refresh_filings(
     corrects the stored filings of the last ``CATCH_UP`` that no pass has
     checked: those, and what another path stored with the JSON's time.
 
-    A company EDGAR does not answer for stops the refresh, unless ``unread``
-    is given: then its symbol is added there and the rest are still read.
+    Each company read is marked under ``FILINGS_OF``. One EDGAR does not
+    answer for stops the refresh, unless ``unread`` is given: then its symbol
+    is added there and the rest are still read, until ``GIVE_UP_AFTER`` in a
+    row or ``LOST_AT_MOST`` spent on such answers. From there on nobody is
+    asked, and all the companies left are added to ``unread``.
     """
     import httpx
 
@@ -156,7 +165,14 @@ async def refresh_filings(
     recorder = EventRecorder(engine, raise_errors=True)
     budget = header_budget
     written = 0
+    in_a_row, lost = 0, 0.0
     for cik, symbol in sorted(companies.items()):
+        if unread is not None and (
+            in_a_row >= GIVE_UP_AFTER or lost > LOST_AT_MOST.total_seconds()
+        ):
+            unread.append(symbol)
+            continue
+        asked = clock.monotonic()
         try:
             subs = await sec.submissions(cik)
         except edgar_failed as exc:
@@ -164,9 +180,10 @@ async def refresh_filings(
                 raise
             logger.warning("%s's filings could not be read: %r", symbol, exc)
             unread.append(symbol)
-            if len(unread) == GIVE_UP_AFTER and not written:
-                raise  # EDGAR is down, not one company's page
+            in_a_row += 1
+            lost += clock.monotonic() - asked
             continue
+        in_a_row = 0
         if not subs:
             continue
         fresh = await history.unstored_filings(
@@ -191,7 +208,8 @@ async def refresh_filings(
             stamped.append(history.header_stamped(record, accepted))
         written += await recorder.record(stamped)
         await history.write_times(engine, fixes)
-    if today is not None and budget > 0:
+        await _mark(engine, FILINGS_OF, str(cik), len(stamped))
+    if today is not None and budget > 0 and in_a_row < GIVE_UP_AFTER:
         try:
             await history.correct_filing_times(
                 engine,
@@ -231,19 +249,39 @@ async def near_companies(
 
 
 async def read_near_filings(engine: AsyncEngine, sec: Any, *, today: date, task: str) -> int:
-    """Store what the near companies filed since the last reading, and mark the reading.
+    """Store what the near companies filed since the last reading, and mark the reading
+    if nearly all of them were read.
 
     Companies that could not be read are named in the error raised after the others
-    are stored and marked."""
+    are stored."""
     from halal_trader.events.history import covered_companies
 
     near = await near_companies(engine, await covered_companies(engine), today=today)
     unread: list[str] = []
     n = await refresh_filings(engine, sec, near, today=today, unread=unread)
-    await _mark(engine, task, today.isoformat(), n)
+    if len(unread) <= UNREAD_AT_MOST * len(near):
+        await _mark(engine, task, today.isoformat(), n)
     if unread:
-        raise RuntimeError(f"filings not read for {', '.join(unread[:12])} ({len(unread)} in all)")
+        raise RuntimeError(_not_read(unread, near))
     return n
+
+
+def _not_read(unread: list[str], asked: dict[int, str]) -> str:
+    more = ", ..." if len(unread) > 12 else ""
+    return f"filings not read for {len(unread)} of {len(asked)}: {', '.join(unread[:12])}{more}"
+
+
+async def due_companies(
+    engine: AsyncEngine, companies: dict[int, str], *, today: date
+) -> dict[int, str]:
+    """The companies whose filings were last read ``FILINGS_EVERY`` ago or longer, by New
+    York's day: in UTC an evening's mark is a day ahead, and a week took eight."""
+    read = await read_times(engine)
+    return {
+        cik: symbol
+        for cik, symbol in companies.items()
+        if (at := read.get(cik)) is None or today - at.astimezone(MARKET_TZ).date() >= FILINGS_EVERY
+    }
 
 
 async def unread_earnings(engine: AsyncEngine, companies: dict[int, str]) -> dict[int, str]:
@@ -369,14 +407,12 @@ async def refresh_events(engine: AsyncEngine, settings: Any, *, today: date) -> 
             return await read_near_filings(engine, sec, today=today, task=FILINGS_NEAR)
 
         async def filings_all() -> int:
-            last = await _last_unit(engine, FILINGS_ALL)
-            if last is not None and today - last < FILINGS_EVERY:
+            if not (due := await due_companies(engine, companies, today=today)):
                 return 0
             unread: list[str] = []
-            n = await refresh_filings(engine, sec, companies, today=today, unread=unread)
-            await _mark(engine, FILINGS_ALL, today.isoformat(), n)
+            n = await refresh_filings(engine, sec, due, today=today, unread=unread)
             if unread:
-                raise RuntimeError(f"filings not read for {len(unread)}: {', '.join(unread[:12])}")
+                raise RuntimeError(_not_read(unread, due))
             return n
 
         async def eps() -> int:

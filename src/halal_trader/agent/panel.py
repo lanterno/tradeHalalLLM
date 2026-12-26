@@ -27,7 +27,7 @@ from numpy.typing import NDArray
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.events.daily import filings_read
+from halal_trader.events.daily import filings_read, read_times
 from halal_trader.events.stories import filing_session
 from halal_trader.halal.sector_limits import cap_sector
 from halal_trader.halal.strict import all_screens
@@ -110,7 +110,8 @@ class Panel:
     raw_close: Floats | None = None
     company: list[int | None] = field(default_factory=list)  # its SEC number; [] unknown
     reported: Bools | None = None  # a quarterly report, and no notice of results before it
-    filings_read: datetime | None = None  # when EDGAR was last read for these names
+    filings_read: datetime | None = None  # when EDGAR was last read for nearly all of them
+    read_at: dict[int, datetime] = field(default_factory=dict)  # and for each, by SEC number
     _cache: dict[str, Floats] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
@@ -282,7 +283,7 @@ async def load_panel(engine: AsyncEngine) -> Panel:
     sic = {r.symbol: r.sic_description for rows in screens.values() for r in rows}
     ever = sorted(set().union(*halal_on.values()) if halal_on else set())
     symbols = [*ever, *(s for s in (MARKET, HALAL_INDEX) if s not in ever)]
-    read = await filings_read(engine)
+    read, read_at = await filings_read(engine), await read_times(engine)
 
     async with engine.connect() as conn:
         days = [
@@ -397,6 +398,7 @@ async def load_panel(engine: AsyncEngine) -> Panel:
         company=[ciks.get(s) for s in symbols],
         reported=reported,
         filings_read=read,
+        read_at=read_at,
     )
     logger.info("agent panel: %d names, %d sessions to %s", len(symbols), len(days), days[-1])
     return panel

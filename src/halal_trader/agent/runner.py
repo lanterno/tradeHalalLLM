@@ -205,6 +205,11 @@ def _why(kind: str, trigger: str) -> str:
     return f"it is your {trigger} session"
 
 
+def _sits(now: datetime, slot: str) -> datetime:
+    """When the session set for ``slot`` starts today."""
+    return datetime.combine(now.date(), time.fromisoformat(slot), now.tzinfo)
+
+
 class Runner:
     def __init__(self, engine: AsyncEngine, settings: Settings) -> None:
         self._engine = engine
@@ -349,7 +354,7 @@ class Runner:
         if self._sec is None or (self._filings is not None and not self._filings.done()):
             return
         for slot in self._limits.session_times:
-            sits = datetime.combine(now.date(), time.fromisoformat(slot), now.tzinfo)
+            sits = _sits(now, slot)
             if sits - READ_FILINGS_BEFORE <= now < sits and self._filings_for != sits:
                 self._filings_for = sits
                 self._filings = asyncio.create_task(self._read_filings(now.date()))
@@ -485,6 +490,11 @@ class Runner:
             if not tries or again:
                 return "scheduled", max(slots)
         if not seat.waiting:
+            return None
+        # The session about to start is told of it on its page: one sitting, not two.
+        if any(
+            now < _sits(now, s) <= now + READ_FILINGS_BEFORE for s in self._limits.session_times
+        ):
             return None
         ended = [r.finished_at for r in today if r.finished_at]
         if ended and now - max(ended) < WAKE_GAP:

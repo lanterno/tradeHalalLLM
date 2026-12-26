@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from typing import Any, Final
 
 import numpy as np
@@ -13,7 +13,7 @@ from halal_trader.agent import ideas, reins
 from halal_trader.agent.desk import Desk
 from halal_trader.agent.panel import FEATURES, HALAL_INDEX, MARKET, Panel
 from halal_trader.agent.toolbox import table
-from halal_trader.events.daily import filings_read
+from halal_trader.events.daily import read_times
 from halal_trader.events.stories import filing_session
 from halal_trader.market_hours import (
     MARKET_CLOSE,
@@ -42,6 +42,10 @@ PAGE_COLUMNS: Final = (
 )
 PAGE_NAMES: Final = 40  # the twin's whole market: the most traded halal names
 FRESH_SHOWN: Final = 40
+UNKNOWN_SHOWN: Final = 12
+ONE_READING: Final = timedelta(hours=1)  # the companies of one reading are this close together
+LATE_STORED: Final = timedelta(days=7)  # how far back a filing the figures missed is looked for
+SAME_QUARTER: Final = 30  # sessions: results days this near a filing are of the same report
 USUAL_STOP: Final = 0.07  # how far under the price the books have put their stops
 
 
@@ -86,40 +90,104 @@ def _when(at: datetime) -> str:
     return f"{at.astimezone(MARKET_TZ):%a %d %b %H:%M}"
 
 
+def _closed(panel: Panel) -> datetime:
+    return datetime.combine(panel.as_of, effective_close_time(panel.as_of), MARKET_TZ)
+
+
 async def _fresh_results(desk: Desk, panel: Panel) -> str:
-    """Who has filed results since the last close: the panel's figures cannot know it yet, and
-    would show a company that reported this morning as two months from its last results."""
-    read = await filings_read(desk.engine)
-    if read is None:
-        return f"Whether anyone has filed results since the close of {panel.as_of} is not known."
+    """Who has filed results that the panel's figures do not hold: they would show a company
+    that reported this morning as two months from its last results. And for whom that is not
+    known, because EDGAR has not been read since the close, or did not answer."""
     can_buy = ideas.buyable(panel)[:, -1]
-    names = {panel.symbols[int(i)] for i in np.flatnonzero(can_buy)}
-    names |= {p.symbol for p in await desk.positions()} | await _watched(desk)
-    companies = {panel.company[panel.row[s]]: s for s in names if s in panel.row and panel.company}
+    own = {p.symbol for p in await desk.positions()} | await _watched(desk)
+    names = {panel.symbols[int(i)] for i in np.flatnonzero(can_buy)} | own
+    # One name a company, the book's own before another class of it.
+    companies: dict[int, str] = {}
+    unknown = []
+    for s in sorted(names, key=lambda s: (s not in own, s)):
+        cik = panel.company[panel.row[s]] if panel.company and s in panel.row else None
+        if cik is None:
+            unknown.append(s)
+        else:
+            companies.setdefault(cik, s)
+    at = await read_times(desk.engine)
+    closed = _closed(panel)
+    current = [at[c] for c in companies if c in at and at[c] > closed]
+    unknown += [s for c, s in companies.items() if c not in at or at[c] <= closed]
+    unknown.sort(key=lambda s: s not in own)
+
     async with desk.engine.connect() as conn:
         rows = await conn.execute(
             text(
                 "SELECT symbol, published_at FROM events WHERE kind = '8-k' "
                 "AND payload->'items' ? '2.02' AND published_at > :t ORDER BY published_at"
             ),
-            {"t": datetime.combine(panel.as_of, time(), MARKET_TZ)},
+            {"t": datetime.combine(panel.as_of, time(), MARKET_TZ) - LATE_STORED},
         )
         fresh: dict[str, datetime] = {}
+        late: dict[str, datetime] = {}  # filed before that close, stored after the figures
         for r in rows:
-            if filing_session(r.published_at) <= panel.as_of:
-                continue
             symbol = r.symbol
             if symbol not in names and symbol in panel.row and panel.company:
                 symbol = companies.get(panel.company[panel.row[symbol]] or -1, symbol)
-            if symbol in names:
+            if symbol not in names:
+                continue
+            if filing_session(r.published_at) <= panel.as_of:
+                # In the figures, unless it was stored after they were made.
+                age = panel.latest(symbol)["days_since_results"] if symbol in panel.row else None
+                if age is not None and age <= SAME_QUARTER:
+                    continue
+                late.setdefault(symbol, r.published_at)
+            else:
                 fresh.setdefault(symbol, r.published_at)
-    said = [f"{s} ({_when(at)})" for s, at in list(fresh.items())[:FRESH_SHOWN]]
+    said = [f"{s} ({_when(t)})" for s, t in list(fresh.items())[:FRESH_SHOWN]]
     if len(fresh) > FRESH_SHOWN:
         said.append(f"and {len(fresh) - FRESH_SHOWN} more")
-    return (
+    missed = ""
+    if late:
+        named = ", ".join(f"{s} ({_when(t)})" for s, t in list(late.items())[:FRESH_SHOWN])
+        missed = f" Filed before that close, but read too late for the figures here: {named}."
+    if not current:
+        before = [at[c] for c in companies if c in at]
+        last = f"{_when(max(before))} New York" if before else "at no known time"
+        found = f" Filed, and in no figure here yet: {', '.join(said)}." if said else ""
+        found += missed
+        return (
+            f"Who has filed results with the SEC since the close of {panel.as_of} is not known: "
+            f"the filings were last read {last}.{found}"
+        )
+    first, last_read = min(current), max(current)
+    when = _when(last_read)
+    if last_read - first > ONE_READING:
+        when = f"{_when(first)} to {when}, by company"
+    lines = (
         f"Results filed with the SEC since the close of {panel.as_of}, which no figure here shows "
-        f"yet (read {_when(read)} New York): {', '.join(said) or 'none'}."
+        f"yet (read {when} New York): {', '.join(said) or 'none'}.{missed}"
     )
+    if unknown:
+        more = ", ..." if len(unknown) > UNKNOWN_SHOWN else ""
+        lines += (
+            f" Not known for {len(unknown)} of {len(unknown) + len(current)} companies, whose "
+            f"filings could not be read since then: {', '.join(unknown[:UNKNOWN_SHOWN])}{more}."
+        )
+    return lines
+
+
+def _results_days(panel: Panel) -> str:
+    """How old the results days in the figures are."""
+    if panel.filings_read is None:
+        return "Results days are from SEC filings read at no known time."
+    said = f"Results days are from SEC filings read {_when(panel.filings_read)} New York."
+    live = np.flatnonzero(ideas.buyable(panel)[:, -1])
+    ciks = {panel.company[int(i)] for i in live} if panel.company else set()
+    closed = _closed(panel)
+    behind = sum(c is None or c not in panel.read_at or panel.read_at[c] <= closed for c in ciks)
+    if behind:
+        said += (
+            f" For {behind} of {len(ciks)} companies they were last read before that close, and a "
+            "results day may be missing."
+        )
+    return said
 
 
 def market(panel: Panel) -> str:
@@ -146,12 +214,7 @@ def market(panel: Panel) -> str:
             "their 50-session average.",
             "Average 20-session return by sector: "
             + ", ".join(f"{name} {value:+.1f} ({n})" for value, name, n in ranked),
-            "Results days are from SEC filings read "
-            + (
-                f"{_when(panel.filings_read)} New York."
-                if panel.filings_read
-                else "at no known time."
-            ),
+            _results_days(panel),
         ]
     )
 

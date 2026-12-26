@@ -116,10 +116,14 @@ resting stop.
 (`panel.py`, loaded again when an evening's bars or filings are in). Results days
 come from the SEC's filings: every halal, held and watched company is read each
 evening and again 15 minutes before each session (`events/daily.py`), the others
-weekly. The page names who has reported since the last close, and gives a live
-price for what the book holds or watches. News is filed by bare ticker since
-autumn 2026 and runs an hour or two late (`events/publishers.py`): an article
-that does not name the company is marked. What is not known is said to be so.
+weekly. Each company's reading is marked by itself: one EDGAR did not answer for
+is asked for again the next evening, a reading that was mostly refused does not
+count as made, and a page says for how many companies it is not known. A watch
+that comes true in the 15 minutes before a session is left to that session. The
+page names who has reported since the last close, and gives a live price for what
+the book holds or watches. News is filed by bare ticker since autumn 2026 and
+runs an hour or two late (`events/publishers.py`): an article that does not name
+the company is marked. What is not known is said to be so.
 The first pair comes first: at most four sessions run at once before a copy
 waits, and the copies stop at 85% of the month's agent budget.
 `halal-trader agent status | show [id]` reads the books;
