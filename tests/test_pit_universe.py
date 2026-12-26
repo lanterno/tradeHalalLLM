@@ -198,3 +198,17 @@ async def test_an_eligible_firm_carries_what_its_screen_recorded(engine: AsyncEn
         "B": Firm(8, None, screened, "SOFT"),  # no share count: no cap
         "C": Firm(None, None, screened, ""),
     }
+
+
+async def test_years_whose_delisted_names_are_missing_are_named(engine: AsyncEngine) -> None:
+    """The stored names of 2023 on lack the companies taken over since: no share of what
+    is stored can show it, and the count of names that end each year does."""
+    from halal_trader.research.pit import pit_schedule
+
+    for year, n in ((2020, 8), (2021, 12), (2022, 9), (2023, 1), (2026, 30)):  # 2024, 2025: none
+        for i in range(n):
+            await _months(engine, f"Y{year % 100}{chr(65 + i)}", [date(year, 3, 1)], 100.0, 1e6)
+    sched = await pit_schedule(engine, start=date(2023, 1, 1), end=date(2023, 2, 1), top_n=10)
+    assert sched.endings == {2020: 8, 2021: 12, 2022: 9, 2023: 1, 2024: 0, 2025: 0}
+    assert sched.missing_delistings == [2023, 2024, 2025]
+    assert "In 2023, 2024, 2025 takeovers and failures are left out" in sched.bias
