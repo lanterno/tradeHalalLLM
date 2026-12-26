@@ -148,10 +148,11 @@ class DailyRecommendationEngine:
 
     async def generate(self) -> dict[str, Any]:
         """Assemble candidate data, pick the best, persist and return it."""
-        candidates = await self._build_candidates(await self._resolve_universe())
+        now = now_eastern()  # one look at the clock: the table and its words must agree
+        candidates = await self._build_candidates(await self._resolve_universe(), now)
         if not candidates:
             raise RuntimeError("no candidate market data available")
-        pick = await self._pick(candidates)
+        pick = await self._pick(candidates, now)
         date = today_eastern().isoformat()
         rec: dict[str, Any] = {
             "date": date,
@@ -179,10 +180,11 @@ class DailyRecommendationEngine:
         )
         return rec
 
-    async def _build_candidates(self, universe: list[str]) -> dict[str, dict[str, Any]]:
+    async def _build_candidates(
+        self, universe: list[str], now: datetime
+    ) -> dict[str, dict[str, Any]]:
         """Per-symbol compact technical summary for the LLM context."""
         out: dict[str, dict[str, Any]] = {}
-        now = now_eastern()
         for sym in universe:
             try:
                 # 200 calendar days ≈ 138 trading bars — enough for the HAR
@@ -213,7 +215,10 @@ class DailyRecommendationEngine:
                 "from_hi": round((last / max(highs) - 1) * 100, 2) if highs else None,
             }
             summary.update(self._quant_fields(klines, ind))
-            summary.update(await self._implied_fields(sym, last))
+            # Options are quoted live. Beside a close from before the session, what the
+            # price has done since would be read as movement still to come.
+            if not _in_session(now):
+                summary.update(await self._implied_fields(sym, last))
             out[sym] = summary
         return out
 
@@ -341,7 +346,7 @@ class DailyRecommendationEngine:
             "trend-quality across the universe; higher = stronger long tilt):\n" + "\n".join(lines)
         )
 
-    async def _pick(self, candidates: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    async def _pick(self, candidates: dict[str, dict[str, Any]], now: datetime) -> dict[str, Any]:
         from halal_trader.quant.calibration import load_default_artifact
 
         date = today_eastern().isoformat()
@@ -364,11 +369,11 @@ class DailyRecommendationEngine:
             band_semantics=band_semantics,
         )
         user += "\n\n" + factor_block
-        now = now_eastern()
         if _in_session(now):
             user += (
                 f"\n\nIt is {now:%H:%M} in New York and today's session has begun: every price "
-                "and figure above stops at the close before it."
+                "and figure in the table stops at the close before it. impl is left out, because "
+                "options are quoted live and would not match those prices."
             )
         regime_block = await self._regime_block()
         if regime_block:

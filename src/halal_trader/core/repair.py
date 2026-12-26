@@ -28,9 +28,10 @@ WHY: Final[dict[str, str]] = {
     "one filing's own columns, and news says when it is about another company",
     "foresight": "results dates and filings arrive the evening they are made, and another "
     "company's news is left out",
-    "picks": "a pick made in the session is no longer shown that day's unfinished bar",
-    "readings": "a price read in the session is no longer called the last close, and growth is "
-    "taken from one filing's own columns",
+    "picks": "a pick made in the session is no longer shown that day's unfinished bar, nor "
+    "live option prices beside the close before",
+    "readings": "a price read in the session is no longer called the last close, growth is "
+    "taken from one filing's own columns, and news says when it is about another company",
 }
 
 
