@@ -63,6 +63,30 @@ def backfill_cmd(start: Any, end: Any) -> None:
     console.print(f"{written} sessions written, through {last}")
 
 
+@lab.command("trim-half-days")
+def trim_half_days_cmd() -> None:
+    """Cut the stored half days at their 13:00 close, once, and put the paper sessions
+    from the first rule's on them again. Run it outside market hours.
+
+    Until December 2026 a half day was stored with the few bars that traded after its
+    close, and a rule held to the close sold in them. The rules' tests are not run
+    again: at most 0.16% on 8 of 1,255 sessions change no verdict.
+    """
+    from halal_trader.config import get_settings
+    from halal_trader.lab import book, rules, writer
+
+    data_dir = get_settings().resolve_data_dir()
+    trimmed = writer.trim_half_days(data_dir)
+    if not trimmed:
+        console.print("Every stored half day already ends at its close.")
+        return
+    console.print(f"Trimmed: {', '.join(d.isoformat() for d in trimmed)}")
+    starts = [book.first_paper(r) for r in rules.all_rules(data_dir)]
+    if starts:
+        again = book.paper_again(data_dir, min(starts))
+        console.print(f"{again} paper sessions put again on the corrected files")
+
+
 def research_rules() -> list[Any]:
     """The two rules of 2026-12-20, as the lab writes them down, each also on tech alone
     (the research's third window, 3y tech, is a rule of its own here)."""

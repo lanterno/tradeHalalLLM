@@ -158,7 +158,10 @@ def folder(data_dir: Path) -> Path:
 
 
 def save(data_dir: Path, d: Day) -> Path:
-    path = folder(data_dir) / f"{d.day.isoformat()}.npz"
+    return write(folder(data_dir) / f"{d.day.isoformat()}.npz", d)
+
+
+def write(path: Path, d: Day) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp.npz")
     np.savez_compressed(

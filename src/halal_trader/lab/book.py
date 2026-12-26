@@ -78,6 +78,14 @@ def paper(data_dir: Path, day: date) -> int:
     return ran
 
 
+def paper_again(data_dir: Path, since: date) -> int:
+    """Put every rule's paper on the stored sessions from ``since`` on once more, after
+    those files were corrected. The tests are left as they were run."""
+    return sum(
+        paper(data_dir, date.fromisoformat(p.name[:10])) for p in store.days(data_dir, start=since)
+    )
+
+
 def _put_paper(day: date, view: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
     def put(kept: dict[str, Any]) -> None:
         kept.setdefault("paper", {})[day.isoformat()] = view
