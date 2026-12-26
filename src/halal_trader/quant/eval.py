@@ -3,8 +3,7 @@
 Whether a band's *breach rate* is statistically consistent with its nominal
 rate is tested with the Kupiec proportion-of-failures likelihood-ratio test
 (``kupiec_pof``); the conformal band maintenance (``quant/conformal.py``)
-uses it to flag coverage drift. Band models themselves are scored by
-``quant/band_compare.py``.
+uses it to flag coverage drift.
 
 Pure numpy + stdlib by design: no scipy. The chi-square survival function
 has closed forms at 1 and 2 degrees of freedom (``erfc(sqrt(x/2))`` and

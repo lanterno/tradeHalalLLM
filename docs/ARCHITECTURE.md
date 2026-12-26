@@ -223,7 +223,7 @@ rule is a fixed shape (`lab/rules.py`): rank by gain, gap, move since the open
 or volume against usual at a buy time, keep the top few after filters, sell at
 a time or the close, an optional stop; or the opening-range breakout.
 `lab/engine.py` repeats the two pre-registered tests of 2026-12-20
-(`research/open_gainers.py`, `research/opening_range.py`) on these files;
+(their own code is at the tag `archive/shadow-engine`) on these files;
 sessions before a rule was written down are its test, later ones its paper
 (`lab/book.py`). `/api/market/opening` (`lab/opening.py`) shows today's
 gainers, losers and names in play from 16-minute-late bars, or the last stored
@@ -277,8 +277,9 @@ Separate from the live path; nothing here trades.
   (`ledger.INPUTS`), and one row says what a new version changed and from which
   night. The pages sent are kept beside the agent's (`prompts/foresight/`).
   `record.py` marks the forecasts and works out the bold book
-  (its ten highest, always invested) from them. `learned.py`, a tree model
-  over the same inputs, failed its exam and does not run.
+  (its ten highest, always invested) from them. A tree model
+  over the same inputs failed its exam; its code is at the tag
+  `archive/shadow-engine`.
 
 ## Configuration
 
