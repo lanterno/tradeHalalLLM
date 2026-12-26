@@ -9,6 +9,9 @@ What it has alerted is kept in its own heartbeat row (``web.watchdog``), so
 a restarted web neither repeats an alert nor forgets to send the recovery.
 A component must fail two checks in a row before it alerts: a deploy that
 restarts the bot for a minute or two is not an outage.
+
+A beat says that a job ran, not that its data came: ``web/data_alarm.py`` asks
+that, on the same pass, and keeps its open alarms in the same row (``data``).
 """
 
 from __future__ import annotations
@@ -35,6 +38,8 @@ from halal_trader.core.heartbeat import (
     cycles_due_at,
     read_beats,
 )
+from halal_trader.notifications.telegram import AlertSink, TelegramNotifier
+from halal_trader.web import data_alarm
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +85,11 @@ async def check_once(
     sender: Sender | None,
     *,
     now: datetime | None = None,
+    sink: AlertSink | None = None,
+    agent_budget_usd: float = 0.0,
 ) -> dict[str, list[str]]:
-    """One watchdog pass. Returns what it alerted and what recovered (for tests)."""
+    """One watchdog pass. Returns what it alerted and what recovered (for tests).
+    The data is judged too when there is a ``sink`` to ring through."""
     now = now or datetime.now(UTC)
     beats = await read_beats(engine)
     alerting, suspect = _state(beats)
@@ -117,6 +125,13 @@ async def check_once(
     if sent or recovered:
         logger.warning("watchdog: alerted %s, recovered %s", sent, recovered)
     detail: dict[str, Any] = {"alerting": sorted(alerting), "suspect": sorted(failing)}
+    data = dict((beats[WATCHDOG].detail or {}).get("data") or {}) if WATCHDOG in beats else {}
+    if sink is not None and sender is not None:
+        data = await data_alarm.ring(
+            engine, sink, sender, data, budget_usd=agent_budget_usd, now=now
+        )
+    if data:
+        detail["data"] = data
     await beat(engine, WATCHDOG, detail, now=now)
     return {"alerted": sent, "recovered": recovered}
 
@@ -133,18 +148,20 @@ async def _send(sender: Sender | None, message: str) -> bool:
 
 async def run(
     engine: AsyncEngine,
-    sender: Sender | None,
+    sender: TelegramNotifier,
     *,
     interval_s: float,
+    agent_budget_usd: float,
 ) -> None:
     """Check every ``interval_s`` until cancelled, starting one interval in.
 
     The first pass waits a full interval so a fleet restart (every container
     at once) has time to beat before anything is judged.
     """
+    sink = AlertSink(sender)
     while True:
         await asyncio.sleep(interval_s)
         try:
-            await check_once(engine, sender)
+            await check_once(engine, sender, sink=sink, agent_budget_usd=agent_budget_usd)
         except Exception as exc:  # noqa: BLE001 -- the watchdog must outlive a bad pass
             logger.warning("watchdog pass failed: %r", exc)

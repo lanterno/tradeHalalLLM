@@ -15,7 +15,7 @@ from halal_trader.notifications.telegram import AlertSink, TelegramNotifier
 def _alert_sink() -> tuple[AlertSink, MagicMock]:
     notifier = MagicMock(spec=TelegramNotifier)
     notifier.enabled = True
-    notifier.notify_error = AsyncMock()
+    notifier.notify_error = AsyncMock(return_value=True)
     return AlertSink(notifier=notifier), notifier
 
 

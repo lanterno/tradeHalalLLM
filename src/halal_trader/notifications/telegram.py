@@ -205,8 +205,8 @@ class TelegramNotifier:
         *,
         market: str = "",
         severity: str = "warning",
-    ) -> None:
-        """Send a system error alert.
+    ) -> bool:
+        """Send a system error alert. Returns whether Telegram took it.
 
         ``severity`` \u2208 {"warning","error","critical"} drives the
         attention-grabbing emoji and label. "critical" should be
@@ -224,7 +224,7 @@ class TelegramNotifier:
             details = f"{details[:300]}\n\u2026(truncated)\u2026\n{details[-180:]}"
         # details carries exception text, headlines and broker payloads.
         msg = f"{emoji} <b>{prefix}{label}: {html.escape(error_type)}</b>\n{html.escape(details)}\n"
-        await self.send(msg)
+        return await self.send(msg)
 
 
 class AlertSink:
@@ -278,8 +278,8 @@ class AlertSink:
         ∈ {"warning","error","critical"}; use "critical" sparingly for
         operator-must-act cases.
 
-        Returns ``True`` if a message went out, ``False`` if it was suppressed
-        (or the notifier is disabled).
+        Returns ``True`` if a message went out, ``False`` if it was suppressed,
+        Telegram did not take it, or the notifier is disabled.
         """
         if not self.enabled:
             return False
@@ -296,11 +296,15 @@ class AlertSink:
             )
             return False
 
-        suppressed = self._suppressed.pop(error_type, 0)
+        suppressed = self._suppressed.get(error_type, 0)
         if suppressed:
             details = f"{details}\n\n(also suppressed {suppressed} similar alerts)"
 
         assert self._notifier is not None
-        await self._notifier.notify_error(error_type, details, market=market, severity=severity)
+        if not await self._notifier.notify_error(
+            error_type, details, market=market, severity=severity
+        ):
+            return False  # not delivered: the next one is not held back by it
+        self._suppressed.pop(error_type, None)
         self._last_sent[error_type] = now
         return True

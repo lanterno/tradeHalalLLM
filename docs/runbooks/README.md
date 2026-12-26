@@ -10,7 +10,8 @@ Two places, both ending in the bot's Telegram chat:
   (`notifications/telegram.py`), rate-limited per type. The table below
   lists every type the code sends.
 * **The watchdogs.** Inside the fleet, the web container's watchdog
-  (`web/watchdog.py`) alerts when a process or daily job stops beating.
+  (`web/watchdog.py`) alerts when a process or daily job stops beating, and when the data or the
+  bots' answers did not come (`web/data_alarm.py`).
   On the server, `halabot-health.timer` alerts when a container is down or
   the bot's heartbeat is stale, and `halabot-alert@` when the nightly
   backup fails (`docs/DEPLOY.md`).
@@ -29,6 +30,7 @@ Two places, both ending in the bot's Telegram chat:
 | `recommendation.failed` | The daily pick could not be made | Advisory only; it is retried, or run `halal-trader recommend` |
 | `core.refused` / `core.failed` | The core portfolio refused to trade (live not armed) or its run raised | Read the message; `halal-trader core plan` shows what it would do |
 | A process or job "stopped" | A heartbeat went stale | [watchdog-stopped.md](watchdog-stopped.md) |
+| "News from … is missing", "Company filings were not read", "… no answers" | The jobs ran but brought nothing for the last session; repeats daily until mended | [data-missing.md](data-missing.md) |
 | `UNHEALTHY` (server) | `just health` failed twice | `just docker-status`, then [watchdog-stopped.md](watchdog-stopped.md) |
 
 ## Operator procedures
