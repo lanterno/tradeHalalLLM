@@ -292,6 +292,10 @@ decision succeeded after 2026-11-13 while every container stayed healthy.
   dives (at most $2 a day; taken from the headroom on 2026-12-19), $2 headroom.
   The trading decision runs on Opus 5.5,
   estimated at $33-50 a month. The caps stop the calls.
+- **The old paper day-trader's record ends on 5 November 2026.** Answers were
+  already failing from the 6th (10 of 26), so its flat line to 16 December is a
+  bot that got none. Quote 8 October to 5 November: -2.05% from the close of
+  7 October (`halal-trader ledger performance --account paper`).
 - **Failure mode is silent no-action cycles**, not crashes: watch the first
   live cycle after any provider, model or key change.
 - **Out of credit** is a billing problem, not a rate limit. The strategy alerts
