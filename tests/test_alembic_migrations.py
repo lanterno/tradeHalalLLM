@@ -84,6 +84,19 @@ def test_initial_revision_creates_expected_tables(scratch_db):
     assert not {t for t in tables if t.startswith("crypto_")}
 
 
+def test_the_retired_engines_tables_are_never_proposed_for_dropping(scratch_db):
+    raw_url, sync_url = scratch_db
+    cfg = _alembic_cfg(sync_url)
+    command.upgrade(cfg, "head")
+    with psycopg.connect(raw_url, autocommit=True) as conn:
+        conn.execute("CREATE TABLE hb_outcome (id int PRIMARY KEY, asset text)")
+        conn.execute("CREATE INDEX ix_hb_outcome_asset ON hb_outcome (asset)")
+
+    command.check(cfg)  # raises when autogenerate would propose anything
+
+    assert "hb_outcome" in _tables_in(raw_url)
+
+
 def test_head_resolves_to_a_revision_id():
     head = admin.head()
     assert isinstance(head, str)
