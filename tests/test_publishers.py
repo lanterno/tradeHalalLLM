@@ -72,6 +72,38 @@ async def test_a_judge_is_told_the_company_and_when_it_last_filed_results(
     )
     background = Background(engine)
     said = await background.of("FN", FISCAL, "Fabrinet Reports First Quarter Results", "")
-    assert said.startswith("Company: Fabrinet\n") and "(46 days ago" in said
+    assert said == "Company: Fabrinet\nWhen it last filed results with the SEC is not known."
+
+    async def read(at: datetime) -> str:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO backfill_progress (task, unit, items, done_at) "
+                    "VALUES ('filings-of', '1', 0, :at) "
+                    "ON CONFLICT (task, unit) DO UPDATE SET done_at = :at"
+                ),
+                {"at": at},
+            )
+        return await background.of("FN", FISCAL, "Fabrinet Reports First Quarter Results", "")
+
+    assert (await read(datetime.now(UTC) - timedelta(hours=11))).endswith(
+        "Its SEC filings were last read 11 hours ago, when the newest results were 46 days old. "
+        "New ones so soon are rare: news of its results is probably of those."
+    )
+    # Jabil filed at 07:33 and its headline came at 09:31, between two readings: the results
+    # the store held were eleven weeks old, and the new ones were not.
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE events SET published_at = :at"), {"at": filed - timedelta(days=31)}
+        )
+    assert (await read(datetime.now(UTC) - timedelta(hours=11))).endswith(
+        "when the newest results were 77 days old. "
+        "New ones may be out since: whether it has filed any is not known."
+    )
+    new = datetime.now(UTC) - timedelta(hours=3)
+    await EventRecorder(engine).record(
+        [EventRecord("sec", "b", "8-k", "FN", new, new, {"items": ["2.02"]})]
+    )
+    assert (await read(datetime.now(UTC))).endswith("It filed results with the SEC 3 hours ago.")
     other = await background.of("FN", FISCAL, "Fagron Acquires a Compounder", "")
     assert "does not name Fabrinet" in other and "results" not in other

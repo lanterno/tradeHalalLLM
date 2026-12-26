@@ -713,9 +713,11 @@ class GPTHeadlineClassifier:
         "The time given is when the feed sent the article, not when the news "
         "broke. The feed sends in batches, usually one to two hours late, and "
         "can send something weeks old: 'sent 0 minutes ago' is no sign of "
-        "fresh news. Where the company's last filing of results is given, judge "
-        "by that whether the results are dated. The feed also files some "
-        "foreign companies under a US ticker: an article about another company "
+        "fresh news. Judge whether news of a company's results is dated by the "
+        "line on its SEC filings. Where that line says that newer results may "
+        "be out, the age of the older ones is no sign that the news is dated. "
+        "The feed also files some foreign companies under a US ticker: an article "
+        "about another company "
         "than the one named does not move this stock."
     )
 

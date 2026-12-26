@@ -23,7 +23,7 @@ import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Final
 
 from sqlalchemy import text
@@ -108,6 +108,11 @@ def names_from(aliases: Iterable[tuple[str, str]], listed: Mapping[str, str]) ->
     return Names(known, dict(listed))
 
 
+# Results this new are the ones a headline speaks of, whenever the filings were read.
+RESULTS_NEW: Final = timedelta(days=5)
+# The halal names' results filings since 2023: 92 of 100 came 60 days or more after the one
+# before. From there on new ones may be out; sooner, a headline is likely of the old ones.
+RESULTS_APART: Final = timedelta(days=60)
 _RESULTS: Final = re.compile(
     r"\b(?:results?|earnings|quarter(?:ly)?|EPS|revenues?|profits?|Q[1-4]|fiscal)\b", re.I
 )
@@ -115,12 +120,13 @@ _RESULTS: Final = re.compile(
 
 class Background:
     """What a judge of one headline needs beside it: whose ticker it is filed under, whether it
-    names that company, and, where it speaks of results, when the SEC last had any."""
+    names that company, and, where it speaks of results, how old they are, if that is known."""
 
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
         self._names: tuple[date, Names] | None = None
-        self._filers: dict[str, list[str]] = {}  # symbol -> its company's tickers, today
+        # symbol -> its company's SEC number and tickers, today
+        self._filers: dict[str, tuple[int | None, list[str]]] = {}
 
     async def of(self, symbol: str, publisher: str, headline: str, summary: str) -> str:
         today = datetime.now(UTC).date()
@@ -136,35 +142,61 @@ class Background:
                 "same ticker."
             )
         if _RESULTS.search(headline):
-            async with self._engine.connect() as conn:
-                if symbol not in self._filers:
-                    rows = await conn.execute(
+            lines.append(await self._results(symbol))
+        return "\n".join(lines)
+
+    async def _results(self, symbol: str) -> str:
+        """When the company filed the results a headline speaks of, or that this is not known.
+
+        The filings are read three times a day and the feed can be quicker, so on the day of
+        the results the store's newest are often last quarter's. Their date alone would make
+        this morning's results look three months old."""
+        from halal_trader.events.daily import read_times
+
+        async with self._engine.connect() as conn:
+            if symbol not in self._filers:
+                rows = (
+                    await conn.execute(
                         text(
-                            "SELECT DISTINCT symbol FROM halal_screen_current WHERE cik IN ("
+                            "SELECT DISTINCT symbol, cik FROM halal_screen_current WHERE cik IN ("
                             "SELECT cik FROM halal_screen_current WHERE symbol = :s "
                             "AND cik IS NOT NULL ORDER BY as_of DESC LIMIT 1)"
                         ),
                         {"s": symbol},
                     )
-                    self._filers[symbol] = sorted({symbol, *(r.symbol for r in rows)})
-                filed: datetime | None = (
-                    await conn.execute(
-                        text(
-                            "SELECT max(published_at) FROM events WHERE kind = '8-k' "
-                            "AND payload->'items' ? '2.02' AND symbol = ANY(:s)"
-                        ),
-                        {"s": self._filers[symbol]},
-                    )
-                ).scalar()
-            if filed is not None:
-                hours = (datetime.now(UTC) - filed).total_seconds() / 3600
-                ago = f"{hours:.0f} hours" if hours < 48 else f"{hours / 24:.0f} days"
-                lines.append(
-                    "Its last results on file with the SEC: "
-                    f"{filed.astimezone(UTC):%Y-%m-%d %H:%M} UTC ({ago} ago; any filed "
-                    "since we last read are missing here)"
+                ).all()
+                cik = int(rows[0].cik) if rows else None
+                self._filers[symbol] = (cik, sorted({symbol, *(r.symbol for r in rows)}))
+            cik, tickers = self._filers[symbol]
+            filed: datetime | None = (
+                await conn.execute(
+                    text(
+                        "SELECT max(published_at) FROM events WHERE kind = '8-k' "
+                        "AND payload->'items' ? '2.02' AND symbol = ANY(:s)"
+                    ),
+                    {"s": tickers},
                 )
-        return "\n".join(lines)
+            ).scalar()
+        now = datetime.now(UTC)
+        if filed is not None and now - filed <= RESULTS_NEW:
+            return f"It filed results with the SEC {_ago(now - filed)} ago."
+        read = (await read_times(self._engine)).get(cik) if cik is not None else None
+        if read is not None and filed is not None:
+            read = max(read, filed)
+        if read is None:
+            return "When it last filed results with the SEC is not known."
+        newest = f"the newest results were {_ago(read - filed)} old" if filed else "none were found"
+        said = f"Its SEC filings were last read {_ago(now - read)} ago, when {newest}."
+        if filed is not None and now - filed < RESULTS_APART:
+            return f"{said} New ones so soon are rare: news of its results is probably of those."
+        return f"{said} New ones may be out since: whether it has filed any is not known."
+
+
+def _ago(age: timedelta) -> str:
+    hours = age.total_seconds() / 3600
+    if hours < 2:
+        return f"{hours * 60:.0f} minutes"
+    return f"{hours:.0f} hours" if hours < 48 else f"{hours / 24:.0f} days"
 
 
 async def load_names(engine: AsyncEngine) -> Names:
