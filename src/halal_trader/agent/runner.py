@@ -5,6 +5,8 @@ stops and looks at the watches of every book. At the set times, or when a watch
 comes true, the model sits down with each. A session runs beside the ticks, so
 stops are enforced while it thinks. The first pair goes first: the copies of it
 wait for a free place, and stop while the month still holds money for the first.
+Shortly before each set time EDGAR is read again for the names the books may touch, so
+a filing of this morning is known to the session and to the watch that waits for it.
 
 What ran is read from ``agent_sessions``, not remembered: a restart repeats
 nothing and skips nothing. Without its own account's keys the process stays up
@@ -21,14 +23,14 @@ import signal
 import time as clock
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlmodel import col, select
 
-from halal_trader.agent import briefing, loop, worlds
+from halal_trader.agent import briefing, kept, loop, worlds
 from halal_trader.agent.act import Act
 from halal_trader.agent.desk import Desk
 from halal_trader.agent.look import Look
@@ -38,16 +40,18 @@ from halal_trader.agent.sim import SimBroker
 from halal_trader.agent.toolbox import AgentTool
 from halal_trader.compliance.sec import SecClient
 from halal_trader.config import Settings
-from halal_trader.core.heartbeat import AGENT_PROCESS, beat, claim_once
+from halal_trader.core.heartbeat import AGENT_PROCESS, RESEARCH, beat, claim_once, read_beat
 from halal_trader.core.llm import spend
 from halal_trader.core.llm.claude import ClaudeLLM
 from halal_trader.core.llm.factory import create_agent_llm
 from halal_trader.data.alpaca_market import AlpacaMarketData
-from halal_trader.db.models import AgentSession, AgentWatch
+from halal_trader.db.models import AgentSession
+from halal_trader.events.daily import FILINGS_AGAIN, filings_read, read_near_filings
 from halal_trader.execution.alpaca_broker import AlpacaRestBroker
 from halal_trader.foresight import nightly
 from halal_trader.foresight.ledger import in_time
 from halal_trader.market_hours import (
+    MARKET_TZ,
     effective_close_time,
     is_market_open_local,
     is_trading_day,
@@ -72,6 +76,9 @@ MAX_SITTING: Final = 4  # sessions at once, before a copy waits for its turn
 COPIES_SHARE: Final = 0.85
 QUOTE_FRESH_S: Final = 3.0
 LOOK_FOR_BARS_EVERY_S: Final = 300.0
+READ_FILINGS_BEFORE: Final = timedelta(minutes=15)  # a session; the reading takes 2 or 3
+# The night waits for the evening run to finish, and goes ahead without it from here on.
+NIGHT_AT_THE_LATEST: Final = time(4, 0)
 
 
 def own_keys_problem(settings: Settings) -> str | None:
@@ -108,20 +115,26 @@ class Seat:
 
 
 class Panels:
-    """The newest panel, read again once a new day of bars is stored."""
+    """The newest panel, read again once a new day of bars is stored, or an evening's
+    filings: the bars come minutes before them, and the results days are theirs."""
 
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
         self._panel: Panel | None = None
+        self._made_from: tuple[date | None, datetime | None] | None = None
         self._lock = asyncio.Lock()
 
     async def __call__(self) -> Panel:
         async with self._lock:
-            if self._panel is None or self._panel.as_of != await newest_bar_day(self._engine):
+            stored = (
+                await newest_bar_day(self._engine),
+                await filings_read(self._engine, evening_only=True),
+            )
+            if self._panel is None or self._made_from != stored:
                 self._panel = None  # two would not be needed, and each is 200 MB
                 panel = await load_panel(self._engine)
                 await asyncio.to_thread(panel.warm)
-                self._panel = panel
+                self._panel, self._made_from = panel, stored
             return self._panel
 
 
@@ -159,10 +172,17 @@ async def sit(
         row.equity = (await seat.desk.state()).equity
         page = await briefing.write(seat.desk, panel, why=_why(kind, trigger))
         if seat.look is None:
-            held = {p.symbol for p in await seat.desk.positions()}
-            page += "\n\n" + briefing.page(panel, held)
+            page += "\n\n" + briefing.page(panel, await briefing.on_its_mind(seat.desk))
     except Exception as exc:  # noqa: BLE001 -- recorded as the session's failure
         return await loop.fail(engine, row, exc)
+    kept.keep(
+        settings.resolve_data_dir(),
+        "agent",
+        f"session-{row.id}-{seat.book}",
+        row.day,
+        system=seat.system,
+        page=page,
+    )
     tools: list[AgentTool] = [
         *(seat.look.tools() if seat.look else []),
         *Act(seat.desk, row.id, world=seat.world).tools(),
@@ -183,11 +203,6 @@ def _why(kind: str, trigger: str) -> str:
     if kind == "wake":
         return f"something you asked to be woken for happened: {trigger}"
     return f"it is your {trigger} session"
-
-
-def _came_true(w: AgentWatch) -> str:
-    level = f" ${w.level:,.2f}" if w.level is not None else ""
-    return f"{w.symbol} {w.kind}{level} ({w.note})"
 
 
 class Runner:
@@ -229,6 +244,8 @@ class Runner:
         self._simulated: list[Seat] = []
         self._quotes = Quotes(self._account.get_stock_snapshot)
         self._night: asyncio.Task[None] | None = None
+        self._filings: asyncio.Task[None] | None = None
+        self._filings_for: datetime | None = None  # the session they were last read for
         self._looked_for_bars = -LOOK_FOR_BARS_EVERY_S
         self._stop = asyncio.Event()
 
@@ -274,7 +291,9 @@ class Runner:
                     await self._alerts.notify("agent.crashed", f"the agent stopped: {exc!r}")
             raise
         finally:
-            tasks = [t for t in (beats, self._night, *(s.task for s in self._seats)) if t]
+            tasks = [
+                t for t in (beats, self._night, self._filings, *(s.task for s in self._seats)) if t
+            ]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -318,11 +337,31 @@ class Runner:
         close = datetime.combine(now.date(), effective_close_time(now.date()), now.tzinfo)
         if is_market_open_local():
             await self._seat_the_simulated()
+            self._maybe_read_filings(now)
             for seat in self._seats:
                 await self._tick(seat)
                 await self._maybe_sit(seat, now, close)
         elif close < now < close + timedelta(hours=3) and not any(s.busy for s in self._seats):
             await self._end_day(now)
+
+    def _maybe_read_filings(self, now: datetime) -> None:
+        """Once before each set time, beside the ticks; a session never waits for it."""
+        if self._sec is None or (self._filings is not None and not self._filings.done()):
+            return
+        for slot in self._limits.session_times:
+            sits = datetime.combine(now.date(), time.fromisoformat(slot), now.tzinfo)
+            if sits - READ_FILINGS_BEFORE <= now < sits and self._filings_for != sits:
+                self._filings_for = sits
+                self._filings = asyncio.create_task(self._read_filings(now.date()))
+                return
+
+    async def _read_filings(self, day: date) -> None:
+        try:
+            n = await read_near_filings(self._engine, self._sec, today=day, task=FILINGS_AGAIN)
+            logger.info("agent: %d new filings before the session", n)
+        except Exception as exc:  # the page says when they were last read
+            logger.exception("agent: the filings were not read before the session")
+            await self._alerts.notify("agent.filings_failed", f"before a session: {exc!r}")
 
     async def _seat_the_simulated(self) -> None:
         """Once the agent's book has opened its first day, with the same money."""
@@ -366,7 +405,8 @@ class Runner:
     async def _tick(self, seat: Seat) -> None:
         try:
             await seat.desk.tick()
-            seat.waiting += [_came_true(w) for w in await seat.desk.due_watches()]
+            for w in await seat.desk.due_watches():
+                seat.waiting.append(await seat.desk.what_happened(w))
             seat.failures = 0
         except Exception as exc:
             seat.failures += 1
@@ -502,8 +542,8 @@ class Runner:
     # ── the night ─────────────────────────────────────────────────
 
     async def _maybe_foresee(self) -> None:
-        """Once the day's bars are in, and never while the market is open: the
-        foresight work (foresight/nightly.py) runs beside the loop, one try a night."""
+        """Once the evening run is over, and never while the market is open: the foresight
+        work (foresight/nightly.py) runs beside the loop, one try a night."""
         if self._night is not None and not self._night.done():
             return
         now = clock.monotonic()
@@ -516,16 +556,33 @@ class Runner:
             # to forecast from, and not to be used up.
             if day is None or not in_time(day) or await nightly.already_done(self._engine, day):
                 return
+            finished = await self._evening_run_finished(day)
+            if not finished and now_eastern() < datetime.combine(
+                day + timedelta(days=1), NIGHT_AT_THE_LATEST, MARKET_TZ
+            ):
+                return
             if not await claim_once(self._engine, f"foresight:{day.isoformat()}"):
                 return
         except Exception as exc:  # noqa: BLE001 -- looked for again in five minutes
             logger.warning("foresight: could not tell what is due: %r", exc)
             return
-        self._night = asyncio.create_task(self._foresee())
+        self._night = asyncio.create_task(self._foresee(finished))
 
-    async def _foresee(self) -> None:
+    async def _evening_run_finished(self, day: date) -> bool:
+        """Has the bot's evening run (bars, then the screen, then news and filings) finished
+        for ``day``? The bars come first, minutes before that day's news and filings."""
+        last = await read_beat(self._engine, RESEARCH)
+        closed = datetime.combine(day, effective_close_time(day), MARKET_TZ)
+        return last is not None and last.beat_at > closed
+
+    async def _foresee(self, evening_finished: bool) -> None:
         try:
-            done = await nightly.run(self._engine, self._settings, await self._panels())
+            done = await nightly.run(
+                self._engine,
+                self._settings,
+                await self._panels(),
+                evening_finished=evening_finished,
+            )
         except Exception as exc:
             logger.exception("foresight: the night's work failed")
             await self._alerts.notify("foresight.failed", f"the night's work failed: {exc!r}")

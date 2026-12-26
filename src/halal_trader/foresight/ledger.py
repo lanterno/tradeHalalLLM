@@ -23,6 +23,23 @@ IDEA: Final = "foresight_idea"
 FORECAST: Final = "foresight_forecast"
 WISH: Final = "foresight_wish"
 ON_PAPER: Final = "on paper"
+TOLD: Final = "foresight_inputs"
+
+# Which state of the inputs an idea was examined on or a forecast made from. Every row has
+# the number (none: 1). Raised only when the same field would now hold another figure, and
+# then the first night writes what changed into the ledger. What was buried stays buried.
+INPUTS: Final = 2
+CHANGED: Final = (
+    "results days known the evening they are filed, not up to eight days later",
+    "results days taken from the quarterly report where it came before the 8-K, and given to "
+    "every share class; missing, not 999, where none are on file",
+    "surprise missing once a newer report is out or after 80 sessions",
+    "sales_growth missing without a figure from about a year before",
+    "insider fields count different people, and sales under a plan too, in every year",
+    "news_burst from one publisher at a time, and only headlines that name the company",
+    "the 5-dollar rule on the price as traded, one row a company, no bars of the old DLPH",
+    "the night starts once the evening's news and filings are stored",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +108,7 @@ async def record_idea(
             "hunch": idea.hunch,
             "why_missed": idea.why_missed,
             "author": idea.author,
+            "inputs": INPUTS,
             **({"written": idea.written, "builds_on": idea.builds_on} if idea.builds_on else {}),
         },
         window=f"2016-01-01..{through}",
@@ -106,6 +124,24 @@ async def record_wish(engine: AsyncEngine, wish: str, through: date) -> None:
     """Data an inventor asked for: a person decides whether to go and get it."""
     await QuantTrialRepoImpl(engine).record_trial(
         name=f"{PREFIX}wish", kind=WISH, config={"wish": wish}, window=through.isoformat()
+    )
+
+
+async def note_inputs(engine: AsyncEngine, day: date) -> None:
+    """Say once, on the first night made from them, what is different about these inputs."""
+    name = f"{PREFIX}inputs.{INPUTS}"
+    async with engine.connect() as conn:
+        told = await conn.execute(
+            text("SELECT 1 FROM quant_trials WHERE kind = :k AND name = :n"),
+            {"k": TOLD, "n": name},
+        )
+        if told.first() is not None:
+            return
+    await QuantTrialRepoImpl(engine).record_trial(
+        name=name,
+        kind=TOLD,
+        config={"inputs": INPUTS, "changed": list(CHANGED), "from": day.isoformat()},
+        window=day.isoformat(),
     )
 
 
@@ -142,7 +178,7 @@ async def record_forecast(
     await QuantTrialRepoImpl(engine).record_trial(
         name=f"{PREFIX}{forecaster}.{hold}",
         kind=FORECAST,
-        config={"forecaster": forecaster, "hold": hold},
+        config={"forecaster": forecaster, "hold": hold, "inputs": INPUTS},
         window=day.isoformat(),
         metrics={"scores": scores, **more},
     )

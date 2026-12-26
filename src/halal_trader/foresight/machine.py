@@ -18,11 +18,15 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field, replace
+from datetime import date
+from pathlib import Path
 from typing import Any, Final
 
+import numpy as np
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.agent.ideas import buyable
+from halal_trader.agent import kept
+from halal_trader.agent.ideas import one_a_company
 from halal_trader.agent.panel import FEATURES, Floats, Panel
 from halal_trader.core.llm.base import BaseLLM
 from halal_trader.core.llm.tools import Tool
@@ -38,6 +42,11 @@ logger = logging.getLogger(__name__)
 A_NIGHT: Final = 8
 GRAVES_SHOWN: Final = 60
 NOT_RUN: Final = "could not be run"
+NOTHING: Final = "buried: nothing in the learning years"
+RANKED_ONLY: Final = (
+    "buried: ranked well in the learning years, but its ten strongest lost to the average after "
+    "costs"
+)
 
 TOOL: Final = Tool(
     name="propose_ideas",
@@ -118,6 +127,8 @@ def _book_of_words() -> str:
         "",
         "The customers_, chain_ and suppliers_ fields are known for the few companies whose "
         "annual reports name such a company, and missing for the rest.",
+        "Some fields were mended at the end of 2026, so an old formula may read a little "
+        "differently today. What was buried stays buried: do not hand it in again for that.",
     ]
     return "\n".join(lines)
 
@@ -125,20 +136,51 @@ def _book_of_words() -> str:
 def _graveyard(past: list[Idea]) -> str:
     if not past:
         return "The graveyard is empty: yours are the first."
-    lines = ["The graveyard (rank correlation in the learning years; 0 is luck):"]
+    lines = [
+        "The graveyard (in the learning years: rank correlation, where 0 is luck and t must pass "
+        "about 2; then what its ten strongest made over the average stock in one holding period, "
+        "after costs, which must be above 0):"
+    ]
     for p in past[:GRAVES_SHOWN]:
-        seen = f"{p.learn['rank_corr']:+.3f}, t {p.learn['rank_corr_t']:+.1f}" if p.learn else "-"
-        lines.append(f"- {p.name}, held {p.hold}: {p.written or p.formula} | {seen} | {p.verdict}")
+        lines.append(
+            f"- {p.name}, held {p.hold}: {p.written or p.formula} | {_learned(p)} | {_fate(p)}"
+        )
     return "\n".join(lines)
+
+
+def _learned(p: Idea) -> str:
+    if not p.learn:
+        return "-"
+    top = p.learn.get("top_vs_halal_pct")
+    return f"{p.learn['rank_corr']:+.3f}, t {p.learn['rank_corr_t']:+.1f}" + (
+        f", top ten {top:+.3f}%" if top is not None else ""
+    )
+
+
+def _fate(p: Idea) -> str:
+    """The verdict as stored, but for the early ones that called two different failures
+    "nothing": a row of the ledger is never changed, so it is told right here."""
+    if p.verdict == NOTHING and p.learn and _ranked(p.learn):
+        return RANKED_ONLY
+    return p.verdict
+
+
+def _ranked(learn: dict[str, Any]) -> bool:
+    return bool(learn.get("rank_corr_t", 0.0) >= learn.get("t_needed", float("inf")))
 
 
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "unnamed"
 
 
-async def propose(llm: BaseLLM, past: list[Idea], n: int = A_NIGHT) -> tuple[list[Idea], str]:
+async def propose(
+    llm: BaseLLM, past: list[Idea], n: int = A_NIGHT, *, keep_in: tuple[Path, date] | None = None
+) -> tuple[list[Idea], str]:
+    page = f"{_book_of_words()}\n\n{_graveyard(past)}\n\nHand in {n} new ideas."
+    if keep_in is not None:
+        kept.keep(keep_in[0], "foresight", "ideas", keep_in[1], system=SYSTEM, page=page)
     calls = await llm.generate_tool_call(
-        f"{_book_of_words()}\n\n{_graveyard(past)}\n\nHand in {n} new ideas.",
+        page,
         tools=[TOOL],
         system=SYSTEM,
         force_tool=TOOL.name,
@@ -176,7 +218,7 @@ def judge(
     if learned is None:
         return grades, "buried: speaks about too few stocks to be judged"
     if not learned.passed:
-        return grades, "buried: nothing in the learning years"
+        return grades, RANKED_ONLY if _ranked(learned.as_dict()) else NOTHING
     tested = sit("test", exam.TEST, sat_before)
     if tested is None or not tested.passed:
         return grades, "buried: failed the test years"
@@ -210,7 +252,8 @@ async def examine_ideas(
     engine: AsyncEngine, panel: Panel, fields: dict[str, Floats], ideas: list[Idea]
 ) -> list[tuple[Idea, str]]:
     """Every idea examined and written down, whatever became of it."""
-    language = Language(fields, buyable(panel), panel.sectors)
+    one_row = one_a_company(panel)
+    language = Language(fields, one_row, panel.sectors)
     past = await ledger.past_ideas(engine)
     known = earlier(past)
     seen = {(p.formula, p.hold) for p in past}
@@ -235,6 +278,7 @@ async def examine_ideas(
             if unreadable:
                 raise BadFormula(unreadable)
             scores = await asyncio.to_thread(language.run, idea.formula)
+            scores = np.where(one_row, scores, np.nan).astype(np.float32)
             grades, verdict = await asyncio.to_thread(
                 judge, panel, scores, idea.hold, results[idea.hold], sat_before=before
             )
@@ -247,9 +291,20 @@ async def examine_ideas(
 
 
 async def night(
-    engine: AsyncEngine, llm: BaseLLM, panel: Panel, fields: dict[str, Floats], n: int = A_NIGHT
+    engine: AsyncEngine,
+    llm: BaseLLM,
+    panel: Panel,
+    fields: dict[str, Floats],
+    n: int = A_NIGHT,
+    *,
+    keep_in: Path | None = None,
 ) -> Night:
-    ideas, wish = await propose(llm, await ledger.past_ideas(engine), n)
+    ideas, wish = await propose(
+        llm,
+        await ledger.past_ideas(engine),
+        n,
+        keep_in=(keep_in, panel.as_of) if keep_in is not None else None,
+    )
     if wish:
         await ledger.record_wish(engine, wish, panel.as_of)
     return Night(await examine_ideas(engine, panel, fields, ideas), wish)

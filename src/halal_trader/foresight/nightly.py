@@ -1,4 +1,4 @@
-"""The night's work, once the day's bars are stored.
+"""The night's work, once the day's bars, news and filings are stored.
 
 Read the annual reports filed since last night into the domino map; let every
 living forecaster write down tomorrow; invent and examine new ideas. Each part
@@ -13,13 +13,14 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.agent.ideas import buyable
+from halal_trader.agent.ideas import one_a_company
 from halal_trader.agent.panel import Floats, Panel
 from halal_trader.compliance.sec import SecClient
 from halal_trader.config import Settings
@@ -91,8 +92,8 @@ async def already_done(engine: AsyncEngine, day: date) -> bool:
 async def _forecast_ideas(
     engine: AsyncEngine, panel: Panel, fields: dict[str, Floats]
 ) -> list[str]:
-    """Every idea on paper ranks every stock that could be bought."""
-    can_buy = buyable(panel)
+    """Every idea on paper ranks every stock that could be bought, one row a company."""
+    can_buy = one_a_company(panel)
     language = Language(fields, can_buy, panel.sectors)
     wrote = []
     for idea in await ledger.past_ideas(engine):
@@ -116,27 +117,44 @@ async def _forecasts(
     fields: dict[str, Floats],
     done: Done,
     part: Callable[[str, Awaitable[Any]], Awaitable[Any]],
+    keep_in: Path,
 ) -> None:
+    await part("noting the inputs", ledger.note_inputs(engine, panel.as_of))
     done.forecast_by += await part("ideas' forecasts", _forecast_ideas(engine, panel, fields)) or []
-    told = await part("Claude's forecasts", _forecast_claude(engine, thinker, panel, fields))
+    told = await part(
+        "Claude's forecasts", _forecast_claude(engine, thinker, panel, fields, keep_in)
+    )
     done.forecast_by += told or []
 
 
 async def _forecast_claude(
-    engine: AsyncEngine, thinker: BaseLLM, panel: Panel, fields: dict[str, Floats]
+    engine: AsyncEngine, thinker: BaseLLM, panel: Panel, fields: dict[str, Floats], keep_in: Path
 ) -> list[str]:
-    chances, why = await oracle.forecast(engine, thinker, panel, fields)
+    chances, why = await oracle.forecast(engine, thinker, panel, fields, keep_in=keep_in)
+    told = oracle.PROMPT.version_id
     return [
         f"{oracle.NAME}.{hold}"
         for hold, scores in chances.items()
-        if await ledger.record_forecast(engine, oracle.NAME, panel.as_of, hold, scores, why=why)
+        if await ledger.record_forecast(
+            engine, oracle.NAME, panel.as_of, hold, scores, why=why, prompt=told
+        )
     ]
 
 
 async def run(
-    engine: AsyncEngine, settings: Settings, panel: Panel, *, invent: bool = True
+    engine: AsyncEngine,
+    settings: Settings,
+    panel: Panel,
+    *,
+    invent: bool = True,
+    evening_finished: bool = True,
 ) -> Done:
     done = Done(panel.as_of)
+    keep_in = settings.resolve_data_dir()
+    if not evening_finished:
+        done.errors.append(
+            "the evening run, which did not finish: the day's news and filings may be missing"
+        )
 
     async def part(name: str, work: Any) -> Any:
         try:
@@ -168,12 +186,14 @@ async def run(
         if fields is None:
             return done
         if ledger.in_time(panel.as_of):
-            await _forecasts(engine, thinker, panel, fields, done, part)
+            await _forecasts(engine, thinker, panel, fields, done, part, keep_in)
         else:
             done.errors.append(f"forecasts (the session after {panel.as_of} has opened)")
         if invent:
             done.ideas = (
-                await part("new ideas", machine.night(engine, thinker, panel, fields))
+                await part(
+                    "new ideas", machine.night(engine, thinker, panel, fields, keep_in=keep_in)
+                )
                 or machine.Night()
             )
     logger.info("foresight %s: %s", done.day, done.line())

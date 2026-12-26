@@ -4,16 +4,21 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 from unittest.mock import ANY
 
 import numpy as np
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.agent import kept
 from halal_trader.agent.ideas import COST
 from halal_trader.core.llm.tools import ToolCall
+from halal_trader.events.store import EventRecord, EventRecorder
 from halal_trader.foresight import ledger, machine, oracle, record
+from halal_trader.foresight.exam import Grade
 from halal_trader.foresight.ledger import Idea
 from halal_trader.market_hours import MARKET_TZ
 from tests.agent._support import panel
@@ -114,6 +119,98 @@ async def test_only_the_learning_years_are_shown_to_the_inventor(engine: AsyncEn
     llm = Says(ideas=[], wish="")
     await machine.propose(llm, await ledger.past_ideas(engine))  # type: ignore[arg-type]
     assert "+0.031" in llm.asked[0] and "0.0777" not in llm.asked[0]
+
+
+async def test_a_good_ranking_that_made_no_money_is_not_called_nothing(
+    engine: AsyncEngine,
+) -> None:
+    """Conditions were added night after night to an idea whose fault nobody was told."""
+    learn = {"rank_corr": 0.032, "rank_corr_t": 3.81, "t_needed": 1.96, "top_vs_halal_pct": -0.033}
+    for name, t in (("ranked", 3.81), ("luck", 0.4)):
+        await ledger.record_idea(
+            engine,
+            Idea(name, "ret_5", 5, "h", "w", "fake"),
+            {"learn": learn | {"rank_corr_t": t}},
+            through=date(2026, 1, 1),
+            verdict=machine.NOTHING,  # as the early rows of the ledger have it
+        )
+    luck, ranked = machine._graveyard(await ledger.past_ideas(engine)).splitlines()[1:]
+    assert "top ten -0.033%" in ranked and ranked.endswith(machine.RANKED_ONLY)
+    assert luck.endswith(machine.NOTHING)
+
+
+def test_an_idea_that_ranks_and_loses_is_buried_for_losing(monkeypatch: pytest.MonkeyPatch) -> None:
+    graded = Grade(5, 200, 0.03, 3.8, -0.03, -0.4, 49.0, 50.0, 1.96, False)
+    monkeypatch.setattr(machine.exam, "examine", lambda *_, **__: graded)
+    p = panel(days=80)
+    grades, verdict = machine.judge(p, p.close, 5, p.close, sat_before=0)
+    assert verdict == machine.RANKED_ONLY and list(grades) == ["learn"]
+
+
+async def test_what_changed_in_the_inputs_is_written_down_once(engine: AsyncEngine) -> None:
+    await ledger.note_inputs(engine, date(2026, 12, 28))
+    await ledger.note_inputs(engine, date(2026, 12, 29))
+    await ledger.record_forecast(engine, "claude", date(2026, 12, 28), 5, {"AAA": 0.6})
+    async with engine.connect() as conn:
+        rows = (
+            await conn.execute(text('SELECT kind, "window", config FROM quant_trials ORDER BY id'))
+        ).all()
+    assert [r.kind for r in rows] == [ledger.TOLD, ledger.FORECAST]
+    assert rows[0].window == "2026-12-28" and rows[0].config["changed"] == list(ledger.CHANGED)
+    assert rows[1].config["inputs"] == ledger.INPUTS
+
+
+async def test_the_forecast_page_holds_only_headlines_that_name_the_company(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """A railway's strike was given to a coal miner, and moved its forecast."""
+    p = panel()
+    blank = np.full_like(p.close, np.nan)
+    extras = dict.fromkeys((*oracle.EXTRA_COLUMNS, "news_burst"), blank)
+    asked = oracle.shortlist(p, extras)[0]
+    at = datetime.combine(p.as_of, datetime.min.time(), MARKET_TZ).replace(hour=12)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO market_assets (symbol, name, exchange, tradable, fractionable, "
+                "status, synced_at) VALUES (:s, 'Core Natural Resources, Inc.', 'NYSE', true, "
+                "true, 'active', now())"
+            ),
+            {"s": asked},
+        )
+    said = ["Canadian National Railway Strike", "Core Natural Upgraded", "Core Natural Upgraded"]
+    await EventRecorder(engine).record(
+        [
+            EventRecord(
+                "alpaca",
+                str(n),
+                "news",
+                asked,
+                at,
+                at,
+                {"headline": headline, "publisher": "fiscal.ai"},
+            )
+            for n, headline in enumerate(said)
+        ]
+    )
+    llm = Says(forecasts=[])
+    await oracle.forecast(engine, llm, p, extras, keep_in=tmp_path)  # type: ignore[arg-type]
+    page = llm.asked[0]
+    assert page.count("Core Natural Upgraded") == 1 and "Railway" not in page
+    assert "insider" not in page and "surprise_age" in page
+    assert "volume_ratio: the session's volume" in page  # every column says what it is
+    [path] = tmp_path.rglob("claude.txt.gz")
+    assert page in kept.read(path) and oracle.SYSTEM in kept.read(path)
+
+
+def test_one_share_class_is_ranked() -> None:
+    p = panel()
+    extras = {"news_burst": np.zeros_like(p.close)}
+    p.company = [None] * len(p.symbols)
+    p.company[0] = p.company[1] = 7
+    p.volume[1] *= 2
+    names = set(oracle.shortlist(p, extras))
+    assert "S00" not in names and "S01" in names and len(names) == 39
 
 
 async def test_claude_forecasts_only_what_is_on_the_page(engine: AsyncEngine) -> None:
