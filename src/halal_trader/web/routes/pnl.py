@@ -9,8 +9,9 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
 from halal_trader.core.context import DashboardContext
+from halal_trader.db.repos.stock_pnl import StockPnlRepoImpl
 from halal_trader.web._serializer import serialize
-from halal_trader.web.dependencies import get_ctx
+from halal_trader.web.dependencies import DayTraderAccount, get_ctx
 
 MAX_ROWS = 2000
 
@@ -34,6 +35,7 @@ def register(app: FastAPI) -> None:
     @app.get("/api/pnl/daily")
     async def api_daily_pnl(
         days: int = 30,
+        account: DayTraderAccount = None,
         ctx: DashboardContext = Depends(get_ctx),
     ) -> JSONResponse:
         """The ledger's days in the last ``days`` calendar days (New York),
@@ -42,5 +44,6 @@ def register(app: FastAPI) -> None:
 
         days = max(1, min(days, 3660))
         since = today_eastern() - timedelta(days=days)
-        pnl = await ctx.repo.get_pnl_history(limit=MAX_ROWS, since=since)
+        repo = StockPnlRepoImpl(ctx.engine, account) if account else ctx.repo
+        pnl = await repo.get_pnl_history(limit=MAX_ROWS, since=since)
         return JSONResponse(serialize([with_equity_change(r) for r in pnl]))

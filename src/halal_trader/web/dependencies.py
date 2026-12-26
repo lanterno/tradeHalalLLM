@@ -7,9 +7,15 @@ pulled out on each request via ``request.app.state.ctx``.
 
 from __future__ import annotations
 
-from fastapi import Request
+from typing import Annotated
+
+from fastapi import Query, Request
 
 from halal_trader.core.context import DashboardContext
+from halal_trader.portfolio.core_account import DAY_TRADERS
+
+# One of the day trader's accounts; absent, the configured one. Anything else is a 422.
+DayTraderAccount = Annotated[str | None, Query(pattern=f"^({'|'.join(DAY_TRADERS)})$")]
 
 
 def get_ctx(request: Request) -> DashboardContext:

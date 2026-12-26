@@ -218,9 +218,12 @@ export function MarketBoxes() {
     );
   }
   return (
-    <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <Movers board={data} />
-      <Traded board={data} />
-    </section>
+    <div className="space-y-2">
+      {data.late && <p className="px-1 text-sm text-muted">{data.late}</p>}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Movers board={data} />
+        <Traded board={data} />
+      </section>
+    </div>
   );
 }

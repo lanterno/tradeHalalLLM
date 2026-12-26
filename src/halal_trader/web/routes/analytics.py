@@ -8,21 +8,27 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
 from halal_trader.core.context import DashboardContext
-from halal_trader.web.dependencies import get_ctx
+from halal_trader.db.repos.trades import TradeRepoImpl
+from halal_trader.portfolio.analytics import PerformanceAnalytics
+from halal_trader.web.dependencies import DayTraderAccount, get_ctx
 
 
 def register(app: FastAPI) -> None:
     @app.get("/api/analytics")
     async def api_analytics(
         days: int = 7,
+        account: DayTraderAccount = None,
         ctx: DashboardContext = Depends(get_ctx),
     ) -> JSONResponse:
         """Rolling P&L / win-rate / drawdown stats over closed stock round-trips.
 
         Reads ``ctx.analytics`` (the :class:`PerformanceAnalytics` built
-        at dashboard lifespan).
+        at dashboard lifespan), or one built for ``account``.
         """
-        stats = await ctx.analytics.compute_stats(lookback_days=days)
+        analytics = (
+            PerformanceAnalytics(TradeRepoImpl(ctx.engine, account)) if account else ctx.analytics
+        )
+        stats = await analytics.compute_stats(lookback_days=days)
         pf = stats.profit_factor
         if pf == float("inf"):
             pf = 999999.0

@@ -1,5 +1,7 @@
 import { useState, useMemo, useCallback } from "react";
+import { useAccountChoice } from "../hooks/useDayTraderAccounts";
 import { useTrades } from "../hooks/useTrades";
+import { AccountSwitch } from "../components/AccountSwitch";
 import { TradesTable } from "../components/TradesTable";
 import { ErrorState } from "../components/ErrorState";
 import { FillQuality } from "../components/FillQuality";
@@ -7,22 +9,24 @@ import { FillQuality } from "../components/FillQuality";
 const PAGE_SIZE = 25;
 
 export default function Trades() {
+  const { accounts, shown, account, ready, choose } = useAccountChoice();
   const [page, setPage] = useState(0);
   const [symbol, setSymbol] = useState("");
   const [side, setSide] = useState("");
 
   const filters = useMemo(
     () => ({
+      account,
       limit: PAGE_SIZE,
       offset: page * PAGE_SIZE,
       symbol: symbol || undefined,
       side: side || undefined,
     }),
-    [page, symbol, side],
+    [account, page, symbol, side],
   );
 
-  const { data: trades, isLoading, isError, error, refetch } = useTrades(filters);
-  const { data: allTrades } = useTrades({ limit: 500 });
+  const { data: trades, isLoading, isError, error, refetch } = useTrades(filters, ready);
+  const { data: allTrades } = useTrades({ limit: 500, account }, ready);
 
   const symbols = useMemo(() => {
     if (!allTrades) return [];
@@ -70,10 +74,10 @@ export default function Trades() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `trades-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `trades-${account ? `${account}-` : ""}${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [allTrades]);
+  }, [account, allTrades]);
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
@@ -92,8 +96,18 @@ export default function Trades() {
         </button>
       </div>
 
+      <AccountSwitch
+        accounts={accounts}
+        shown={shown}
+        onChoose={(a) => {
+          choose(a);
+          setSymbol("");
+          setPage(0);
+        }}
+      />
+
       {/* Execution quality — latency + slippage over recent orders */}
-      <FillQuality />
+      <FillQuality account={account} enabled={ready} />
 
       {/* Filters */}
       <div className="flex flex-wrap gap-3">
@@ -130,7 +144,7 @@ export default function Trades() {
       <div className="rounded-xl border border-border bg-surface p-4">
         {isError ? (
           <ErrorState compact error={error} onRetry={refetch} />
-        ) : isLoading ? (
+        ) : isLoading || !ready ? (
           <p className="py-8 text-center text-sm text-muted">Loading…</p>
         ) : (
           <TradesTable trades={trades ?? []} showReasoning />

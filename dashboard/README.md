@@ -38,8 +38,8 @@ What the SPA reads (one `src/api/*.ts` client per group):
 | `GET /api/core` | Core portfolio |
 | `GET /api/recommendation{,/history,/scorecard}` | Stock of the Day |
 | `GET /api/halabot/{beliefs,overview,decisions}` | Belief Board (shadow engine) |
-| `GET /api/positions`, `GET /api/trades` | Positions, Trades |
-| `GET /api/analytics`, `GET /api/pnl/daily` | Analytics |
+| `GET /api/positions`, `GET /api/trades`, `GET /api/day-trader/accounts` | Positions, Trades |
+| `GET /api/analytics`, `GET /api/pnl/daily`, `GET /api/day-trader/accounts` | Analytics |
 | `GET /api/decisions`, `GET /api/adjustments`, `GET /api/metrics/rejections` | Decisions |
 | `GET /api/halal/{compliance,zakat,purification}` | Halal |
 | `GET /api/risk/state`, `GET /api/risk/core`, `GET /api/system/{halt,reconcile/recent}` | Risk & Halt |

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useAnalytics, useDailyPnl } from "../hooks/useAnalytics";
+import { useAccountChoice } from "../hooks/useDayTraderAccounts";
 import { useTrades } from "../hooks/useTrades";
+import { AccountSwitch } from "../components/AccountSwitch";
 import { StatCard } from "../components/StatCard";
 import { PnlBarChart } from "../components/PnlBarChart";
 import { EquityCurve } from "../components/EquityCurve";
@@ -20,21 +22,24 @@ const RANGES = [
 ] as const;
 
 export default function Analytics() {
-  // 90 days: enough closed round-trips to read a record from.
-  const [days, setDays] = useState(90);
-  const { data: stats, isLoading, isError, error, refetch } = useAnalytics(days);
+  const { accounts, shown, account, ready, choose } = useAccountChoice();
+  const [range, setRange] = useState<number>();
+  // 90 days: enough closed round-trips to read a record from. An account no longer
+  // traded opens on all of it, or its days would run out of the window.
+  const days = range ?? (shown && !shown.current ? 3650 : 90);
+  const { data: stats, isLoading, isError, error, refetch } = useAnalytics(days, account, ready);
   const {
     data: pnl,
     isError: pnlError,
     error: pnlErr,
     refetch: pnlRefetch,
-  } = useDailyPnl(days);
+  } = useDailyPnl(days, account, ready);
   const {
     data: trades,
     isError: tradesError,
     error: tradesErr,
     refetch: tradesRefetch,
-  } = useTrades({ limit: 500 });
+  } = useTrades({ limit: 500, account }, ready);
 
   if (isError)
     return (
@@ -49,15 +54,15 @@ export default function Analytics() {
         <div>
           <h1 className="text-2xl font-bold text-white">Day-trader analytics</h1>
           <p className="mt-1 max-w-2xl text-xs text-muted">
-            The intraday day-trader's record on its configured account. The core portfolio has its own
-            page.
+            The intraday day-trader's record, one account at a time. The core portfolio has its
+            own page.
           </p>
         </div>
         <div className="flex gap-1 rounded-lg border border-border bg-surface p-0.5">
           {RANGES.map((r) => (
             <button
               key={r.days}
-              onClick={() => setDays(r.days)}
+              onClick={() => setRange(r.days)}
               className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
                 days === r.days
                   ? "bg-accent/15 text-accent"
@@ -70,7 +75,16 @@ export default function Analytics() {
         </div>
       </div>
 
-      {isLoading ? (
+      <AccountSwitch
+        accounts={accounts}
+        shown={shown}
+        onChoose={(a) => {
+          choose(a);
+          setRange(undefined);
+        }}
+      />
+
+      {isLoading || !ready ? (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4 lg:grid-cols-5">
           {Array.from({ length: 10 }).map((_, i) => (
             <div
@@ -86,7 +100,7 @@ export default function Analytics() {
             <StatCard
               label="Closed trades"
               value={stats.total_trades}
-              sub={`${stats.wins}W / ${stats.losses}L · last ${days} days`}
+              sub={`${stats.wins}W / ${stats.losses}L · ${days === 3650 ? "all of them" : `last ${days} days`}`}
             />
             <StatCard
               label="Win Rate"

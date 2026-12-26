@@ -215,6 +215,10 @@ both (`either`); absent where nothing is known. A foreign company that passes an
 back from the bots is `doubtful` in the stored screen, so once starred it is among `gone`,
 with `held_back` and its grade.
 
+`/api/trades`, `/api/analytics` and `/api/pnl/daily` read the day trader's configured
+account, or the one `account` names (`paper`, `live`); `/api/day-trader/accounts` says
+what each holds.
+
 `/api/market/names` (`find/names.py`) is what the phone's search reads: every
 name on the newest screen, funds too, with one of six states (passes, unsettled,
 left out, fails, unknown, fund), its grade and a sentence saying why.

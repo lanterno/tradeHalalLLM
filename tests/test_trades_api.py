@@ -1,4 +1,5 @@
-"""GET /api/trades: the filters pick the rows before the page is cut."""
+"""GET /api/trades: the filters pick the rows before the page is cut. And the day trader's
+two accounts: each read on its own, the configured one by default."""
 
 from __future__ import annotations
 
@@ -23,8 +24,16 @@ async def _store(url: str, trades: list[Trade]) -> None:
     await engine.dispose()
 
 
-def _trade(symbol: str, at: datetime, *, side: str = "buy") -> Trade:
-    return Trade(symbol=symbol, side=side, quantity=1, price=100, status="filled", timestamp=at)
+def _trade(symbol: str, at: datetime, *, side: str = "buy", account: str = "paper") -> Trade:
+    return Trade(
+        symbol=symbol,
+        side=side,
+        quantity=1,
+        price=100,
+        status="filled",
+        timestamp=at,
+        account=account,
+    )
 
 
 @pytest.fixture
@@ -83,3 +92,71 @@ def test_a_date_that_is_not_one_is_refused(make_client) -> None:
     client = make_client()
 
     assert client.get("/api/trades", params={"from_date": "yesterday"}).status_code == 422
+
+
+def test_each_account_is_read_on_its_own(make_client) -> None:
+    first = datetime(2026, 10, 9, 1, tzinfo=UTC)  # 21:00 in New York, the 8th
+    client = make_client(
+        _trade("OLD", first),
+        _trade("PAPER", first + timedelta(days=27)),
+        _trade("LIVE", first + timedelta(days=80), account="live"),
+    )
+
+    def symbols(**params: str) -> list[str]:
+        return [t["symbol"] for t in client.get("/api/trades", params=params).json()]
+
+    assert symbols() == symbols(account="paper") == ["PAPER", "OLD"]  # paper is configured
+    assert symbols(account="live") == ["LIVE"]
+    assert client.get("/api/day-trader/accounts").json() == [
+        {
+            "account": "paper",
+            "label": "Paper",
+            "current": True,
+            "trades": 2,
+            "first": "2026-10-08",
+            "last": "2026-11-04",
+        },
+        {
+            "account": "live",
+            "label": "Real money",
+            "current": False,
+            "trades": 1,
+            "first": "2026-12-27",
+            "last": "2026-12-27",
+        },
+    ]
+
+
+def test_the_configured_account_comes_first_and_an_empty_one_is_listed(
+    make_client, monkeypatch
+) -> None:
+    from halal_trader import config
+
+    monkeypatch.setenv("ALPACA_PAPER_TRADE", "false")
+    monkeypatch.setattr(config, "_settings", None)
+    client = make_client(_trade("PAPER", datetime(2026, 10, 22, 15, tzinfo=UTC)))
+    live, paper = client.get("/api/day-trader/accounts").json()
+    assert (live["account"], live["current"], live["trades"], live["first"]) == (
+        "live",
+        True,
+        0,
+        None,
+    )
+    assert (paper["account"], paper["current"], paper["trades"]) == ("paper", False, 1)
+    assert client.get("/api/trades").json() == []
+
+
+def test_the_figures_follow_the_account(make_client) -> None:
+    now = datetime.now(UTC)
+    closed = _trade("PAPER", now - timedelta(days=2))
+    closed.status, closed.closed_at, closed.exit_price = "closed", now - timedelta(days=1), 110
+    closed.filled_price, closed.filled_quantity, closed.filled_at = 100, 1, closed.timestamp
+    client = make_client(closed)
+    assert client.get("/api/analytics").json()["total_trades"] == 1
+    assert client.get("/api/analytics", params={"account": "live"}).json()["total_trades"] == 0
+    assert client.get("/api/pnl/daily", params={"account": "live"}).json() == []
+
+
+@pytest.mark.parametrize("path", ["/api/trades", "/api/analytics", "/api/pnl/daily"])
+def test_an_account_that_is_not_one_is_refused(make_client, path: str) -> None:
+    assert make_client().get(path, params={"account": "core"}).status_code == 422

@@ -1,3 +1,4 @@
+import { useDayTraderAccounts } from "../hooks/useDayTraderAccounts";
 import { useDecisionQuality } from "../hooks/useDecisions";
 import type { EdgeStat } from "../api/types";
 import { ErrorState } from "./ErrorState";
@@ -66,6 +67,7 @@ function EdgeTable({
  */
 export function DecisionQuality() {
   const { data, isLoading, isError, error, refetch } = useDecisionQuality();
+  const { data: accounts } = useDayTraderAccounts();
 
   if (isError) {
     return (
@@ -82,13 +84,12 @@ export function DecisionQuality() {
     );
   }
   if (!data || !data.trips) {
+    // The evening run scores the configured account only.
+    const current = accounts?.find((a) => a.current)?.account;
     return (
-      <Panel title="Decision quality vs SPY">
-        <p className="text-sm text-muted">
-          No scored round trips yet: the evening run scores the last 30 days
-          after the close.
-        </p>
-      </Panel>
+      <p className="text-sm text-muted">
+        The {current ? `${current} account` : "day-trader"} has no closed trade to score yet.
+      </p>
     );
   }
 

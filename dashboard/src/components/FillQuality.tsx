@@ -50,8 +50,8 @@ function fmtLatency(ms: number | null): string {
  * (surfaces the market-open cold-start fill-timeout pattern). Self-contained
  * over the last 100 trades.
  */
-export function FillQuality() {
-  const { data, isLoading, isError, error, refetch } = useTrades({ limit: 100 });
+export function FillQuality({ account, enabled }: { account?: string; enabled?: boolean }) {
+  const { data, isLoading, isError, error, refetch } = useTrades({ limit: 100, account }, enabled);
 
   const stats = useMemo(() => {
     const all = data ?? [];

@@ -29,6 +29,17 @@ export interface AnalyticsStats {
   exits: ExitStats[];
 }
 
+/** One of the day trader's broker accounts; its first and last trade's day (New York). */
+export interface DayTraderAccount {
+  account: string;
+  label: string;
+  /** The one the bot is configured for. */
+  current: boolean;
+  trades: number;
+  first: string | null;
+  last: string | null;
+}
+
 export interface Trade {
   id: number;
   timestamp: string;
@@ -1081,4 +1092,6 @@ export interface MarketBoard {
   traded?: BoardLine[];
   /** Read at each request: is the regular session open, and until when (ET, ISO). */
   market?: { open: boolean; closes_at: string | null; opens_at: string | null };
+  /** A finished sentence when the prices or the screen are older than they should be. */
+  late?: string | null;
 }
