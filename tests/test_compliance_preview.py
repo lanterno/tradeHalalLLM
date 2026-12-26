@@ -173,6 +173,6 @@ async def test_a_foreign_company_that_passes_is_listed_though_its_verdict_stays(
     p = await preview.preview(Sec(), served, engine, Kept(tmp_path))  # type: ignore[arg-type]
     (soft,) = p.changes
     assert (soft.symbol, soft.before, soft.after) == ("SOFT", "doubtful", "passes, held back")
-    assert soft.now.endswith("Our bots do not buy foreign companies yet.")
+    assert soft.now.endswith("Our bots do not buy it yet.")
     assert p.held_back == (0, 1) and p.halal == (40, 40)
     assert FOREIGN_HELD_BACK not in soft.now

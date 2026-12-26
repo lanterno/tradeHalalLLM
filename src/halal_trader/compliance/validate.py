@@ -28,6 +28,9 @@ homebuilders, hotel REITs, a mortgage REIT). Two things help there:
   whose business nobody has read. Half the passes rest on our own count alone,
   and it cannot see what a company does behind its SIC code, so the screen
   doubts each until somebody has (compliance/businesses_read.py).
+* **rows_unused**: foreign companies somebody has read once, whose row no longer
+  serves: a newer report is out, or the price jumped (``foreign.row_unused``). Each
+  turned doubtful without a word to anyone.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
 from halal_trader.compliance.aaoifi import DEBT_LIMIT
+from halal_trader.compliance.foreign import row_unused
 from halal_trader.compliance.index_veto import HOLDS, UNREAD, UNVERIFIED, views_at
 from halal_trader.core.num import to_float
 
@@ -77,6 +81,7 @@ class Validation:
     large_halal_not_in_etfs: list[Verdict] = field(default_factory=list)
     implied_debt_suspects: list[Verdict] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)  # waiting for somebody to read them
+    rows_unused: dict[str, str] = field(default_factory=dict)  # foreign company -> why
 
     @property
     def rejected_by_kind(self) -> dict[RejectionKind, list[Verdict]]:
@@ -143,6 +148,11 @@ def compare(
             for v in verdicts.values()
             if any(r.startswith(f"{UNVERIFIED}{UNREAD}") for r in v.reasons)
         ),
+        rows_unused={
+            v.symbol: why
+            for v in sorted(verdicts.values(), key=lambda v: v.symbol)
+            if (why := row_unused(v.reasons)) is not None
+        },
     )
 
 

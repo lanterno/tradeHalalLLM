@@ -338,6 +338,20 @@ async def test_a_days_boards_come_from_the_houses_and_else_from_the_filings(
     assert [v.etf for v in today.abroad] == ["SPWO"]  # its house's list was not taken
 
 
+async def test_a_world_funds_filing_gives_tickers_of_other_exchanges(engine: AsyncEngine) -> None:
+    """UMMA's of October 2026 has SU for Schneider and SAN for Sanofi, SPWO's of December NXT
+    for Next, the shop: in New York those are Suncor, a Spanish bank and Nextpower."""
+    await _spus_on_file(engine)
+    lines = [("SU", "Schneider Electric SE", "N/A"), ("TSM", "Taiwan Semi Co Ltd", "N/A")]
+    sec = Filings({"UMMA": lines, "SPWO": [("NXT", "Next PLC", "N/A")]}, "2026-11-25")
+    boards = await boards_at(sec, engine, DAY)  # type: ignore[arg-type]
+    titles = {"SU": "SUNCOR ENERGY INC", "NXT": "Nextpower Inc.", "TSM": "TAIWAN SEMI CO LTD"}
+    results = [ScreenResult(s, "halal", [], {"market_cap": 60e9}) for s in titles]
+    by = _by(apply_veto(results, titles, [], abroad=boards.abroad, foreign={"SU", "TSM"}))
+    assert by["SU"].funds == {} and by["NXT"].funds == {}
+    assert by["TSM"].funds == {"UMMA": "holds"}  # under its own name
+
+
 async def test_a_filing_not_out_yet_or_too_old_says_nothing(engine: AsyncEngine) -> None:
     await store(
         engine,
@@ -393,7 +407,7 @@ async def test_the_last_list_kept_stands_in_for_one_not_taken(
     sec.filed = "2026-11-25"
     kept = Kept(tmp_path)
     filed = await boards_at(sec, engine, DAY, kept=kept)  # type: ignore[arg-type]
-    assert filed.abroad[0].tickers == {"FORN"}
+    assert filed.abroad[0].full_names == {"foreign co"}
     last_week = date(2026, 12, 14)
     kept.put(DailyList("SPWO", last_week, [Holding("TSM", "Taiwan Semi", "N/A", 9.0)], 100.0))
     kept.put(DailyList("SPYM", last_week, [Holding("NEWM", "New Member", "N/A", 1.0)], 100.0))
@@ -403,7 +417,7 @@ async def test_the_last_list_kept_stands_in_for_one_not_taken(
     assert boards.as_of == DAY
     # On a day before it was taken, the filing is still what was known.
     then = await boards_at(sec, engine, date(2026, 12, 13), kept=kept)  # type: ignore[arg-type]
-    assert then.abroad[0].tickers == {"FORN"}
+    assert then.abroad[0].full_names == {"foreign co"}
 
 
 async def test_lists_that_cannot_be_kept_still_serve_the_screen_they_were_read_for(

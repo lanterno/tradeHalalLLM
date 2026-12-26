@@ -330,8 +330,8 @@ def _missing(said: str, *, alone: bool) -> str:
     """What the screen could not read, of the reasons ``said``; ``alone``: only that."""
     if m := re.search(r"last traded on (\S+)\)", said):
         return (
-            f"It no longer trades: its last price is of {_day(m[1])}. It was probably bought or "
-            "renamed."
+            f"Nothing has traded under this ticker since {_day(m[1])}. The company was probably "
+            "bought or renamed."
         )
     if "closes below zero" in said:
         return "The prices we stored for it are damaged, so we cannot tell yet."
@@ -342,6 +342,16 @@ def _missing(said: str, *, alone: bool) -> str:
             return "A foreign company. It has filed newer accounts than the ones we read."
         if "gives no figure for" in said:
             return "A foreign company. Its report does not give every number we need."
+        if m := re.search(r"its US price jumped on ([\d-]+),", said):
+            return (
+                f"A foreign company. Its price jumped on {_day(m[1])}, and we have not checked "
+                "whether one US share still stands for as many of its shares."
+            )
+        if re.search("does not hold together|not in the record|did not give the record", said):
+            return (
+                "A foreign company. We have read its accounts, but could not check them when we "
+                "last screened it."
+            )
         if alone and "ADR ratio" in said:  # a screen before v18
             return (
                 "A foreign company. We have its accounts, but not how many of its shares "
@@ -387,7 +397,7 @@ def read(
         return _FUND
     if held_back(verdict, reasons):
         passes = _passes(funds) + _beside(activity, funds)
-        return Plain("passes", f"{passes} Our bots do not buy foreign companies yet.")
+        return Plain("passes", f"{passes} Our bots do not buy it yet.")
     if verdict == "doubtful":
         return _unknown(reasons, funds, activity, metrics)
     if (business := next((r for r in reasons if r.startswith(BUSINESS)), None)) is not None:

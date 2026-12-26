@@ -462,8 +462,9 @@ async def _calendar_check(settings: Settings, today: date) -> list[str]:
 async def _validate_screen(engine: AsyncEngine, today: date) -> list[str]:
     """After a weekly screen: agreement with SPUS/HLAL, kept for the digest. Reported:
     a large pass neither ETF holds (under the strict option it should not happen),
-    any pass whose interest expense implies debt over the limit, and the companies that
-    would pass but for nobody having read what they do."""
+    any pass whose interest expense implies debt over the limit, the companies that
+    would pass but for nobody having read what they do, and the foreign companies whose
+    row in compliance/foreign.py no longer serves."""
     from halal_trader.compliance.validate import weekly_check
     from halal_trader.core.heartbeat import beat
 
@@ -482,6 +483,7 @@ async def _validate_screen(engine: AsyncEngine, today: date) -> list[str]:
             "implied_debt_suspects": implied,
             "missing_data": [x.symbol for x in v.missing_data],
             "unread": v.unread,
+            "foreign_rows_unused": v.rows_unused,
         },
     )
     errors = []
@@ -496,6 +498,12 @@ async def _validate_screen(engine: AsyncEngine, today: date) -> list[str]:
         errors.append(
             f"screen: {len(v.unread)} pass on their numbers and wait for somebody to read what "
             f"they do (compliance/businesses_read.py): {', '.join(v.unread[:8])}"
+        )
+    if v.rows_unused:
+        errors.append(
+            f"screen: {len(v.rows_unused)} foreign companies cannot be judged on the accounts "
+            "we read (compliance/foreign.py): "
+            + "; ".join(f"{s}, {why}" for s, why in list(v.rows_unused.items())[:8])
         )
     return errors
 

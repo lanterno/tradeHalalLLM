@@ -34,6 +34,7 @@ from halal_trader.compliance.foreign import (
 from halal_trader.compliance.index_veto import IndexView, view_of
 from halal_trader.compliance.plain import Plain, read
 from halal_trader.compliance.runner import run_screen
+from halal_trader.compliance.sec import SecUnavailable
 from halal_trader.find import names
 from halal_trader.halal import strict
 from halal_trader.market_hours import today_eastern
@@ -203,6 +204,105 @@ async def test_a_depositary_change_after_the_report_moves_the_us_shares_only(
     row(per_us_share=1, shares=4_000, end=date(2026, 6, 30), filed=date(2026, 11, 20))
     _, stored = await _screened(engine, Abroad(("20-F", date(2026, 11, 20))), prices=False)
     assert stored["shares_outstanding"] == pytest.approx(4e9)
+
+
+def _months(change: date, before: float, after: float) -> list[tuple[date, float, float]]:
+    """A close at each month's end, and around ``change``; the bars are never adjusted for it."""
+    ends = [date(y, m, 28) for y in (2024, 2025, 2026) for m in range(1, 13)]
+    days = {*(d for d in ends if d <= DAY), change - timedelta(days=3), change, DAY}
+    return [(d, p, p) for d in sorted(days) for p in [before if d < change else after]]
+
+
+@pytest.mark.parametrize(
+    ("change", "before", "after"),
+    [
+        # One US share goes from 5 ordinary ones to 10 after the report: 30% of debt read as 25%.
+        (date(2026, 6, 15), 100.0, 200.0),
+        # From 10 to 5 before a report that says 5, on a day it also rose 1%: 32% read as 21%.
+        (date(2025, 9, 15), 200.0, 101.0),
+    ],
+)
+async def test_a_jump_nobody_has_looked_at_may_be_a_new_ratio(
+    engine: AsyncEngine, row: Callable[..., None], change: date, before: float, after: float
+) -> None:
+    """AstraZeneca's US share went from half an ordinary one to a whole one on 2 February 2026.
+    Its price went from 92.77 to 188.41, and our bars were never adjusted."""
+    row(debt=650_000)
+    await bars(engine, *_months(change, before, after))
+    r, stored = await _screened(engine, prices=False)
+    assert r.verdict == "doubtful" and not held_back(r.verdict, r.reasons)
+    assert stored["market_cap"] is None
+    assert _said(r).why.startswith(
+        f"A foreign company. Its price jumped on {change.day} {change:%B %Y}, and we have not "
+    )
+    # Once somebody has found that the price itself moved, it is a price like another.
+    row(debt=650_000, jumps_seen=(change,))
+    r, stored = await _screened(engine, prices=False)
+    assert held_back(r.verdict, r.reasons) and stored["market_cap"] is not None
+    row(debt=650_000, jumps_seen=(change - timedelta(days=1),))
+    r, _ = await _screened(engine, prices=False)
+    assert not held_back(r.verdict, r.reasons)
+
+
+async def test_a_small_consolidation_after_the_report_makes_the_shares_fewer(
+    engine: AsyncEngine, row: Callable[..., None]
+) -> None:
+    """Unilever made 8 shares of 9 in December 2025, Thomson Reuters 0.98456 of one in May
+    2026. The prices before are adjusted up, and the report counts the old shares."""
+    row(debt=928_000)  # 30.0% with its leases
+    await bars(
+        engine,
+        (date(2026, 6, 12), 100.0, 112.5),
+        (date(2026, 6, 15), 112.5, 112.5),
+        (DAY, 112.5, 112.5),
+    )
+    r, stored = await _screened(engine, prices=False)
+    assert stored["shares_outstanding"] == pytest.approx(1e9 * 8 / 9)
+    assert stored["debt_ratio"] == pytest.approx(0.30) and not held_back(r.verdict, r.reasons)
+    # A report that came after it counts the new ones.
+    row(debt=928_000, end=date(2026, 5, 31), filed=date(2026, 6, 20))
+    _, stored = await _screened(engine, Abroad(("20-F", date(2026, 6, 20))), prices=False)
+    assert stored["shares_outstanding"] == pytest.approx(1e9)
+
+
+async def test_a_dividend_makes_no_share_fewer(
+    engine: AsyncEngine, row: Callable[..., None]
+) -> None:
+    row()
+    await bars(engine, (date(2026, 6, 12), 100.0, 90.0), (DAY, 90.0, 90.0))
+    _, stored = await _screened(engine, prices=False)
+    assert stored["shares_outstanding"] == pytest.approx(1e9)
+
+
+async def test_one_record_sec_does_not_serve_is_not_the_whole_screen(
+    engine: AsyncEngine, row: Callable[..., None]
+) -> None:
+    """``_records`` lets a few go. A company known as foreign by its listed name was asked
+    for again, and that stopped the run."""
+
+    class Down(Abroad):
+        async def sic(self, cik: int) -> tuple[int | None, str]:
+            raise SecUnavailable("submissions: HTTP 503 after 5 tries")
+
+        async def annual_reports(self, cik: int) -> list[tuple[str, date]]:
+            await self.sic(cik)
+            return []
+
+    row()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO market_assets (symbol, name, exchange, status, tradable, "
+                "fractionable, synced_at) VALUES ('CO', 'Co Inc American Depositary Shares', "
+                "'NYSE', 'active', true, true, now())"
+            )
+        )
+    r, stored = await _screened(engine, Down())
+    assert r.verdict == "doubtful" and stored["market_cap"] is None
+    assert _said(r).why == (
+        "A foreign company. We have read its accounts, but could not check them when we last "
+        "screened it. A halal world fund holds it."
+    )
 
 
 @pytest.mark.parametrize(
@@ -419,8 +519,7 @@ async def test_a_person_is_told_it_passes_and_that_the_bots_do_not_buy_it(
     said = names.entry(kept)
     assert (said["state"], said["grade"], said["market_cap"]) == ("passes", "C+", 1e11)
     assert said["why"] == (
-        "Its own numbers pass, and a halal world fund holds it. "
-        "Our bots do not buy foreign companies yet."
+        "Its own numbers pass, and a halal world fund holds it. Our bots do not buy it yet."
     )
     page = stock_page.halal_view(kept)
     assert (page["state"], page["why"], page["grade"]) == ("passes", said["why"], "C+")
@@ -434,7 +533,12 @@ async def test_a_person_is_told_it_passes_and_that_the_bots_do_not_buy_it(
         ({}, [("20-F", date(2026, 12, 1))], "It has filed newer accounts than the ones we read."),
         ({"end": date(2025, 6, 30)}, [], "are to 30 June 2025, too old to go by."),
         ({"debt": None}, [], "Its report does not give every number we need."),
-        ({"per_dollar": 0.03}, [], "We do not read its accounts yet."),  # a row with a mistake
+        ({"per_dollar": 0.03}, [], "but could not check them when we last screened it."),
+        (
+            {"filed": date(2026, 4, 17)},
+            [("20-F", FILED)],
+            "but could not check them when we last screened it.",
+        ),
     ],
 )
 async def test_each_reason_a_report_cannot_be_used_has_its_words(
@@ -447,7 +551,8 @@ async def test_each_reason_a_report_cannot_be_used_has_its_words(
     if changed is not None:
         old = {"filed": date(2025, 10, 1)} if "end" in changed else {}
         row(**{**changed, **old})
-        reports = [("20-F", old.get("filed", FILED)), *reports]
+        if "filed" not in changed:
+            reports = [("20-F", old.get("filed", FILED)), *reports]
     r, stored = await _screened(engine, Abroad(*reports), boards=SILENT)
     said = names.entry(_row(r, **stored))
     assert said["state"] == "unknown" and said["why"].endswith(words)

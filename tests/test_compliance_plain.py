@@ -177,7 +177,7 @@ def test_a_number_over_its_limit_is_given_with_the_limit(kw: dict[str, object], 
         ),
         (
             {"data_issues": ("price (last traded on 2026-10-30)",), "sic": None},
-            "no longer trades: its last price is of 30 October 2026",
+            "Nothing has traded under this ticker since 30 October 2026.",
         ),
         (
             {

@@ -133,7 +133,15 @@ from halal_trader.compliance.aaoifi import (
     ScreenResult,
     screen,
 )
-from halal_trader.compliance.foreign import ACCOUNTS, accounts_at, hold_back, interest_income
+from halal_trader.compliance.foreign import (
+    ACCOUNTS,
+    NO_RECORD,
+    Accounts,
+    accounts_at,
+    hold_back,
+    interest_income,
+    jumped,
+)
 from halal_trader.compliance.sec import Company, Fact, SecClient, SecUnavailable
 from halal_trader.compliance.securities import DEPOSITARY_10K, kind_of
 from halal_trader.compliance.successors import lineage
@@ -701,6 +709,10 @@ SPLIT_RATIOS = (*_FORWARD, *(1.0 / x for x in _REVERSE))
 SPLIT_TOLERANCE = 0.003
 ADJUSTMENT_JUMP = 1.2  # raw / adjusted moving more than this in a session is not a dividend
 _STALE_JUMP = 1.4  # an adjusted close moving this much in a session, raw / adjusted not at all
+# Raw / adjusted rising more than this in a session: shares were made fewer. A dividend moves
+# it the other way, and rounding by 0.1%. Between June 2024 and December 2026 four companies'
+# did in our bars, splits apart (UL, HON, TRI, DOW).
+_CONSOLIDATED = 1.01
 
 
 def split_ratio(jump: float) -> float | None:
@@ -720,10 +732,18 @@ class CorporateActions:
     adjustment that is no split. ``stale``: symbol -> the session where the
     adjusted series jumps by a split ratio with the raw one (never
     re-adjusted after the split).
+
+    The other two are read for foreign companies only (``_foreign``), whose share count
+    comes once a year and whose US share may come to stand for more or fewer of theirs.
+    ``consolidated``: symbol -> [(first session, new shares per old)], the consolidations
+    too small to be told from a dividend by their size alone. ``jumps``: symbol -> every
+    session its adjusted close moved by over ``_STALE_JUMP``, up or down.
     """
 
     splits: dict[str, list[tuple[date, float | None]]] = field(default_factory=dict)
     stale: dict[str, date] = field(default_factory=dict)
+    consolidated: dict[str, list[tuple[date, float]]] = field(default_factory=dict)
+    jumps: dict[str, list[date]] = field(default_factory=dict)
 
 
 async def corporate_actions(
@@ -747,6 +767,7 @@ async def corporate_actions(
                 SELECT symbol, day, raw, adj, raw_prev, adj_prev FROM s
                 WHERE raw > 0 AND adj > 0 AND raw_prev > 0 AND adj_prev > 0
                   AND (abs(ln((raw_prev / adj_prev) / (raw / adj))) > ln(:jump)
+                       OR ln((raw / adj) / (raw_prev / adj_prev)) > ln(:fewer)
                        OR abs(ln(adj_prev / adj)) > ln(:stale))
                 ORDER BY symbol, day
                 """
@@ -757,6 +778,7 @@ async def corporate_actions(
                 "through": through,
                 "jump": ADJUSTMENT_JUMP,
                 "stale": _STALE_JUMP,
+                "fewer": _CONSOLIDATED,
             },
         )
         found = CorporateActions()
@@ -768,9 +790,13 @@ async def corporate_actions(
                 float(r.adj_prev),
             )
             jump = (raw_prev / adj_prev) / (raw / adj)
+            if max(adj_prev / adj, adj / adj_prev) > _STALE_JUMP:
+                found.jumps.setdefault(r.symbol, []).append(r.day)
             if max(jump, 1.0 / jump) > ADJUSTMENT_JUMP:
                 found.splits.setdefault(r.symbol, []).append((r.day, split_ratio(jump)))
                 continue
+            if 1.0 / jump > _CONSOLIDATED:
+                found.consolidated.setdefault(r.symbol, []).append((r.day, jump))
             # Raw / adjusted held still while the adjusted close fell by a
             # forward-split ratio: the adjusted bars before this day were
             # fetched before a split and never re-adjusted (or the stock
@@ -1030,7 +1056,7 @@ async def gather(
 
         if foreign:
             read, audit[sym] = await _foreign(
-                sec, cik, sym, as_of, actions.splits.get(sym, []), priced.get(sym, (as_of, 0.0))[0]
+                sec, cik, sym, as_of, actions, priced.get(sym, (as_of, 0.0))[0]
             )
             out.append(
                 replace(
@@ -1153,17 +1179,21 @@ async def _foreign(
     cik: int,
     symbol: str,
     as_of: date,
-    actions: list[tuple[date, float | None]],
+    actions: CorporateActions,
     through: date,
 ) -> tuple[Fundamentals, dict[str, float | None]]:
     """A foreign company's figures in dollars, from its row (compliance/foreign.py), and what
     is worth keeping beside its verdict. Without a row it has none, whatever SEC serves."""
-    reports = (
-        [r for c in lineage(cik) for r in await sec.annual_reports(c)]
-        if any(c in ACCOUNTS for c in lineage(cik))
-        else []
-    )
-    a, why = accounts_at(cik, symbol, as_of, reports)
+    a: Accounts | None
+    try:
+        reports = (
+            [r for c in lineage(cik) for r in await sec.annual_reports(c)]
+            if any(c in ACCOUNTS for c in lineage(cik))
+            else []
+        )
+        a, why = accounts_at(cik, symbol, as_of, reports)
+    except SecUnavailable:  # ``_records`` let this one company's record go, and counted it
+        a, why = None, NO_RECORD
     nothing = Fundamentals(symbol, None, None, None, None, None, None, None, foreign_filer=True)
     if a is None:
         return replace(nothing, cik=cik, data_issues=(why,) if why else ()), {}
@@ -1176,7 +1206,13 @@ async def _foreign(
     shares = issue = None
     if a.shares is not None and a.per_us_share:
         count = Fact(a.shares * 1e6 / a.per_us_share, a.filed, "")
-        shares, issue = rescale(count, actions, known=a.filed, through=through)
+        changes = [*actions.splits.get(symbol, []), *actions.consolidated.get(symbol, [])]
+        shares, issue = rescale(count, changes, known=a.filed, through=through)
+        # Or it does not show: AstraZeneca's went from half an ordinary share to a whole one,
+        # its price doubled, and the bars were never adjusted. A price that really jumped
+        # looks the same, so somebody has to have looked.
+        if unseen := [d for d in actions.jumps.get(symbol, []) if d not in a.jumps_seen]:
+            shares, issue = None, jumped(max(unseen))
     interest, at_least = interest_income(a)
     return replace(
         nothing,

@@ -8,6 +8,8 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.compliance.aaoifi import UNOPENED
+from halal_trader.compliance.foreign import FOREIGN_HELD_BACK, jumped
 from halal_trader.compliance.index_veto import UNREAD, UNVERIFIED
 from halal_trader.research.daily import _validate_screen
 
@@ -119,3 +121,29 @@ async def test_the_companies_waiting_to_be_read_are_named(engine: AsyncEngine) -
         "(compliance/businesses_read.py): NEW"
     ]
     assert (await _beat(engine))["unread"] == ["NEW"]
+
+
+async def test_a_foreign_company_whose_row_no_longer_serves_is_named(engine: AsyncEngine) -> None:
+    """Rows end as the new annual reports arrive; the companies turned doubtful in silence."""
+    newer = "accounts (foreign issuer: those read are to 2025-12-31, and it filed newer ones on "
+    reasons = {
+        "ENDS": f"not computable: {newer}2027-02-20)",
+        "JUMP": f"not computable: {jumped(date(2026, 10, 6))}",
+        "NONE": f"not computable: {UNOPENED}",  # nobody has read it: nothing ended
+        "GAPS": "not computable: accounts (foreign issuer: its report gives no figure for leases)",
+        "HELD": FOREIGN_HELD_BACK,
+    }
+    await _seed(engine, {"AAA": ("halal", 2e11), **dict.fromkeys(reasons, ("doubtful", 1e9))})
+    async with engine.begin() as conn:
+        for symbol, reason in reasons.items():
+            await conn.execute(
+                text(
+                    "UPDATE halal_screen_results SET reasons = CAST(:r AS JSONB) WHERE symbol = :s"
+                ),
+                {"s": symbol, "r": json.dumps([reason])},
+            )
+    (said,) = await _validate_screen(engine, TODAY)
+    assert said.startswith("screen: 2 foreign companies cannot be judged on the accounts we read")
+    assert "ENDS, those read are to 2025-12-31, and it filed newer ones on 2027-02-20; " in said
+    assert "JUMP, its US price jumped on 2026-10-06" in said
+    assert set((await _beat(engine))["foreign_rows_unused"]) == {"ENDS", "JUMP"}

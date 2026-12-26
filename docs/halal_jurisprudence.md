@@ -236,7 +236,11 @@ The rules are those of Section 2, with these differences:
 
 - **The value is the whole company's.** One US share may stand for several
   ordinary shares or for part of one. The ordinary shares are divided by the
-  number the same report gives, then multiplied by the average US price.
+  number the same report gives, then multiplied by the average US price. A
+  split or a consolidation after the report, however small, is applied to the
+  count. Where the US price rose by 40% or fell as far in one day, the US share
+  may have come to stand for another number of shares without our prices
+  showing it, so the company is `doubtful` until somebody has found out why.
 - **Leases.** Foreign accounts put every lease among the debts and do not say
   which are borrowing. The company is judged with its leases and without: it
   passes only if both pass and fails only if both fail. Otherwise it is
@@ -351,8 +355,8 @@ practice:
   boards are divided on its main business (`compliance/exclusions.py`).
   Bars and tobacco stores are excluded outright. A company whose report
   somebody has read and found nothing in (`compliance/businesses_read.py`) is
-  not doubted for its code: Dutch Bros sells coffee under the code of
-  restaurants that sell alcohol.
+  not doubted for its code. Dutch Bros is not among them: its report says
+  that it sells food, and not what food.
 
 What a fund leaves out is an exclusion only if it could have held the
 company (`compliance/boards.py`):

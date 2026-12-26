@@ -213,16 +213,22 @@ def test_a_company_listed_under_another_name_is_named(title: str, listed: str) -
 
 
 def test_a_company_somebody_has_read_is_not_doubted_for_its_code() -> None:
-    """Dutch Bros sells coffee under the code of restaurants that sell alcohol."""
     coffee = [ScreenResult("BROS", "halal")]
     asked = ({"BROS": 5810}, {}, [])
-    (r,) = require_board(coffee, *asked, ciks={"BROS": 1866581}, as_of=DAY)
+    (r,) = require_board(coffee, *asked, ciks={"BROS": 1}, as_of=DAY)  # read, by the fixture
     assert (r.verdict, r.activity) == ("halal", None)
     (r,) = require_board(coffee, *asked, ciks={"BROS": 914156}, as_of=DAY)  # nobody has read it
     assert r.verdict == "doubtful" and r.reasons[0].startswith(UNVERIFIED)
     # A screen of a day before the reading is not made to say otherwise.
-    (r,) = require_board(coffee, *asked, ciks={"BROS": 1866581}, as_of=date(2026, 12, 1))
+    (r,) = require_board(coffee, *asked, ciks={"BROS": 1}, as_of=date(2026, 12, 1))
     assert r.verdict == "doubtful"
+
+
+def test_dutch_bros_waits_for_somebody_to_read_what_food_it_sells() -> None:
+    """Its report says it sells food and will sell more; the first reading missed it."""
+    coffee = [ScreenResult("BROS", "halal")]
+    (r,) = require_board(coffee, {"BROS": 5810}, {}, [], ciks={"BROS": 1866581}, as_of=DAY)
+    assert r.verdict == "doubtful" and r.activity == "restaurants (alcohol, pork)"
 
 
 async def test_a_new_registrant_is_as_foreign_as_the_old_one(engine: AsyncEngine) -> None:

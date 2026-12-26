@@ -33,6 +33,13 @@ Federal Reserve's H.10 release; ``per_dollar_ecb`` the same from the European Ce
 which must agree within 1%. Mind the way round: H.10 prints euros and pounds as dollars for
 one of them, so turn those over (``problems`` refuses a rate that looks upside down).
 
+``jumps_seen``: the sessions its US price rose by 40% or more, or fell as far (to 1/1.4), and
+somebody has found out why. A new ratio that our bars were not adjusted for looks like any
+such move, and the old ratio beside the new price is a wrong value; so with a jump that is
+not named here the company is doubtful. Name one when the price itself moved, or when the
+ratio changed before the report and what is left in the average price makes the company look
+smaller than it is.
+
 A row lapses ``GOOD_FOR`` after its period's end, when the company files another annual
 report, or amends one after the row was read. Then it is doubtful until somebody opens the
 new one.
@@ -117,6 +124,7 @@ class Accounts:
     per_us_share: float | None
     # finishes "Cash and bonds: 31.0% of its market value, with ..."
     cash_with: str | None = None
+    jumps_seen: tuple[date, ...] = ()
 
     def usd(self, amount: float) -> float:
         return amount * 1e6 / self.per_dollar
@@ -232,6 +240,7 @@ ACCOUNTS: Final[dict[int, Accounts]] = {
         interest=111,
         shares=1_064.055252,
         per_us_share=1,
+        jumps_seen=(date(2024, 2, 8),),  # its results
     ),
     1122411: Accounts(  # ASE Technology Holding Co., Ltd.
         symbol="ASX",
@@ -289,6 +298,8 @@ ACCOUNTS: Final[dict[int, Accounts]] = {
         interest=360,
         shares=1_550.76038,
         per_us_share=1,
+        # Its US share was half an ordinary one until then: the average errs low.
+        jumps_seen=(date(2026, 2, 2),),
     ),
     756894: Accounts(  # BARRICK MINING CORP
         symbol="B",
@@ -606,6 +617,7 @@ ACCOUNTS: Final[dict[int, Accounts]] = {
         interest=7.109,
         shares=76.567325,
         per_us_share=1,
+        jumps_seen=(date(2026, 2, 12),),  # its accounts under investigation
     ),
     1067491: Accounts(  # Infosys Ltd
         symbol="INFY",
@@ -854,6 +866,7 @@ ACCOUNTS: Final[dict[int, Accounts]] = {
         interest=9.663,
         shares=134.24484,
         per_us_share=4,
+        jumps_seen=(date(2026, 4, 29),),  # its results
     ),
     932787: Accounts(  # STMicroelectronics N.V.
         symbol="STM",
@@ -1086,6 +1099,28 @@ def accounts_at(
 
 
 _BRACKETS: Final = str.maketrans("()", "[]")  # a reason's own brackets close it
+
+
+NO_RECORD: Final = "accounts (foreign issuer: SEC did not give the record of its filings)"
+_JUMPED: Final = "share count (foreign issuer: its US price jumped on "
+
+
+def jumped(day: date) -> str:
+    """Why its shares cannot be counted since a jump nobody has looked at."""
+    return f"{_JUMPED}{day}, and one US share may stand for another number of its shares)"
+
+
+def row_unused(reasons: Sequence[str]) -> str | None:
+    """Why a company that has a row could not be judged on it, where somebody can mend that:
+    a newer report to read, a jump to look at. None for a company without a row, and for one
+    whose report simply does not give a figure."""
+    for r in reasons:
+        said = r.removeprefix("not computable: ")
+        if said == UNOPENED or "its report gives no figure for" in said:
+            continue
+        if said.startswith(("accounts (foreign issuer: ", _JUMPED)):
+            return said.partition("foreign issuer: ")[2].removesuffix(")")
+    return None
 
 
 def interest_income(a: Accounts) -> tuple[float | None, float | None]:
