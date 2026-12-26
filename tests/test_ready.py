@@ -118,6 +118,28 @@ async def test_a_failure_leaves_the_last_answer(clock: Clock) -> None:
     assert await kept.get(CTX) == {"unavailable": "no halal screen is on file"}
 
 
+async def test_an_answer_with_a_part_missing_does_not_last(clock: Clock) -> None:
+    splits: list[Any] = [None, None, []]
+
+    async def make(_: Any) -> dict[str, Any]:
+        return {"splits": splits.pop(0)}
+
+    kept = Kept("closes", make, unread="", whole=lambda a: a["splits"] is not None)
+    assert not kept.partial()
+    await kept.get(CTX)
+    assert kept.partial()  # so the background makes it again at its next look
+    clock.now += 299
+    await kept.get(CTX)
+    assert len(splits) == 2
+    clock.now += 1
+    await kept.get(CTX)
+    assert len(splits) == 1 and kept.partial()
+    await kept.remake(CTX)
+    assert not kept.partial()
+    clock.now += 3600
+    assert await kept.get(CTX) == {"splits": []}
+
+
 class _Stop(BaseException):
     """Ends ``keep_ready`` where the test has seen enough."""
 
@@ -127,7 +149,14 @@ async def test_the_background_makes_what_changed_and_retries_what_failed(
 ) -> None:
     stars, stamp = [0], ["monday"]
     makes = {n: Maker() for n in ("names", "find", "board")}
+    records: list[bool] = []
+
+    async def record(_: Any) -> dict[str, Any]:
+        records.append(bool(records))  # a part is missing the first time
+        return {"whole": records[-1]}
+
     answers = [
+        Kept("record", record, unread="", whole=lambda a: bool(a["whole"])),
         Kept("names", makes["names"], unread=""),
         Kept("find", makes["find"], unread="", version=lambda _: stars[0]),
         Kept("board", makes["board"], unread="", lasts=lambda _: 300),
@@ -174,6 +203,7 @@ async def test_the_background_makes_what_changed_and_retries_what_failed(
         (3, 3, 2),  # nothing changed
         (4, 4, 3),  # an hour
     ]
+    assert len(records) == 4  # at startup, a minute later for its part, the screen, the hour
 
 
 async def test_what_the_answers_are_made_from(engine, tmp_path) -> None:

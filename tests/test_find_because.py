@@ -139,6 +139,32 @@ def test_each_case(older: Stored, newer: Stored, filed: bool, why: str | None) -
     assert word(older, newer, filed=filed) == why
 
 
+CASH = "cash and interest-bearing securities / market cap 31.5% >= 30%"
+
+
+def _both(s: Stored, *also: str) -> Stored:
+    return Stored(s.verdict, [*s.reasons, *also], s.method, s.metrics)
+
+
+def test_every_reason_is_asked_about() -> None:
+    """The first reason alone said the opposite of the truth in these."""
+    was = _both(stored("v17", DEBT, cap=1e10, debt_ratio=0.30, cash_ratio=0.315), CASH)
+    # Its debt cleared by the price, its cash only by our rule: without the rule, still out.
+    now = stored("v18", cap=1.01e10, debt_ratio=0.30 / 1.01, cash_ratio=0.12)
+    assert word(was, now, filed=False) == "either"
+    # Both by the price.
+    now = stored("v18", cap=1.1e10, debt_ratio=0.30 / 1.1, cash_ratio=0.315 / 1.1)
+    assert word(was, now, filed=False) == "company"
+    # Our rule recounts its debt, but its cash went over by the price: out either way.
+    was = stored("v16", cap=1e10, debt_ratio=0.25, cash_ratio=0.295)
+    cap = 1e10 * 0.295 / 0.315
+    now = _both(stored("v17", DEBT, cap=cap, debt_ratio=0.30, cash_ratio=0.315), CASH)
+    assert word(was, now, filed=False) == "company"
+    # Both by our rule.
+    now = _both(stored("v17", DEBT, cap=1e10, debt_ratio=0.30, cash_ratio=0.315), CASH)
+    assert word(was, now, filed=False) == "rule"
+
+
 def test_the_reasons_read_here_are_the_ones_the_screen_writes() -> None:
     """Each ratio over its limit, as the screen itself puts it."""
     base: dict[str, Any] = {

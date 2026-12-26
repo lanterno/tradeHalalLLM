@@ -87,7 +87,10 @@ def register(app: FastAPI) -> None:
     names = Kept("names", _make_names, unread=unread)
     table = Kept("find", _make_table, unread=unread, version=shelf_version)
     record = Kept("find record", _make_record, unread=unread, version=shelf_version)
-    closes = Kept("closes", _make_closes, unread=unread)
+    # Without the splits a holding is counted wrongly, so that answer is not kept for long.
+    closes = Kept(
+        "closes", _make_closes, unread=unread, whole=lambda a: a.get("splits") is not None
+    )
     app.state.ready[:0] = (names, table, record, closes)  # before the board
 
     @app.get("/api/market/names")

@@ -5,7 +5,8 @@ and a phone opened after a quiet hour used to wait for each. ``keep_ready`` runs
 the web and makes them again when what they are made from changes (a new day, a new
 screen, the evening run finished, an evening kept), and at least once an hour, one after
 another. A reader is given the kept answer at once; only one who changed a star or a
-lens, or comes to a board in session older than five minutes, waits for a new one.
+lens, or comes to a board in session older than five minutes, waits for a new one. An
+answer with a part that could not be read is made again a minute later.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 LASTS_S: Final = 7200  # an answer older than this is made again for whoever asks
 EVERY_S: Final = 3600  # and the background makes each again at least this often
 LOOK_S: Final = 60
+PART_S: Final = 300  # what an answer with a part missing lasts, should nobody remake it
 START_S: Final = 5  # the process answers its first requests before it starts
 
 Answer = dict[str, Any]
@@ -42,14 +44,17 @@ class Kept:
         unread: str,
         version: Callable[[DashboardContext], object] = lambda _: None,
         lasts: Callable[[Answer], float] = lambda _: LASTS_S,
+        whole: Callable[[Answer], bool] = lambda _: True,
     ) -> None:
         """``version`` changes when a kept answer no longer holds; ``lasts``: for how many
-        seconds one does; ``unread``: what is said when none could ever be made."""
+        seconds one does; ``whole``: whether every part of one was read; ``unread``: what
+        is said when none could ever be made."""
         self.name = name
         self._make = make
         self._unread = unread
         self._version = version
         self._lasts = lasts
+        self._whole = whole
         self._lock = asyncio.Lock()
         self._last: tuple[float, object, Answer] | None = None
 
@@ -57,8 +62,12 @@ class Kept:
         if self._last is None:
             return None
         at, made_for, value = self._last
-        good = made_for == version and time.monotonic() - at < self._lasts(value)
-        return value if good else None
+        lasts = self._lasts(value) if self._whole(value) else min(PART_S, self._lasts(value))
+        return value if made_for == version and time.monotonic() - at < lasts else None
+
+    def partial(self) -> bool:
+        """The kept answer has a part that could not be read."""
+        return self._last is not None and not self._whole(self._last[2])
 
     def outdated(self, ctx: DashboardContext) -> bool:
         """Kept for another version than now's."""
@@ -133,7 +142,7 @@ async def keep_ready(ctx: DashboardContext, answers: list[Kept]) -> None:
         except Exception as exc:  # noqa: BLE001 -- looked at again in a minute
             logger.warning("ready: not looked at: %r", exc)
         for kept in answers:
-            if kept.name not in due and not kept.outdated(ctx):
+            if kept.name not in due and not kept.outdated(ctx) and not kept.partial():
                 continue
             try:
                 await kept.remake(ctx)

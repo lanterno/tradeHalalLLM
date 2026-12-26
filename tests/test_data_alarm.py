@@ -35,16 +35,20 @@ class Telegram(TelegramNotifier):
         return self.up
 
 
-async def _news(engine: AsyncEngine, day: date, n: int, publisher: str = "fiscal.ai") -> None:
+async def _news(
+    engine: AsyncEngine, day: date, n: int, publisher: str = "fiscal.ai", *, refill: bool = False
+) -> None:
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO events (source, source_id, kind, symbol, published_at, seen_at, "
                 "payload) SELECT 'alpaca', :d || '-' || i, 'news', s, :t, :t, "
                 "jsonb_build_object('publisher', CAST(:p AS TEXT)) "
+                "|| CAST(:more AS JSONB) "
                 "FROM generate_series(1, :n) i, unnest(ARRAY['AAPL', 'MSFT']) s"
             ),
-            {"d": f"{publisher}{day}", "t": et(day, 11), "p": publisher, "n": n},
+            {"d": f"{publisher}{day}", "t": et(day, 11), "p": publisher, "n": n}
+            | {"more": '{"backfill": true}' if refill else "{}"},
         )
 
 
@@ -133,6 +137,51 @@ async def test_a_lost_publisher_rings_daily_until_it_is_back(engine: AsyncEngine
     assert "No longer true" in said
     assert "data" not in ((await read_beats(engine))[WATCHDOG].detail or {})
     assert await _pass(engine, tg, et(date(2026, 12, 8), 2, 10)) == []
+
+
+async def test_the_evenings_refill_does_not_hide_a_dead_feed(engine: AsyncEngine) -> None:
+    async def verdict() -> data_alarm.Verdict:
+        return (await data_alarm.news(engine, WED))["news:fiscal.ai"]
+
+    await _news(engine, WED, 700, refill=True)
+    assert "reached the live news feed" in ((await verdict()).trouble or "")
+    from halal_trader.core.halt import clear_halt, set_halt
+
+    await set_halt(engine, reason="a pause")  # the feed is not read while halted
+    assert (await verdict()).trouble is None and (await verdict()).excused
+    await clear_halt(engine)
+    await _news(engine, WED, 1, "somebody new")
+    assert (await verdict()).trouble is not None
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE events SET payload = payload - 'backfill' WHERE source_id LIKE '%-7'")
+        )
+    assert await verdict() == data_alarm.Verdict("News from fiscal.ai is missing")
+
+
+async def test_an_excused_session_is_not_a_good_one(engine: AsyncEngine) -> None:
+    from halal_trader.core.halt import clear_halt, set_halt
+
+    tg = Telegram()
+    await _news(engine, WED, 700)
+    await _filings(engine, et(WED, 20, 40))
+    await beat(engine, AGENT_PROCESS, {"enabled": True}, now=datetime.now(UTC))
+    await _sat(engine, "agent", WED, "failed")
+    thu = date(2026, 12, 3)
+    assert len(await _pass(engine, tg, et(thu, 2, 5))) == 2  # the day trader, the agent
+
+    await set_halt(engine, reason="looking into it")
+    await beat(engine, AGENT_PROCESS, {"enabled": False}, now=datetime.now(UTC))
+    assert await _pass(engine, tg, et(thu, 9)) == []
+    assert await _pass(engine, tg, et(date(2026, 12, 4), 1)) == []
+    await clear_halt(engine)
+    await beat(engine, AGENT_PROCESS, {"enabled": True}, now=datetime.now(UTC))
+    assert await _pass(engine, tg, et(thu, 9, 30)) == []  # said once that day already
+
+    await _good_day(engine, thu)
+    await _sat(engine, "agent", thu)
+    said = await _pass(engine, tg, et(date(2026, 12, 4), 2, 5))
+    assert len(said) == 2 and all("No longer true" in m for m in said)
 
 
 async def test_a_message_that_failed_is_not_marked_as_sent(engine: AsyncEngine) -> None:

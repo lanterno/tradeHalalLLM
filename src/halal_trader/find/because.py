@@ -12,6 +12,9 @@ Two screens made by different methods prove nothing by themselves: Halliburton b
 halal between v17 and v18 because its market value rose. So a ratio that crossed its
 limit is worked out again as if only the market value had moved; where that gives the
 ratio stored, the rule had no part in it.
+
+A company may fail for several reasons at once, and each is asked about. One it brought
+about alone is enough to stop passing; to pass again every one of them had to go.
 """
 
 from __future__ import annotations
@@ -81,7 +84,21 @@ def word(older: Stored, newer: Stored, *, filed: bool) -> Word | None:
     failing, passing = (newer, older) if older.verdict == "halal" else (older, newer)
     changed = older.method != newer.method
     filed = filed or _new_report(older, newer)
-    reason = str(failing.reasons[0]) if failing.reasons else ""
+    said = {
+        _of_reason(str(r), older, newer, passing, changed=changed, filed=filed)
+        for r in failing.reasons or ("",)
+    }
+    if len(said) == 1:
+        return said.pop()
+    if failing is newer and "company" in said:
+        return "company"
+    return "either" if changed else None
+
+
+def _of_reason(
+    reason: str, older: Stored, newer: Stored, passing: Stored, *, changed: bool, filed: bool
+) -> Word | None:
+    """:func:`word`, of one of the reasons it fails for."""
     if (over := _over(reason)) is not None:
         key, limit = over
         was, now = older.metrics.get(key), newer.metrics.get(key)
