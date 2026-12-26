@@ -546,8 +546,9 @@ async def _holdings_reported(engine: AsyncEngine, sec: Any, screened: datetime) 
     ``screened`` is that screen's own timestamp, not its date: a report
     accepted that afternoon, before the evening's screen, is already in it
     and must not bring the next one forward. Submissions are fetched fresh
-    (about a hundred requests; the weekly filings refresh is too slow to act
-    on), and their 10-Q/10-K/8-K rows are recorded as events on the way.
+    (about a hundred requests; the evening's filings refresh runs after the
+    screen this decides), and their 10-Q/10-K/8-K rows are recorded as events
+    on the way.
     """
     from halal_trader.events.history import covered_companies, filing_records
     from halal_trader.events.store import EventRecorder

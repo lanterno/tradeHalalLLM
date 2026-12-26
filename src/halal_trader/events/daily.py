@@ -4,14 +4,18 @@ The backfills fill history once; this tops it up so the forward record --
 the only evidence a strategy cannot have been fitted to -- has no gaps:
 
 * news of the last week (finished days are skipped, so normally one day);
-* every covered company's **recent** SEC filings, weekly (older pages
-  never change), each new one stamped from its EDGAR header;
-* EPS facts again for companies that filed a 10-Q or 10-K in the last week;
+* the **recent** SEC filings of every halal, held and watched company each
+  evening, and of every other covered company weekly (older pages never
+  change), each new one stamped from its EDGAR header. The agent's process
+  reads the first group again before each session (:func:`read_near_filings`);
+* EPS facts again for companies whose newest 10-Q or 10-K is later than their
+  last reading;
 * any insider-transaction quarter SEC has published since the last run;
 * earnings facts from the new headlines (every headline again after a
   parser change, then the superseded parser's facts are deleted, except in
   a block of :func:`keeping_superseded`), and LLM scores for new company
-  headlines (research budget pool; stops at its cap).
+  headlines (research budget pool; stops at its cap). No earnings fact has
+  come since ``earnings_parse.RESULTS_END``: see :func:`silent_results`.
 
 Each step reports its own error; none blocks the others.
 """
@@ -23,15 +27,31 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
-from typing import Any
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, Final
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.market_hours import MARKET_TZ
+
 logger = logging.getLogger(__name__)
 
-FILINGS_EVERY = timedelta(days=7)
+FILINGS_EVERY = timedelta(days=7)  # the companies outside near_companies
+# backfill_progress tasks: a mark is a finished reading of EDGAR, its unit the day.
+FILINGS_ALL: Final = "filings-refresh"
+FILINGS_NEAR: Final = "filings-near"  # each evening
+FILINGS_AGAIN: Final = "filings-near-again"  # before an agent session
+# Off the screen this recently still counts as near: a name that failed a week
+# ago may be held, or pass again.
+NEAR_FOR: Final = timedelta(days=45)
+# XBRL facts can reach the API a day or two after the filing they came in.
+EPS_LAG: Final = timedelta(days=2)
+RESULTS_FILED_MIN: Final = 20  # results filed (or read) in a week that make silence a fault
+# The reactor stored its headlines without the article's symbols until this
+# repair; from here on they are filled in, so the nightly scorer reads them.
+SYMBOLS_FROM: Final = date(2026, 12, 1)
+SYMBOLS_TASK: Final = "news-symbols"
 # EDGAR header requests per filings refresh (about 0.4 s each: 7 minutes at
 # most). A week brings 320 new filings at the median, 1,040 at the 90th
 # percentile and up to 1,600 (2023-2026). Replayed week by week over those
@@ -40,6 +60,7 @@ FILINGS_EVERY = timedelta(days=7)
 # earnings week's overflow was older than CATCH_UP before a run had
 # requests to spare.
 HEADER_BUDGET = 1000
+GIVE_UP_AFTER = 5  # companies unread with nothing stored: EDGAR is not answering
 CATCH_UP = timedelta(days=30)  # what a run's spare requests correct
 # Whether the facts step deletes the superseded parsers' facts. The bot's
 # evening run does: it runs the fleet's parser. A hand run keeps them unless
@@ -66,13 +87,28 @@ class EventRefresh:
 
 
 async def _last_unit(engine: AsyncEngine, task: str) -> date | None:
+    """The newest day ``task`` finished: its unit, which is New York's day. The mark's own
+    time is UTC, a day ahead by the evening, and made a weekly pass run every eight days."""
     async with engine.connect() as conn:
         value = (
             await conn.execute(
-                text("SELECT max(done_at) FROM backfill_progress WHERE task = :t"), {"t": task}
+                text("SELECT max(unit) FROM backfill_progress WHERE task = :t"), {"t": task}
             )
         ).scalar()
-    return value.date() if value is not None else None
+    return date.fromisoformat(value) if value is not None else None
+
+
+async def filings_read(engine: AsyncEngine, *, evening_only: bool = False) -> datetime | None:
+    """When EDGAR was last read for the halal, held and watched names (UTC)."""
+    tasks = [FILINGS_ALL, FILINGS_NEAR] + ([] if evening_only else [FILINGS_AGAIN])
+    async with engine.connect() as conn:
+        value: datetime | None = (
+            await conn.execute(
+                text("SELECT max(done_at) FROM backfill_progress WHERE task = ANY(:t)"),
+                {"t": tasks},
+            )
+        ).scalar()
+    return value
 
 
 async def _mark(engine: AsyncEngine, task: str, unit: str, items: int) -> None:
@@ -88,6 +124,7 @@ async def refresh_filings(
     *,
     header_budget: int = HEADER_BUDGET,
     today: date | None = None,
+    unread: list[str] | None = None,
 ) -> int:
     """Store the covered companies' recent filings that are new to the store.
 
@@ -103,6 +140,9 @@ async def refresh_filings(
     ``time_source: json``. With ``today``, what is left of the budget
     corrects the stored filings of the last ``CATCH_UP`` that no pass has
     checked: those, and what another path stored with the JSON's time.
+
+    A company EDGAR does not answer for stops the refresh, unless ``unread``
+    is given: then its symbol is added there and the rest are still read.
     """
     import httpx
 
@@ -117,7 +157,16 @@ async def refresh_filings(
     budget = header_budget
     written = 0
     for cik, symbol in sorted(companies.items()):
-        subs = await sec.submissions(cik)
+        try:
+            subs = await sec.submissions(cik)
+        except edgar_failed as exc:
+            if unread is None:
+                raise
+            logger.warning("%s's filings could not be read: %r", symbol, exc)
+            unread.append(symbol)
+            if len(unread) == GIVE_UP_AFTER and not written:
+                raise  # EDGAR is down, not one company's page
+            continue
         if not subs:
             continue
         fresh = await history.unstored_filings(
@@ -157,20 +206,131 @@ async def refresh_filings(
     return written
 
 
-async def recent_reporters(engine: AsyncEngine, since: date) -> dict[int, str]:
-    from halal_trader.events.history import covered_companies
-
-    companies = await covered_companies(engine)
-    by_symbol = {s: c for c, s in companies.items()}
+async def near_companies(
+    engine: AsyncEngine, companies: dict[int, str], *, today: date
+) -> dict[int, str]:
+    """The companies something here may act on: halal on a screen of the last ``NEAR_FOR``,
+    held or lately traded by any account, or watched by the agent. Matched by CIK, so a
+    second share class (GOOGL) brings its company (stored as GOOG)."""
+    since = today - NEAR_FOR
     async with engine.connect() as conn:
         rows = await conn.execute(
             text(
-                "SELECT DISTINCT symbol FROM events WHERE kind IN ('10-q', '10-k') "
-                "AND published_at >= :d"
+                "WITH near AS ("
+                "SELECT symbol FROM halal_screen_current WHERE verdict = 'halal' AND as_of >= :d "
+                "UNION SELECT symbol FROM agent_positions WHERE closed_at IS NULL "
+                "UNION SELECT symbol FROM agent_watches WHERE ended_at IS NULL "
+                "UNION SELECT symbol FROM core_orders WHERE submitted_at >= :t "
+                "UNION SELECT symbol FROM trades WHERE timestamp >= :t) "
+                "SELECT DISTINCT cik FROM halal_screen_current "
+                "WHERE cik IS NOT NULL AND symbol IN (SELECT symbol FROM near)"
             ),
-            {"d": since},
+            {"d": since, "t": datetime.combine(since, time(), MARKET_TZ)},
         )
-        return {by_symbol[r.symbol]: r.symbol for r in rows if r.symbol in by_symbol}
+        return {int(r.cik): companies[int(r.cik)] for r in rows if int(r.cik) in companies}
+
+
+async def read_near_filings(engine: AsyncEngine, sec: Any, *, today: date, task: str) -> int:
+    """Store what the near companies filed since the last reading, and mark the reading.
+
+    Companies that could not be read are named in the error raised after the others
+    are stored and marked."""
+    from halal_trader.events.history import covered_companies
+
+    near = await near_companies(engine, await covered_companies(engine), today=today)
+    unread: list[str] = []
+    n = await refresh_filings(engine, sec, near, today=today, unread=unread)
+    await _mark(engine, task, today.isoformat(), n)
+    if unread:
+        raise RuntimeError(f"filings not read for {', '.join(unread[:12])} ({len(unread)} in all)")
+    return n
+
+
+async def unread_earnings(engine: AsyncEngine, companies: dict[int, str]) -> dict[int, str]:
+    """Companies whose newest 10-Q or 10-K came after their EPS was last read, with
+    ``EPS_LAG`` for the figures to appear. Not "the last week's": a report that was
+    stored late, or read too soon, left a company on its old quarter for good."""
+    async with engine.connect() as conn:
+        reported = {
+            r.symbol: r.at
+            for r in await conn.execute(
+                text(
+                    "SELECT symbol, max(published_at) AS at FROM events "
+                    "WHERE kind IN ('10-q', '10-k') GROUP BY symbol"
+                )
+            )
+        }
+        read = {
+            r.unit: r.done_at
+            for r in await conn.execute(
+                text("SELECT unit, done_at FROM backfill_progress WHERE task = 'eps'")
+            )
+        }
+    return {
+        cik: symbol
+        for cik, symbol in companies.items()
+        if (at := reported.get(symbol)) is not None
+        and ((done := read.get(str(cik))) is None or at > done - EPS_LAG)
+    }
+
+
+async def fill_symbols(engine: AsyncEngine, market: Any, *, start: date, end: date) -> int:
+    """Give headlines the reactor stored without their article's symbols the list they lack,
+    by asking for those days once more (EventRecorder adds it and changes nothing else).
+    Each day is asked for once; returns the rows filled."""
+    from halal_trader.events import history
+
+    lacking = text(
+        "SELECT (published_at AT TIME ZONE 'UTC')::date AS d, count(*) AS n FROM events "
+        "WHERE kind = 'news' AND source = 'alpaca' AND published_at >= :t "
+        "AND NOT payload ? 'symbols' GROUP BY 1 ORDER BY 1"
+    )
+    at = {"t": datetime.combine(start, time(), UTC)}
+    async with engine.connect() as conn:
+        before = {r.d: r.n for r in await conn.execute(lacking, at)}
+    done = await history._done(engine, SYMBOLS_TASK)
+    covered = await history.covered_symbols(engine)
+    filled = 0
+    for day in (d for d in before if d <= end and d.isoformat() not in done):
+        await history.store_news_day(engine, market, day, covered)
+        async with engine.connect() as conn:
+            left = {r.d: r.n for r in await conn.execute(lacking, at)}.get(day, 0)
+        await _mark(engine, SYMBOLS_TASK, day.isoformat(), before[day] - left)
+        filled += before[day] - left
+    return filled
+
+
+async def silent_results(engine: AsyncEngine, *, today: date) -> str | None:
+    """Why the headline reader's silence is a fault, or None when it is expected.
+
+    A week in which companies filed results and no headline gave one means the patterns no
+    longer fit the feed, not that nobody reported. It has been so since ``RESULTS_END``, which
+    is written down; the opposite is reported too: facts again after a series was closed."""
+    from halal_trader.events.earnings_parse import EXTRACTOR, RESULTS_END
+
+    week = datetime.combine(today - timedelta(days=7), time(), MARKET_TZ)
+    async with engine.connect() as conn:
+        filed, read = (
+            await conn.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM events WHERE kind = '8-k' "
+                    "AND published_at >= :t AND payload->'items' ? '2.02'), "
+                    "(SELECT count(*) FROM events e JOIN event_facts f ON f.event_id = e.id "
+                    "WHERE e.kind = 'news' AND e.published_at >= :t AND f.extractor = :x "
+                    "AND f.kind = 'result')"
+                ),
+                {"t": week, "x": EXTRACTOR},
+            )
+        ).one()
+    if RESULTS_END is None:
+        if filed >= RESULTS_FILED_MIN and not read:
+            return f"{filed} results were filed in a week and no headline gave one"
+    elif read >= RESULTS_FILED_MIN:
+        return (
+            f"headlines give results again ({read} in a week): "
+            f"the series closed on {RESULTS_END} can be reopened"
+        )
+    return None
 
 
 async def refresh_events(engine: AsyncEngine, settings: Any, *, today: date) -> EventRefresh:
@@ -196,16 +356,31 @@ async def refresh_events(engine: AsyncEngine, settings: Any, *, today: date) -> 
             finally:
                 await market.aclose()
 
+        async def news_symbols() -> int:
+            market = AlpacaMarketData.from_settings(settings)
+            try:
+                return await fill_symbols(
+                    engine, market, start=SYMBOLS_FROM, end=today - timedelta(days=1)
+                )
+            finally:
+                await market.aclose()
+
         async def filings() -> int:
-            last = await _last_unit(engine, "filings-refresh")
+            return await read_near_filings(engine, sec, today=today, task=FILINGS_NEAR)
+
+        async def filings_all() -> int:
+            last = await _last_unit(engine, FILINGS_ALL)
             if last is not None and today - last < FILINGS_EVERY:
                 return 0
-            n = await refresh_filings(engine, sec, companies, today=today)
-            await _mark(engine, "filings-refresh", today.isoformat(), n)
+            unread: list[str] = []
+            n = await refresh_filings(engine, sec, companies, today=today, unread=unread)
+            await _mark(engine, FILINGS_ALL, today.isoformat(), n)
+            if unread:
+                raise RuntimeError(f"filings not read for {len(unread)}: {', '.join(unread[:12])}")
             return n
 
         async def eps() -> int:
-            reporters = await recent_reporters(engine, today - timedelta(days=7))
+            reporters = await unread_earnings(engine, companies)
             async with engine.begin() as conn:  # let backfill_eps re-read them
                 await conn.execute(
                     text("DELETE FROM backfill_progress WHERE task = 'eps' AND unit = ANY(:u)"),
@@ -226,6 +401,8 @@ async def refresh_events(engine: AsyncEngine, settings: Any, *, today: date) -> 
             # Extracting first keeps the older labels' facts when it fails (its
             # error skips the drop), for a rollback to read.
             stored = await extract_all(engine)
+            if fault := await silent_results(engine, today=today):
+                run.errors.append(f"events facts: {fault}")
             if not _drop_superseded.get():
                 logger.info("event refresh facts: the superseded parsers' facts are kept")
                 return stored
@@ -249,7 +426,9 @@ async def refresh_events(engine: AsyncEngine, settings: Any, *, today: date) -> 
 
         steps = [
             ("news", news),
+            ("news_symbols", news_symbols),
             ("filings", filings),
+            ("filings_all", filings_all),
             ("eps", eps),
             ("insiders", insiders),
             ("facts", facts),

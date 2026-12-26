@@ -3,8 +3,9 @@
 Four resumable backfills, each recording what it finished in
 ``backfill_progress`` so an interrupted run picks up where it stopped:
 
-* **news** -- every Alpaca (Benzinga) article from 2016, one day at a time,
-  newest first (the post-cutoff years are the ones LLM tests can use, so
+* **news** -- every article of Alpaca's feed from 2016 (Benzinga's until 16
+  November 2026, fiscal.ai's from 20 October 2026: events/publishers.py), one day at
+  a time, newest first (the post-cutoff years are the ones LLM tests can use, so
   they land first), kept for the symbols the screen has ever covered;
 * **filings** -- every 8-K, 10-Q and 10-K of the companies the screen has
   ever covered, timestamped by SEC acceptance to the second; an 8-K's
@@ -51,9 +52,13 @@ logger = logging.getLogger(__name__)
 NEWS_FROM = date(2016, 1, 1)
 FILINGS_FROM = date(2015, 6, 1)
 FILING_FORMS = {"8-K", "8-K/A", "10-Q", "10-K"}
-_INSIDER_URL = (
-    "https://www.sec.gov/files/structureddata/data/insider-transactions-data-sets/{q}_form345.zip"
+# The SEC moved the data sets in 2026 and left the older quarters where they were.
+_INSIDER_URLS: Final = tuple(
+    f"https://www.sec.gov/files/{folder}/data/insider-transactions-data-sets/{{q}}_form345.zip"
+    for folder in ("datastandardsinnovation", "structureddata")
 )
+INSIDERS_OVERDUE: Final = timedelta(days=60)  # after its end, a quarter not there is a fault
+PLAN_BOX_FROM: Final = date(2023, 4, 1)  # Form 4 asks about a pre-arranged plan from here
 _EPS_CONCEPTS = ("EarningsPerShareDiluted", "EarningsPerShareBasic")
 
 
@@ -198,20 +203,25 @@ async def backfill_news(
     """Store every covered article from ``start`` to ``end`` (default: yesterday, UTC)."""
     end = end or datetime.now(UTC).date() - timedelta(days=1)
     done = await _done(engine, "news")
-    recorder = EventRecorder(engine, raise_errors=True)
     stored = 0
     for day in reversed(_days(start, end)):
         if day.isoformat() in done:
             continue
-        t0 = datetime.combine(day, time(0), UTC)
-        articles = await market.news(
-            None, start=t0, end=t0 + timedelta(days=1) - timedelta(seconds=1), max_pages=500
-        )
-        written = await recorder.record(news_records(articles, symbols))
+        written = await store_news_day(engine, market, day, symbols)
         await _mark(engine, "news", day.isoformat(), written)
         stored += written
-        logger.info("news %s: %d articles, %d events", day, len(articles), written)
     return stored
+
+
+async def store_news_day(engine: AsyncEngine, market: Any, day: date, symbols: set[str]) -> int:
+    """Every covered article of one day (UTC) into the store; returns the events new to it."""
+    t0 = datetime.combine(day, time(0), UTC)
+    articles = await market.news(
+        None, start=t0, end=t0 + timedelta(days=1) - timedelta(seconds=1), max_pages=500
+    )
+    written = await EventRecorder(engine, raise_errors=True).record(news_records(articles, symbols))
+    logger.info("news %s: %d articles, %d events", day, len(articles), written)
+    return written
 
 
 # ── filings ───────────────────────────────────────────────────
@@ -643,6 +653,13 @@ def _tsv(zf: zipfile.ZipFile, name: str) -> csv.DictReader[str]:
     )
 
 
+def sold_by_plan(box: str | None, filed: date) -> bool | None:
+    """Whether the trade was under a pre-arranged plan; None where the form had no such box."""
+    if filed < PLAN_BOX_FROM or not box:
+        return None
+    return box in ("1", "true", "True")
+
+
 def insider_records(blob: bytes, companies: dict[int, str]) -> list[EventRecord]:
     """Open-market purchases and sales (codes P, S) of covered companies from one data set."""
     zf = zipfile.ZipFile(io.BytesIO(blob))
@@ -688,7 +705,7 @@ def insider_records(blob: bytes, companies: dict[int, str]) -> list[EventRecord]
                     "owners": [o["RPTOWNERCIK"] for o in people],
                     "relationship": sorted({o["RPTOWNER_RELATIONSHIP"] for o in people}),
                     "titles": sorted({o["RPTOWNER_TITLE"] for o in people if o["RPTOWNER_TITLE"]}),
-                    "plan_10b5_1": sub.get("AFF10B5ONE") in ("1", "true", "True"),
+                    "plan_10b5_1": sold_by_plan(sub.get("AFF10B5ONE"), filed),
                     "backfill": True,
                 },
             )
@@ -708,17 +725,32 @@ async def backfill_insiders(
     done = await _done(engine, "insiders")
     recorder = EventRecorder(engine, raise_errors=True)
     stored = 0
+    overdue = []
     for q in quarters(start, end):
         if q in done:
             continue
-        response = await sec._fetch(_INSIDER_URL.format(q=q))
-        if response is None:  # not published yet
-            continue
+        for url in _INSIDER_URLS:
+            if (response := await sec._fetch(url.format(q=q))) is not None:
+                break
+        else:
+            if end - _quarter_end(q) > INSIDERS_OVERDUE:
+                overdue.append(q)
+            continue  # the SEC publishes a quarter some weeks after it ends
         written = await recorder.record(insider_records(response.content, companies))
         await _mark(engine, "insiders", q, written)
         stored += written
         logger.info("insiders %s: %d events", q, written)
+    if overdue:
+        raise RuntimeError(
+            f"insider data for {', '.join(overdue)} is not at the SEC's known addresses: "
+            "has it moved again?"
+        )
     return stored
+
+
+def _quarter_end(q: str) -> date:
+    year, n = int(q[:4]), int(q[5])
+    return date(year + n // 4, 3 * (n % 4) + 1, 1) - timedelta(days=1)
 
 
 # ── EPS facts ─────────────────────────────────────────────────

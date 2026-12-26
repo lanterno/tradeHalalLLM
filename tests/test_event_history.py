@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import zipfile
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from sqlalchemy import text
@@ -12,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.data.alpaca_market import NewsArticle
 from halal_trader.events.history import (
+    backfill_insiders,
     backfill_news,
     company_symbol,
     covered_companies,
@@ -21,6 +24,7 @@ from halal_trader.events.history import (
     mark_units,
     news_records,
     quarters,
+    sold_by_plan,
 )
 
 
@@ -134,6 +138,44 @@ def test_insider_purchases_and_sales_of_covered_companies_from_the_data_set() ->
     # Filing date only: stamped 17:00 New York, so usable from the next session.
     assert buy.published_at == datetime(2024, 1, 31, 22, tzinfo=UTC)
     assert sell.payload["plan_10b5_1"] is True and sell.payload["direct"] is False
+
+
+def test_a_sale_from_before_the_plan_box_is_not_called_unplanned() -> None:
+    assert sold_by_plan("1", date(2024, 2, 1)) is True
+    assert sold_by_plan("0", date(2024, 2, 1)) is False
+    assert sold_by_plan(None, date(2024, 2, 1)) is None
+    assert (
+        sold_by_plan("", date(2020, 2, 1)) is None and sold_by_plan("0", date(2020, 2, 1)) is None
+    )
+
+
+class _Files:
+    """The SEC's site, with some of the data sets in each of its two folders."""
+
+    def __init__(self, **found: str) -> None:
+        self.found = found
+        self.asked: list[str] = []
+
+    async def _fetch(self, url: str) -> Any:
+        self.asked.append(url)
+        quarter = url.rsplit("/", 1)[1][:6]
+        if self.found.get(f"q{quarter}") not in url.split("/"):
+            return None
+        empty = [["ACCESSION_NUMBER"]]
+        names = ("SUBMISSION.tsv", "REPORTINGOWNER.tsv", "NONDERIV_TRANS.tsv")
+        return SimpleNamespace(content=_zip(dict.fromkeys(names, empty)))
+
+
+async def test_insider_files_are_found_in_either_folder_and_missed_when_overdue(
+    engine: AsyncEngine,
+) -> None:
+    sec: Any = _Files(q2026q1="structureddata", q2026q2="datastandardsinnovation")
+    window = {"start": date(2026, 1, 1), "end": date(2026, 11, 15)}
+    await backfill_insiders(engine, sec, {}, **window)  # the third quarter is not overdue yet
+    before = len(sec.asked)
+    with pytest.raises(RuntimeError, match="2026q3 is not at the SEC's known addresses"):
+        await backfill_insiders(engine, sec, {}, start=date(2026, 1, 1), end=date(2026, 12, 26))
+    assert all("2026q3" in u or "2026q4" in u for u in sec.asked[before:])
 
 
 def test_eps_rows_keep_durations_with_their_filing_date() -> None:
