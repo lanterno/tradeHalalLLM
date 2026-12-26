@@ -54,6 +54,7 @@ def a_row(symbol: str = "AAA", **figures: Any) -> dict[str, Any]:
         ("DHR", "Industrial Instruments For Measurement, Display, and Control", "Healthcare"),
         ("FAST", "Retail-Building Materials, Hardware, Garden Supply", "Industrials"),
         ("AMAT", "Semiconductors & Related Devices", "Semiconductors"),
+        ("TMO", "Measuring & Controlling Devices, NEC", "Healthcare"),
         ("lrcx", "Special Industry Machinery, NEC", "Semiconductors"),
     ],
 )
@@ -67,6 +68,21 @@ def test_what_the_bot_trades_on_does_not_move() -> None:
 
     filed = "Retail-Building Materials, Hardware, Garden Supply"
     assert sector_of(filed) == cap_sector("FAST", filed) == "Retail"
+    measuring = "Measuring & Controlling Devices, NEC"
+    assert sector_of(measuring) == "Computer hardware"  # whoever files it
+    assert cap_sector("TMO", measuring) == "Healthcare"  # the cap's own table said so already
+
+
+def test_every_page_shows_one_sector() -> None:
+    """The stored sessions hold the filed industry's sector; the page shows the company's."""
+    from halal_trader.compliance.sectors import shown_sector
+    from halal_trader.portfolio.holdings import sector_values
+
+    filed = "Special Industry Machinery, NEC"
+    assert shown_sector("LRCX", sector_of(filed)) == company_sector("LRCX", filed)
+    assert shown_sector("AAPL", "Computer hardware") == "Computer hardware"
+    held = sector_values({"LRCX": 5.0, "AMAT": 3.0}, {"LRCX": ("halal", filed)})
+    assert held[0] == ("Semiconductors", 5.0)
 
 
 # ── the rules ───────────────────────────────────────────────────────

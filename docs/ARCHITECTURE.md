@@ -177,7 +177,10 @@ from the same universe, refreshed hourly. See `docs/REARCHITECTURE.md`.
 FastAPI routes read the database through `DashboardContext`, with two
 exceptions. `/api/market/board` (`portfolio/market_board.py`, the home page's
 two market boxes) reads Alpaca's 16-minute-late SIP daily bars for the
-newest screen's halal names, and keeps one answer for five minutes. One
+newest screen's halal names, and keeps one answer for five minutes in session. It
+and Find's answers (`find`, its record, `names`, `closes`) are made in the background
+(`web/ready.py`) when a new day, a new screen, a finished evening run or a kept evening
+changes them, and hourly, so that nobody waits for them. One
 stock's page, `/api/market/history/{symbol}` (its chart, 1D to 5Y) and
 `/api/market/stock/{symbol}` (`portfolio/stock_page.py`: the quote, risk
 against SPUS, the halal verdict in plain words (`compliance/plain.py`), its ratios beside
@@ -203,6 +206,15 @@ the stored adjusted closes. Once the inputs' repair has its day, its `sides` cou
 the readings before and after it; only this answer carries them, and no page shows
 them yet.
 
+The board, a stock's page, Find and the Opening carry `late` (`portfolio/late.py`): one
+finished sentence when their prices, the halal screen or the news are older than the
+trading calendar says they should be, else null. Find's stocks, and those `gone` from the
+halal list, carry `because` (`find/because.py`): for each screen where one became halal or
+stopped being so, whether our rule moved (`rule`), its own numbers (`company`) or perhaps
+both (`either`); absent where nothing is known. A foreign company that passes and is held
+back from the bots is `doubtful` in the stored screen, so once starred it is among `gone`,
+with `held_back` and its grade.
+
 `/api/market/names` (`find/names.py`) is what the phone's search reads: every
 name on the newest screen, funds too, with one of six states (passes, unsettled,
 left out, fails, unknown, fund), its grade and a sentence saying why.
@@ -227,7 +239,7 @@ a time or the close, an optional stop; or the opening-range breakout.
 sessions before a rule was written down are its test, later ones its paper
 (`lab/book.py`). `/api/market/opening` (`lab/opening.py`) shows today's
 gainers, losers and names in play from 16-minute-late bars, or the last stored
-session; `/api/market/lab` lists the rules, `/api/market/lab/{id}` is one
+session, up to that day's own close; `/api/market/lab` lists the rules, `/api/market/lab/{id}` is one
 rule's page. `POST /api/market/lab` writes a rule down and tests it in the
 background, one test at a time: gated by the token like every write (the phone
 reaches it through a fixed reader on the server that sends the token), fixed

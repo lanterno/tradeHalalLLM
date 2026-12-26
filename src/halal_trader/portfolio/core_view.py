@@ -74,7 +74,7 @@ async def build(
     engine: AsyncEngine, settings: Any, *, now: datetime | None = None
 ) -> dict[str, Any]:
     from halal_trader.compliance.purification import paper_positions
-    from halal_trader.compliance.sectors import sector_of
+    from halal_trader.compliance.sectors import company_sector
     from halal_trader.core.heartbeat import CORE_TRADE, DAILY_JOBS, core_running, scheduled_at
     from halal_trader.data.store import last_closes
     from halal_trader.execution.ledger import equity_history
@@ -177,7 +177,7 @@ async def build(
             {
                 "symbol": symbol,
                 "name": names.get(symbol),
-                "sector": sector_of(row.sic_description if row else None),
+                "sector": company_sector(symbol, row.sic_description if row else None),
                 "shares": rounded(pos.get("qty"), 6),
                 "value": money(value),
                 "weight": ratio(weight),

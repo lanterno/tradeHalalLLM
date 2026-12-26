@@ -1,0 +1,150 @@
+{
+ "session": "2026-12-24",
+ "previous": "2026-12-23",
+ "screen": "2026-12-26",
+ "screens": [
+  "2026-12-26",
+  "2026-12-23",
+  "2026-12-22"
+ ],
+ "stocks": [
+  {
+   "symbol": "AAA",
+   "sector": "Semiconductors",
+   "grade": "A",
+   "grade_use": 0.3333,
+   "tightest": "debt_ratio",
+   "close": 101.0,
+   "change": 0.01,
+   "r3m": null,
+   "r1y": null,
+   "from_high": 0.0,
+   "market_cap": 10100000000.0,
+   "pe": null,
+   "fcf_yield": null,
+   "roe": null,
+   "gross_margin": null,
+   "operating_margin": null,
+   "revenue_growth": null,
+   "name": "AAA",
+   "filed": null,
+   "history": [
+    "A",
+    "A",
+    "A"
+   ],
+   "sessions": 2,
+   "year": [
+    0
+   ],
+   "quarter": [
+    0,
+    200
+   ]
+  },
+  {
+   "symbol": "BACK",
+   "sector": "Semiconductors",
+   "grade": "A",
+   "grade_use": 0.3333,
+   "tightest": "debt_ratio",
+   "close": 101.0,
+   "change": 0.01,
+   "r3m": null,
+   "r1y": null,
+   "from_high": 0.0,
+   "market_cap": 10100000000.0,
+   "pe": null,
+   "fcf_yield": null,
+   "roe": null,
+   "gross_margin": null,
+   "operating_margin": null,
+   "revenue_growth": null,
+   "name": "BACK",
+   "filed": null,
+   "history": [
+    "A",
+    "not_halal",
+    null
+   ],
+   "because": {
+    "2026-12-26": "company"
+   },
+   "sessions": 2,
+   "year": [
+    0
+   ],
+   "quarter": [
+    0,
+    200
+   ]
+  }
+ ],
+ "medians": {
+  "pe": {},
+  "fcf_yield": {},
+  "roe": {},
+  "gross_margin": {},
+  "operating_margin": {},
+  "revenue_growth": {},
+  "r1y": {},
+  "r3m": {},
+  "change": {},
+  "from_high": {},
+  "grade_use": {},
+  "market_cap": {}
+ },
+ "year_median": null,
+ "lenses": [],
+ "gone": [
+  {
+   "symbol": "ABROAD",
+   "name": "ABROAD",
+   "history": [
+    "doubtful",
+    "doubtful",
+    null
+   ],
+   "held_back": true,
+   "grade": "C"
+  },
+  {
+   "symbol": "FAILS",
+   "name": "FAILS",
+   "history": [
+    "doubtful",
+    null,
+    null
+   ]
+  },
+  {
+   "symbol": "FILED",
+   "name": "FILED",
+   "history": [
+    null,
+    "not_halal",
+    "A"
+   ],
+   "because": {
+    "2026-12-23": "either"
+   }
+  },
+  {
+   "symbol": "RULE",
+   "name": "RULE",
+   "history": [
+    "not_halal",
+    "not_halal",
+    "A"
+   ],
+   "because": {
+    "2026-12-23": "rule"
+   }
+  }
+ ],
+ "stars": [
+  "ABROAD",
+  "FAILS"
+ ],
+ "late": null
+}

@@ -24,11 +24,25 @@ from fastapi.responses import JSONResponse
 from halal_trader.core.context import DashboardContext
 from halal_trader.web.body import json_object
 from halal_trader.web.dependencies import get_ctx
+from halal_trader.web.soft import soft
 
 logger = logging.getLogger(__name__)
 
 OPENING_FRESH_S: Final = 60
 RULES_A_DAY: Final = 20
+
+
+async def _with_late(ctx: DashboardContext, value: dict[str, Any]) -> JSONResponse:
+    """The Opening with its ``late``, worked out now and not with the kept answer."""
+    from halal_trader.market_hours import now_eastern
+    from halal_trader.portfolio import late
+
+    said = None
+    if "unavailable" not in value:
+        now = now_eastern()
+        news = await soft("newest news", late.newest_news(ctx.engine, now), None)
+        said = late.opening(value["session"], live=value["live"], news=news, now=now)
+    return JSONResponse({**value, "late": said})
 
 
 def register(app: FastAPI) -> None:
@@ -45,7 +59,7 @@ def register(app: FastAPI) -> None:
         async with lock:
             hit = kept.get("opening")
             if hit is not None and time.monotonic() - hit[0] < OPENING_FRESH_S:
-                return JSONResponse(hit[1])
+                return await _with_late(ctx, hit[1])
             try:
                 value = await opening.build(
                     ctx.engine, ctx.settings, ctx.settings.resolve_data_dir(), now=now_eastern()
@@ -53,10 +67,11 @@ def register(app: FastAPI) -> None:
             except Exception as exc:  # noqa: BLE001 -- the last good answer stands in
                 logger.warning("opening not read: %r", exc)
                 if hit is not None:
-                    return JSONResponse({**hit[1], "stale": True})
-                return JSONResponse({"unavailable": "the morning's bars could not be read"})
+                    return await _with_late(ctx, {**hit[1], "stale": True})
+                value = {"unavailable": "the morning's bars could not be read"}
+                return await _with_late(ctx, value)
             kept["opening"] = (time.monotonic(), value)
-            return JSONResponse(value)
+            return await _with_late(ctx, value)
 
     @app.get("/api/market/lab")
     async def api_lab(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:

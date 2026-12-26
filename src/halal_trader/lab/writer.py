@@ -174,7 +174,7 @@ async def write_session(engine: AsyncEngine, market: Any, data_dir: Path, day: d
     return d
 
 
-def _bars_open(day: date) -> int:
+def bars_open(day: date) -> int:
     """How many of the 78 bars lie before ``day``'s close."""
     close = effective_close_time(day)
     return min(store.BARS, ((close.hour - 9) * 60 + close.minute - 30) // 5)
@@ -200,8 +200,8 @@ def trim_half_days(data_dir: Path) -> list[date]:
         half = [
             k
             for k, p in enumerate(paths)
-            if _bars_open(day := date.fromisoformat(p.name[:10])) < store.BARS
-            and not np.isnan(store.load(p).bars[:, _bars_open(day) :]).all()
+            if bars_open(day := date.fromisoformat(p.name[:10])) < store.BARS
+            and not np.isnan(store.load(p).bars[:, bars_open(day) :]).all()
         ]
         if not half:
             return []
@@ -226,7 +226,7 @@ def trim_half_days(data_dir: Path) -> list[date]:
                     first=d.first + first,
                     usual=(d.usual + usual).astype(np.float32),
                 )
-            if (upto := _bars_open(d.day)) < store.BARS:
+            if (upto := bars_open(d.day)) < store.BARS:
                 bars = d.bars.copy()
                 bars[:, upto:] = np.nan
                 new = replace(new, bars=bars)

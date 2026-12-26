@@ -12,16 +12,16 @@ POST /api/market/find/lens {id?, name, rules, sort, cloth} — save a lens of on
      own, new (201) or changed; answers it as the table lists it.
 POST /api/market/find/lens/{id}/remove — take one down.
 
-All but the splits come from the database. An answer is kept until the stars or lenses change,
-or five minutes. The writes are gated by the token like every other.
+All but the splits come from the database. The answers are kept and made again in the
+background (web/ready.py); one that rests on the stars or lenses is made on the spot when
+they change. ``late`` on Find says when its prices or its screen are older than they should
+be (portfolio/late.py). The writes are gated by the token like every other.
 """
 
 from __future__ import annotations
 
-import asyncio
-import logging
-import time
-from typing import Any, Final
+from datetime import datetime
+from typing import Any
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -29,86 +29,85 @@ from fastapi.responses import JSONResponse
 from halal_trader.core.context import DashboardContext
 from halal_trader.web.body import json_object
 from halal_trader.web.dependencies import get_ctx
+from halal_trader.web.ready import Kept
 
-logger = logging.getLogger(__name__)
 
-FRESH_S: Final = 300
+def _shelf(ctx: DashboardContext) -> Any:
+    from halal_trader.find.shelf import Shelf
+
+    return Shelf(ctx.settings.resolve_data_dir())
+
+
+async def _make_names(ctx: DashboardContext) -> dict[str, Any]:
+    from halal_trader.find import names
+    from halal_trader.market_hours import today_eastern
+
+    return await names.build(ctx.engine, today=today_eastern())
+
+
+async def _make_closes(ctx: DashboardContext) -> dict[str, Any]:
+    from halal_trader.data.alpaca_market import AlpacaMarketData
+    from halal_trader.find import closes
+    from halal_trader.market_hours import today_eastern
+
+    market = AlpacaMarketData.from_settings(ctx.settings)
+    try:
+        return await closes.build(ctx.engine, market, today=today_eastern())
+    finally:
+        await market.aclose()
+
+
+async def _make_table(ctx: DashboardContext) -> dict[str, Any]:
+    from halal_trader.find import table
+    from halal_trader.market_hours import today_eastern
+
+    return await table.build(ctx.engine, _shelf(ctx), today=today_eastern())
+
+
+async def _make_record(ctx: DashboardContext) -> dict[str, Any]:
+    from halal_trader.find import record
+    from halal_trader.market_hours import today_eastern
+
+    return await record.build(ctx.engine, _shelf(ctx), today=today_eastern())
+
+
+def _late(found: dict[str, Any], now: datetime) -> str | None:
+    from halal_trader.portfolio import late
+
+    if "unavailable" in found:
+        return None
+    return late.prices(found["session"], late.owed_close(now)) or late.screen(found["screen"], now)
 
 
 def register(app: FastAPI) -> None:
-    kept: dict[str, tuple[float, tuple[int, ...], dict[str, Any]]] = {}
-    # a lock each: a record being worked out must not hold the table back
-    locks = {
-        "names": asyncio.Lock(),
-        "closes": asyncio.Lock(),
-        "table": asyncio.Lock(),
-        "record": asyncio.Lock(),
-    }
+    def shelf_version(ctx: DashboardContext) -> object:
+        return _shelf(ctx).version()
 
-    def _shelf(ctx: DashboardContext) -> Any:
-        from halal_trader.find.shelf import Shelf
-
-        return Shelf(ctx.settings.resolve_data_dir())
-
-    async def _kept(ctx: DashboardContext, key: str, make: Any) -> JSONResponse:
-        from halal_trader.find.table import NoTable
-
-        shelf = _shelf(ctx)
-        async with locks[key]:
-            hit, version = kept.get(key), shelf.version()
-            if hit is not None and time.monotonic() - hit[0] < FRESH_S and hit[1] == version:
-                return JSONResponse(hit[2])
-            try:
-                value = await make(shelf)
-            except NoTable as exc:
-                return JSONResponse({"unavailable": str(exc)})
-            except Exception as exc:  # noqa: BLE001 -- the last good answer stands in
-                logger.warning("find: %s not made: %r", key, exc)
-                if hit is not None:
-                    return JSONResponse(hit[2])
-                return JSONResponse({"unavailable": "the screen could not be read"})
-            kept[key] = (time.monotonic(), version, value)
-            return JSONResponse(value)
+    unread = "the screen could not be read"
+    names = Kept("names", _make_names, unread=unread)
+    table = Kept("find", _make_table, unread=unread, version=shelf_version)
+    record = Kept("find record", _make_record, unread=unread, version=shelf_version)
+    closes = Kept("closes", _make_closes, unread=unread)
+    app.state.ready[:0] = (names, table, record, closes)  # before the board
 
     @app.get("/api/market/names")
     async def api_names(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
-        from halal_trader.find import names
-        from halal_trader.market_hours import today_eastern
-
-        return await _kept(ctx, "names", lambda _: names.build(ctx.engine, today=today_eastern()))
+        return JSONResponse(await names.get(ctx))
 
     @app.get("/api/market/closes")
     async def api_closes(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
-        from halal_trader.data.alpaca_market import AlpacaMarketData
-        from halal_trader.find import closes
-        from halal_trader.market_hours import today_eastern
-
-        async def make(_: Any) -> dict[str, Any]:
-            market = AlpacaMarketData.from_settings(ctx.settings)
-            try:
-                return await closes.build(ctx.engine, market, today=today_eastern())
-            finally:
-                await market.aclose()
-
-        return await _kept(ctx, "closes", make)
+        return JSONResponse(await closes.get(ctx))
 
     @app.get("/api/market/find")
     async def api_find(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
-        from halal_trader.find import table
-        from halal_trader.market_hours import today_eastern
+        from halal_trader.market_hours import now_eastern
 
-        return await _kept(
-            ctx, "table", lambda shelf: table.build(ctx.engine, shelf, today=today_eastern())
-        )
+        found = await table.get(ctx)
+        return JSONResponse({**found, "late": _late(found, now_eastern())})
 
     @app.get("/api/market/find/record")
     async def api_find_record(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
-        from halal_trader.find import record
-        from halal_trader.market_hours import today_eastern
-
-        return await _kept(
-            ctx, "record", lambda shelf: record.build(ctx.engine, shelf, today=today_eastern())
-        )
+        return JSONResponse(await record.get(ctx))
 
     @app.post("/api/market/find/star")
     async def api_star(request: Request, ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:

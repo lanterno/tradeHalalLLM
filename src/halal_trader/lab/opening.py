@@ -21,6 +21,7 @@ from typing import Any, Final
 import numpy as np
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from halal_trader.compliance.sectors import shown_sector
 from halal_trader.lab import engine as lab_engine
 from halal_trader.lab import rules, store, writer
 from halal_trader.market_hours import MARKET_TZ, is_trading_day
@@ -46,7 +47,7 @@ def name_view(d: store.Day, i: int, upto: int) -> dict[str, Any] | None:
     first = float(d.first[i])
     return {
         "symbol": d.symbols[i],
-        "sector": d.sectors[i],
+        "sector": shown_sector(d.symbols[i], d.sectors[i]),
         "grade": d.grades[i] or None,
         "previous_close": _r(prev),
         "open": _r(open0),
@@ -140,13 +141,13 @@ async def build(
             )
         finally:
             await market.aclose()
-        upto = min(store.BARS, (seen.hour * 60 + seen.minute - 570) // 5)
+        upto = min(writer.bars_open(today), (seen.hour * 60 + seen.minute - 570) // 5)
     else:
         paths = store.days(data_dir)
         if not paths:
             return {"unavailable": "the lab has no sessions stored yet"}
         d = store.load(paths[-1])
-        upto = store.BARS
+        upto = writer.bars_open(d.day)
     as_of = datetime.combine(d.day, time(9, 30), MARKET_TZ) + timedelta(minutes=5 * upto)
     return {
         "session": d.day.isoformat(),

@@ -12,25 +12,35 @@ the same lists.
 What "joined" and "left" compare is the table a session earlier: that session's
 closes, and the names and grades of the screen that stood then. The filings' figures
 are today's on both sides, so a new report shows as a change only through the price.
+
+Where a company became halal or stopped being so, ``because`` says whether our rule or
+the company moved (because.py). A foreign company that passes and is held back from the
+bots is ``doubtful`` in the stored screen and so among ``gone`` when it is starred: it
+carries ``held_back`` and the grade it earns, so nobody reads it as failing.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import date, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
 from typing import Any, Final
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from halal_trader.compliance.aaoifi import grade
+from halal_trader.compliance.foreign import grade_shown, held_back
 from halal_trader.compliance.sectors import company_sector
-from halal_trader.find import lenses, shelf
+from halal_trader.find import because, lenses, shelf
 from halal_trader.find.lenses import Lens
+from halal_trader.market_hours import MARKET_TZ
 from halal_trader.portfolio import stock_numbers
 from halal_trader.portfolio.home import clean_name
+
+logger = logging.getLogger(__name__)
 
 SCREENS: Final = 12  # how many past screens a stock's grade is shown over
 YEAR: Final = 252  # sessions
@@ -63,6 +73,9 @@ class Raw:
     rows: Sequence[Any]  # the newest screen's halal names with their numbers
     closes: Mapping[str, Sequence[tuple[date, float]]]  # oldest first
     names: Mapping[str, str]
+    # symbol -> the newer screen of a change -> why (because.Word)
+    because: Mapping[str, Mapping[date, str]] = field(default_factory=dict)
+    held: Mapping[str, str | None] = field(default_factory=dict)  # held back now -> its grade
 
 
 def _sig(x: float | None, digits: int = 5) -> float | None:
@@ -89,7 +102,8 @@ async def read(engine: AsyncEngine, *, on_or_before: date, also: Sequence[str] =
         past = (
             await conn.execute(
                 text(
-                    "SELECT as_of, symbol, verdict, metrics FROM halal_screen_current "
+                    "SELECT as_of, symbol, verdict, metrics, reasons, method "
+                    "FROM halal_screen_current "
                     "WHERE as_of = ANY(:d)"
                 ),
                 {"d": screens},
@@ -117,9 +131,18 @@ async def read(engine: AsyncEngine, *, on_or_before: date, also: Sequence[str] =
             )
         ).all()
         history: dict[str, dict[date, str]] = {}
+        stored: dict[str, dict[date, because.Stored]] = {}
+        held: dict[str, str | None] = {}
         for r in past:
             graded = grade(r.verdict, r.metrics or {})
             history.setdefault(r.symbol, {})[r.as_of] = graded.letter if graded else r.verdict
+            reasons = r.reasons or []
+            stored.setdefault(r.symbol, {})[r.as_of] = because.Stored(
+                r.verdict, reasons, r.method, r.metrics or {}
+            )
+            if r.as_of == screens[0] and held_back(r.verdict, reasons):
+                earned = grade_shown(r.verdict, reasons, r.metrics)
+                held[r.symbol] = earned.letter if earned else None
         wanted = {s for s, h in history.items() if any(v in lenses.GRADES for v in h.values())}
         named = (
             await conn.execute(
@@ -136,7 +159,53 @@ async def read(engine: AsyncEngine, *, on_or_before: date, also: Sequence[str] =
         rows,
         closes,
         {r.symbol: clean_name(r.name) or r.symbol for r in named},
+        await _because(engine, screens, stored),
+        held,
     )
+
+
+async def _because(
+    engine: AsyncEngine,
+    screens: Sequence[date],
+    stored: Mapping[str, Mapping[date, because.Stored]],
+) -> dict[str, dict[date, str]]:
+    """Why each change between two screens in a row, of the companies on both."""
+    changes = [
+        (symbol, older, newer)
+        for symbol, by in stored.items()
+        for newer, older in zip(screens, screens[1:], strict=False)
+        if newer in by and older in by and because.crossed(by[older], by[newer])
+    ]
+    if not changes:
+        return {}
+    filed: dict[str, list[date]] = {}
+    unread = False
+    try:
+        async with engine.connect() as conn:
+            for r in await conn.execute(
+                text(
+                    "SELECT symbol, published_at FROM events WHERE symbol = ANY(:s) "
+                    "AND published_at >= :a AND kind = ANY(:k)"
+                ),
+                {
+                    "s": sorted({s for s, _, _ in changes}),
+                    "a": datetime.combine(screens[-1], time(0), MARKET_TZ),
+                    "k": list(because.FILINGS),
+                },
+            ):
+                filed.setdefault(r.symbol, []).append(r.published_at.astimezone(MARKET_TZ).date())
+    except Exception as exc:  # noqa: BLE001 -- not known, so it may have filed
+        logger.warning("find: filings between the screens not read: %r", exc)
+        unread = True
+    out: dict[str, dict[date, str]] = {}
+    for symbol, older, newer in changes:
+        was, now = stored[symbol][older], stored[symbol][newer]
+        # A foreign company's reports are not among the events: it may have filed too.
+        unsure = unread or bool(was.metrics.get("accounts") or now.metrics.get("accounts"))
+        reported = unsure or any(older <= d <= newer for d in filed.get(symbol, ()))
+        if (why := because.word(was, now, filed=reported)) is not None:
+            out.setdefault(symbol, {})[newer] = why
+    return out
 
 
 def session_of(raw: Raw) -> date:
@@ -246,6 +315,18 @@ def _lens_view(
     }
 
 
+def _why(raw: Raw, symbol: str) -> dict[str, Any]:
+    said = raw.because.get(symbol)
+    return {"because": {d.isoformat(): w for d, w in said.items()}} if said else {}
+
+
+def _held(raw: Raw, symbol: str) -> dict[str, Any]:
+    if symbol not in raw.held:
+        return {}
+    letter = raw.held[symbol]
+    return {"held_back": True, **({"grade": letter} if letter else {})}
+
+
 def make(raw: Raw, own: Sequence[Lens], stars: Sequence[str]) -> dict[str, Any]:
     """The whole answer, from what was read. Pure: a test gives it rows of its own."""
     session = session_of(raw)
@@ -271,6 +352,7 @@ def make(raw: Raw, own: Sequence[Lens], stars: Sequence[str]) -> dict[str, Any]:
                 "name": raw.names.get(s, s),
                 "filed": filed.get(s),
                 "history": [past.get(d) for d in raw.screens],
+                **_why(raw, s),
                 **_drawn(closes),
             }
         )
@@ -285,7 +367,13 @@ def make(raw: Raw, own: Sequence[Lens], stars: Sequence[str]) -> dict[str, Any]:
         "year_median": here.year,
         "lenses": [_lens_view(x, (now, here), before) for x in (*lenses.LENSES, *own)],
         "gone": [
-            {"symbol": s, "name": raw.names.get(s, s), "history": [h.get(d) for d in raw.screens]}
+            {
+                "symbol": s,
+                "name": raw.names.get(s, s),
+                "history": [h.get(d) for d in raw.screens],
+                **_why(raw, s),
+                **_held(raw, s),
+            }
             for s, h in sorted(raw.history.items())
             if s not in held
         ],

@@ -309,6 +309,7 @@ def test_a_page_carries_its_reading_and_what_is_happening_to_it(client, monkeypa
             "deep_dive": None,
             "numbers": None,
             "quote": None,
+            "halal": {"screen": "2026-12-26"},
         }
 
     monkeypatch.setattr(stock_page, "page", opened)

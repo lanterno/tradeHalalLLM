@@ -311,6 +311,20 @@ def test_the_night_waits_for_the_backfill_and_then_catches_up(tmp_path) -> None:
     assert writer.due(tmp_path, before) == [date(2026, 12, 17)]
 
 
+async def test_a_stored_half_day_ends_at_its_own_close(tmp_path) -> None:
+    _store_days(tmp_path, [date(2026, 12, 23), date(2026, 12, 24)])
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=MARKET_TZ)
+    got = await opening.build(None, None, tmp_path, now=now)  # type: ignore[arg-type]
+    assert (got["session"], got["as_of"]) == ("2026-12-24", "2026-12-24T18:00:00+00:00")
+
+
+def test_the_opening_shows_the_companys_own_sector() -> None:
+    d = a_day({"LRCX": (10.0, rising(10.0, 11.0, 1e6))})
+    row = opening.name_view(d, 0, store.BARS)
+    assert row is not None and row["sector"] == "Semiconductors"
+    assert d.sectors[0] != row["sector"]  # what the rules filter on has not moved
+
+
 def test_picks_wait_for_their_buy_time(tmp_path) -> None:
     rules.save(tmp_path, rules.Rule(id="late", title="Late", buy_at="11:00", top=1))
     d = a_day({"AAA": (10.0, rising(10.0, 11.0, 1e6))})

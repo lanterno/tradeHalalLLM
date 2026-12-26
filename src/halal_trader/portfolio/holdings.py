@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from halal_trader.compliance.sectors import sector_of
+from halal_trader.compliance.sectors import company_sector
 from halal_trader.core.num import money, ratio, rounded
 from halal_trader.data.store import last_closes
 from halal_trader.halal import strict
@@ -113,9 +113,9 @@ def failing_screen(
 def sector_values(
     values: Mapping[str, float], screen: Mapping[str, tuple[str, str | None]]
 ) -> list[tuple[str, float]]:
-    """Each sector's total value, largest first (sectors from the screen's SIC)."""
+    """Each sector's total value, largest first (the sectors a person is shown)."""
     sectors: dict[str, float] = {}
     for symbol, value in values.items():
-        sector = sector_of(screen.get(symbol, ("", None))[1])
+        sector = company_sector(symbol, screen.get(symbol, ("", None))[1])
         sectors[sector] = sectors.get(sector, 0.0) + value
     return sorted(sectors.items(), key=lambda kv: -kv[1])

@@ -62,6 +62,13 @@ DEBT_LIMIT = 0.30
 CASH_LIMIT = 0.30
 IMPURE_INCOME_LIMIT = 0.05
 RECEIVABLES_LIMIT = 0.49  # S&P Shariah: accounts receivable < 49% of market cap
+# Each ratio's name in a verdict's reasons ("<name> 30.0% >= 30%" when over its limit).
+RATIO_NAMES: Final[Mapping[str, str]] = {
+    "debt_ratio": "interest-bearing debt / market cap",
+    "cash_ratio": "cash and interest-bearing securities / market cap",
+    "impure_income_ratio": "interest income / revenue",
+    "receivables_ratio": "accounts receivable / market cap",
+}
 # Yield assumed on cash and interest-bearing securities when a company does
 # not report its interest income: at or above US bill yields in most years
 # since 2016, so the estimate errs high.
@@ -431,10 +438,10 @@ def _judge(f: Fundamentals) -> ScreenResult:
             metrics,
         )
     for name, value, limit in (
-        ("interest-bearing debt / market cap", debt_ratio, DEBT_LIMIT),
-        ("cash and interest-bearing securities / market cap", cash_ratio, CASH_LIMIT),
-        ("interest income / revenue", impure_ratio, IMPURE_INCOME_LIMIT),
-        ("accounts receivable / market cap", receivables_ratio, RECEIVABLES_LIMIT),
+        (RATIO_NAMES["debt_ratio"], debt_ratio, DEBT_LIMIT),
+        (RATIO_NAMES["cash_ratio"], cash_ratio, CASH_LIMIT),
+        (RATIO_NAMES["impure_income_ratio"], impure_ratio, IMPURE_INCOME_LIMIT),
+        (RATIO_NAMES["receivables_ratio"], receivables_ratio, RECEIVABLES_LIMIT),
     ):
         if value is None:
             missing.append(name)

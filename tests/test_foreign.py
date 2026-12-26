@@ -745,7 +745,9 @@ def test_only_what_speaks_to_a_person_can_tell_a_held_back_pass_from_a_doubt() -
         "compliance/foreign.py",
         "compliance/plain.py",
         "compliance/preview.py",
+        "find/because.py",
         "find/names.py",
+        "find/table.py",  # among ``gone`` only: its halal stocks go by the verdict
         "portfolio/stock_page.py",
     }
     knows = re.compile(r"held_back|HELD_BACK|grade_shown|compliance\.plain import")

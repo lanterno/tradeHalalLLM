@@ -29,6 +29,7 @@ from halal_trader.core.event_bus import EventBus
 from halal_trader.db.models import init_db
 from halal_trader.db.repository import Repository
 from halal_trader.portfolio.analytics import PerformanceAnalytics
+from halal_trader.web.ready import keep_ready
 from halal_trader.web.routes import register_all
 
 logger = logging.getLogger(__name__)
@@ -124,10 +125,11 @@ def create_app() -> Any:
         watchdog_task, notifier = _start_watchdog(engine, settings)
         lab_task = _start_lab(engine, settings)
         find_task = _start_find(engine, settings)
+        ready_task = asyncio.create_task(keep_ready(ctx, _app.state.ready), name="market-ready")
         try:
             yield
         finally:
-            for task in (watchdog_task, lab_task, find_task):
+            for task in (watchdog_task, lab_task, find_task, ready_task):
                 if task is not None:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
@@ -180,6 +182,7 @@ def create_app() -> Any:
         response.headers["X-Request-ID"] = rid
         return response
 
+    app.state.ready = []  # the market's kept answers, in the order they are made (web/ready.py)
     register_all(app)
 
     if _DASHBOARD_DIST.exists():

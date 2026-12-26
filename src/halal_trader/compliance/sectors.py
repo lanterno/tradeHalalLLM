@@ -12,8 +12,10 @@ excludes.
 (halal/sector_limits.py), the lab's stored sessions and the pre-registered
 research are built on it, so it does not move. ``company_sector`` is what a
 person sees and what a company is compared with (the board, the stock page's
-medians, Find): the same, corrected company by company where the filed industry
-puts it among strangers. Nothing trades on ``company_sector``.
+medians, Find, the core's page, the weights on Home and Risk): the same, corrected
+company by company where the filed industry puts it among strangers. Nothing trades
+on ``company_sector``. ``shown_sector`` is the same answer for whoever holds a
+sector already read from the filing, as the lab's stored sessions do (the Opening).
 """
 
 from __future__ import annotations
@@ -146,7 +148,21 @@ _COMPANIES: dict[str, str] = {
         "Computer hardware",
     ),
     **dict.fromkeys(
-        ("A", "WAT", "ILMN", "RVTY", "BRKR", "BIO", "TXG", "DHR", "MCK", "CAH", "HNGE", "DOCS"),
+        (
+            "A",
+            "WAT",
+            "ILMN",
+            "RVTY",
+            "BRKR",
+            "BIO",
+            "TXG",
+            "DHR",
+            "MCK",
+            "CAH",
+            "HNGE",
+            "DOCS",
+            "TMO",
+        ),
         "Healthcare",
     ),
     **dict.fromkeys(
@@ -175,4 +191,9 @@ SECTORS: tuple[str, ...] = (*dict.fromkeys(sector for sector, _ in _RULES), OTHE
 
 def company_sector(symbol: str, sic_description: str | None) -> str:
     """The sector ``symbol`` is shown in and compared within."""
-    return _COMPANIES.get(symbol.upper()) or sector_of(sic_description)
+    return shown_sector(symbol, sector_of(sic_description))
+
+
+def shown_sector(symbol: str, filed_sector: str) -> str:
+    """``company_sector``, from the sector its filed industry gives (``sector_of``)."""
+    return _COMPANIES.get(symbol.upper()) or filed_sector

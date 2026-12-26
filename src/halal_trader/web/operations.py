@@ -322,15 +322,10 @@ async def _llm(engine: AsyncEngine, settings: Any, now: datetime) -> dict[str, A
 async def _freshness(engine: AsyncEngine, now: datetime) -> list[dict[str, Any]]:
     from halal_trader.halal import strict
     from halal_trader.portfolio.core_executor import MAX_SCREEN_AGE
+    from halal_trader.portfolio.late import owed_close
 
     today = now.astimezone(MARKET_TZ).date()
-    # The newest close a finished evening run should have stored.
-    research_at = hb.scheduled_at(hb.DAILY_JOBS[hb.RESEARCH], today)
-    expected_close = (
-        today
-        if is_trading_day(today) and now >= research_at + hb.DAILY_JOBS[hb.RESEARCH].grace
-        else previous_trading_day(today)
-    )
+    expected_close = owed_close(now)
     async with engine.connect() as conn:
         spy = (
             await conn.execute(

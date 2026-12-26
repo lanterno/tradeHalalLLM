@@ -3,8 +3,9 @@ market and what the automation does next (assembled in portfolio/home.py).
 
 GET /api/market/board — the halal stocks that moved and traded most in the
 latest session (portfolio/market_board.py). It reads Alpaca, not the database,
-so one answer is kept for a few minutes and every open tab shares it; its
-`market` (open or closed, and until when) is read at each request.
+so one answer is kept (five minutes in session, else made again in the background:
+web/ready.py) and every open tab shares it; its `market` (open or closed, and until
+when) and `late` (portfolio/late.py) are read at each request.
 
 GET /api/market/history/{symbol}?range=1D|1W|1M|3M|1Y|5Y and
 GET /api/market/stock/{symbol} — one stock's chart and page, opened from the
@@ -27,6 +28,7 @@ from fastapi.responses import JSONResponse
 
 from halal_trader.core.context import DashboardContext
 from halal_trader.web.dependencies import get_ctx
+from halal_trader.web.ready import LASTS_S, Kept
 
 logger = logging.getLogger(__name__)
 
@@ -35,17 +37,17 @@ FRESH_OPEN_S = 300
 FRESH_CLOSED_S = 1800
 
 
-class _Board:
-    def __init__(self) -> None:
-        self.lock = asyncio.Lock()
-        self.value: dict[str, Any] | None = None
-        self.at = 0.0
+async def _make_board(ctx: DashboardContext) -> dict[str, Any]:
+    from halal_trader.portfolio import market_board
 
-    def fresh(self) -> bool:
-        if self.value is None:
-            return False
-        ttl = FRESH_CLOSED_S if self.value.get("complete") else FRESH_OPEN_S
-        return time.monotonic() - self.at < ttl
+    return await market_board.build(ctx.engine, ctx.settings)
+
+
+def _board_lasts(board: dict[str, Any]) -> float:
+    """A whole session's board holds until the next one opens."""
+    from halal_trader.market_hours import is_market_open_local
+
+    return LASTS_S if board.get("complete") and not is_market_open_local() else FRESH_OPEN_S
 
 
 class _Pages:
@@ -79,7 +81,13 @@ class _Pages:
 
 
 def register(app: FastAPI) -> None:
-    board = _Board()
+    board = Kept(
+        "market board",
+        _make_board,
+        unread="Alpaca's bars could not be read",
+        lasts=_board_lasts,
+    )
+    app.state.ready.append(board)
     pages = _Pages()
     readings: dict[str, Any] = {}  # the deep dives' writer, made at the first page
 
@@ -92,18 +100,16 @@ def register(app: FastAPI) -> None:
     @app.get("/api/market/board")
     async def api_market_board(ctx: DashboardContext = Depends(get_ctx)) -> JSONResponse:
         from halal_trader.market_hours import now_eastern
-        from halal_trader.portfolio import market_board
+        from halal_trader.portfolio import late, market_board
 
-        async with board.lock:
-            if not board.fresh():
-                try:
-                    board.value = await market_board.build(ctx.engine, ctx.settings)
-                    board.at = time.monotonic()
-                except Exception as exc:  # noqa: BLE001 -- a failed read keeps the last board
-                    logger.warning("market board not refreshed: %r", exc)
-            current = board.value or {"unavailable": "Alpaca's bars could not be read"}
-            # The clock is read now, not with the cached board.
-            return JSONResponse({**current, "market": market_board.clock(now_eastern())})
+        current, now = await board.get(ctx), now_eastern()
+        said = None
+        if "unavailable" not in current:
+            said = late.prices(current["session"], late.closed_session(now)) or late.screen(
+                current["screen"], now
+            )
+        # The clock is read now, not with the kept board.
+        return JSONResponse({**current, "market": market_board.clock(now), "late": said})
 
     def _ttl(now: Any) -> float:
         from halal_trader.portfolio import market_board
@@ -144,7 +150,7 @@ def register(app: FastAPI) -> None:
         from halal_trader.compliance.sec import SecClient
         from halal_trader.data.alpaca_market import AlpacaMarketData
         from halal_trader.market_hours import now_eastern
-        from halal_trader.portfolio import stock_page
+        from halal_trader.portfolio import late, stock_page
 
         symbol = symbol.upper()
         if not stock_page.valid_symbol(symbol):
@@ -164,11 +170,18 @@ def register(app: FastAPI) -> None:
 
         value, read = await pages.get(f"stock:{symbol}", _ttl(now), make)
         if not read:
-            return JSONResponse({"unavailable": "Alpaca's bars could not be read"})
+            return JSONResponse({"unavailable": "Alpaca's bars could not be read", "late": None})
         if value is None:
             return JSONResponse({"error": f"{symbol} is not in the halal screen"}, status_code=404)
+        # A stock that did not trade is not late: the market fund read beside it says whether
+        # a newer session has come.
+        page = {k: v for k, v in value.items() if k != "market_session"}
+        shown = max((page["quote"] or {}).get("session") or "", value.get("market_session") or "")
+        said = late.prices(shown or None, late.closed_session(now)) or late.screen(
+            page["halal"]["screen"], now
+        )
         # The reading is looked up at every request, not kept with the page.
-        return JSONResponse(await _writer(ctx).attach(value, now=now))
+        return JSONResponse({**await _writer(ctx).attach(page, now=now), "late": said})
 
     def _writer(ctx: DashboardContext) -> Any:
         from halal_trader.portfolio import stock_reading

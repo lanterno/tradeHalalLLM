@@ -330,6 +330,8 @@ async def page(
         "industry": row.sic_description,
         "delay_minutes": DELAY_MINUTES,
         "quote": q,
+        # The newest session the market has: the route judges by it whether the page is late.
+        "market_session": bench[-1].day.isoformat() if bench else None,
         "risk": risk(mine, bench),
         "halal": halal_view(row),
         "numbers": await numbers(engine, row, price=q["close"] if q else None, sec=sec, now=now),
