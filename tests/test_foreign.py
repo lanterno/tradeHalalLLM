@@ -716,3 +716,32 @@ def test_every_row_holds_together_and_can_be_looked_up_where_it_was_read() -> No
 def test_each_figure_a_row_must_give_is_one_it_has() -> None:
     assert set(FIGURES) <= {f.name for f in fields(Accounts)}
     assert len({a.symbol for a in ACCOUNTS.values()}) == len(ACCOUNTS)
+
+
+def test_one_currency_has_one_rate_a_day() -> None:
+    """Rows are written by hand: a rate of another day or currency would stand out here."""
+    rates: dict[tuple[str, date], set[tuple[float, float | None]]] = {}
+    for a in ACCOUNTS.values():
+        rates.setdefault((a.currency, a.end), set()).add((a.per_dollar, a.per_dollar_ecb))
+    assert not {day: r for day, r in rates.items() if len(r) > 1}
+
+
+def test_what_the_rows_say_a_us_share_stands_for() -> None:
+    """The figure that is worst to get wrong, once more: Taiwan Semiconductor at one for one
+    would be worth five times too much."""
+    others = {a.symbol: a.per_us_share for a in ACCOUNTS.values() if a.per_us_share != 1}
+    assert others == {
+        "ASX": 2,
+        "BABA": 8,
+        "BHP": 2,
+        "GMAB": 0.1,
+        "GSK": 2,
+        "HLN": 2,
+        "ONC": 13,
+        "RYAAY": 2,
+        "SIMO": 4,
+        "SNY": 0.5,
+        "TS": 2,
+        "TSM": 5,
+        "UMC": 5,
+    }

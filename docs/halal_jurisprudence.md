@@ -89,7 +89,8 @@ one, the company is named instead, from its own annual report
 Until screen v16 (22 December 2026) weapons were on this list and in no
 rule: Kratos and AeroVironment passed. What was read, company by company,
 is in [`halal_reads/2026-12-22.md`](halal_reads/2026-12-22.md) and
-[`2026-12-23.md`](halal_reads/2026-12-23.md).
+[`2026-12-23.md`](halal_reads/2026-12-23.md); foreign companies are in
+[`2026-12-26.md`](halal_reads/2026-12-26.md).
 
 ---
 
@@ -224,6 +225,12 @@ exchange rate of the balance sheet's day, and the page and words of every
 figure in `halal_reads/`. Without a row, or with one figure missing, it is
 `doubtful`, whatever the rest says. A row ends fifteen months after its
 balance sheet, or when the company files another annual report.
+
+The first 46 rows are the companies a halal fund held in December 2026
+([`2026-12-26.md`](halal_reads/2026-12-26.md)). Two readers did each apart,
+and where they differed the report was opened again. That page also says how
+a line that mixes bonds with shares, a loan repaid in kind or a payment for
+metal still to be mined is counted.
 
 The rules are those of Section 2, with these differences:
 

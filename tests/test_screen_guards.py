@@ -55,6 +55,9 @@ class OneCompany:
     async def foreign_filer(self, cik: int) -> bool:
         return self.foreign
 
+    async def annual_reports(self, cik: int) -> list[tuple[str, date]]:
+        return []
+
     def filed(self, accn: str) -> date | None:
         return None
 
