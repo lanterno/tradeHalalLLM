@@ -63,7 +63,10 @@ def compute_all(klines: list[Kline]) -> dict[str, Any]:
 
     # ATR (14-period)
     if len(highs) >= 15:
-        result["atr_14"] = round(float(atr(highs, lows, closes, period=14)), 2)
+        true_range = float(atr(highs, lows, closes, period=14))
+        result["atr_14"] = round(true_range, 2)  # dollars
+        if closes[-1] > 0:
+            result["atr_pct"] = round(true_range / float(closes[-1]), 5)  # fraction of the price
 
     # ADX (14-period)
     if len(highs) >= 28:

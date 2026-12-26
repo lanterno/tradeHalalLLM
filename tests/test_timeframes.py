@@ -104,8 +104,8 @@ def test_support_resistance_extracts_bb_vwap_ema50(analyzer):
 def test_summarize_tf_combines_signals(analyzer):
     text = analyzer._summarize_tf(_ind(rsi=42, macd_hist=0.4, ema9=105, ema21=100))
     assert "RSI=42" in text
-    assert "MACD=bullish" in text
-    assert "EMA=bull cross" in text
+    assert "MACD above its signal" in text
+    assert "EMA9 above EMA21" in text
 
 
 def test_summarize_tf_handles_error_payload(analyzer):
@@ -128,3 +128,29 @@ def test_format_for_prompt_labels_alignment_buckets():
 
 def test_format_for_prompt_handles_empty():
     assert "No multi-timeframe data" in format_timeframes_for_prompt({})
+
+
+def test_the_levels_shown_are_the_nearest_to_the_price():
+    """It showed the three lowest: for AAPL at 345.67, levels 9 to 13% below."""
+    levels = [301.55, 309.94, 314.55, 341.0, 344.0, 346.26, 351.0, 360.0]
+    results = {
+        "AAPL": {
+            "alignment_score": 0.0,
+            "per_tf": {},
+            "support_resistance": [{"level": v, "source": "s"} for v in levels],
+        }
+    }
+    text = format_timeframes_for_prompt(results, {"AAPL": 345.67})
+    for near in ("$341.00 (-1.4%", "$344.00 (-0.5%", "$346.26 (+0.2%", "$351.00 (+1.5%"):
+        assert near in text
+    assert "301.55" not in text and "360" not in text
+    # Without a price nobody can say which are near.
+    assert "levels" not in format_timeframes_for_prompt(results)
+
+
+def test_an_average_price_says_the_span_it_covers():
+    from halal_trader.trading.timeframes import StockTimeframeAnalyzer
+
+    analyzer = StockTimeframeAnalyzer(broker=None)  # type: ignore[arg-type]
+    [level] = analyzer._compute_support_resistance({"1Hour": _ind(vwap=100)})
+    assert level["source"] == "average price of 7 days"

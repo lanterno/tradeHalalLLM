@@ -207,3 +207,51 @@ def test_adaptive_threshold_handles_missing_data_gracefully():
     eng = _engine(high_correlation_threshold=0.7)
     assert eng._adaptive_corr_threshold({}) == 0.7
     assert eng._adaptive_corr_threshold({"AAPL": {"error": "no data"}}) == 0.7
+
+
+def _wide(price: float, daily_range: float) -> list[Kline]:
+    """Sixty days at ``price``, each ranging ``daily_range`` dollars."""
+    half = daily_range / 2
+    return [
+        Kline(
+            open_time=i,
+            open=price,
+            high=price + half,
+            low=price - half,
+            close=price,
+            volume=1.0,
+            close_time=i + 1,
+        )
+        for i in range(60)
+    ]
+
+
+def _limits(**klines: list[Kline]) -> dict[str, float]:
+    from halal_trader.signals.indicators import compute_all
+
+    state = _engine(base_max_position_pct=0.20).evaluate(
+        klines, {s: compute_all(k) for s, k in klines.items()}, {}, {}, 10_000.0
+    )
+    return state.adjusted_position_pcts
+
+
+def test_the_range_is_a_share_of_the_price_not_dollars() -> None:
+    """Read as dollars, every name above seven cents a day came out at the 6% floor."""
+    limits = _limits(LLY=_wide(1300, 20.8), NVDA=_wide(142, 8.7), AMAT=_wide(300, 24))
+    assert limits["LLY"] == pytest.approx(0.20)  # 1.6% a day
+    assert limits["NVDA"] == pytest.approx(0.20 * 0.02 / (8.7 / 142), rel=1e-3)
+    assert limits["AMAT"] == pytest.approx(0.06)  # 8% a day: really at the floor
+
+
+def test_the_correlation_is_that_of_what_is_held() -> None:
+    eng = _engine()
+    klines = {s: _series(100, 50, 1.0) for s in ("AAPL", "MSFT", "NVDA")}
+    ind = {s: {"atr_pct": 0.02} for s in klines}
+    for held in ({}, {"AAPL": 5_000.0}):
+        state = eng.evaluate(klines, ind, held, {}, 10_000.0)
+        assert state.avg_correlation is None
+        text = eng.format_for_prompt(state)
+        assert "orrelation" not in text and "diversification" not in text
+    state = eng.evaluate(klines, ind, {"AAPL": 1.0, "MSFT": 1.0}, {}, 10_000.0)
+    assert state.avg_correlation == pytest.approx(1.0)
+    assert "Average correlation of your holdings" in eng.format_for_prompt(state)
