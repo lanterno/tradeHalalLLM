@@ -445,6 +445,7 @@ def test_the_stored_half_days_are_cut_and_what_later_days_carry_with_them(tmp_pa
         assert np.array_equal(x.bars, y.bars, equal_nan=True), a.name
         for field in ("atr", "volume", "first", "usual"):
             np.testing.assert_allclose(getattr(x, field), getattr(y, field), rtol=1e-5)
+    writer.trim_done(dirty)
     assert writer.trim_half_days(dirty) == []  # once
     assert not (dirty / "lab" / "days.trimmed").exists()
 
@@ -465,4 +466,47 @@ def test_a_trim_cut_short_in_the_move_is_finished_by_the_next(tmp_path, monkeypa
         with pytest.raises(OSError):
             writer.trim_half_days(tmp_path)
     assert writer.trim_half_days(tmp_path) == [HALF]
+    writer.trim_done(tmp_path)
     assert writer.trim_half_days(tmp_path) == []
+
+
+def test_a_trim_cut_short_before_the_paper_is_put_right_by_the_next(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from click.testing import CliRunner
+
+    from halal_trader import config
+    from halal_trader.cli.lab import trim_half_days_cmd
+
+    _with_history(tmp_path, late=20.0)
+    rules.save(
+        tmp_path,
+        rules.Rule(
+            id="to-the-close",
+            title="",
+            sell_at="close",
+            filters=(),
+            registered_at="2026-12-20T00:00:00+00:00",
+        ),
+    )
+    monkeypatch.setattr(
+        config, "get_settings", lambda: SimpleNamespace(resolve_data_dir=lambda: tmp_path)
+    )
+
+    def dies(*_: object) -> int:
+        raise OSError("the power went")
+
+    put_again: list[date] = []
+
+    def again(data_dir, since):
+        put_again.append(since)
+        return 1
+
+    with monkeypatch.context() as m:
+        m.setattr(book, "paper_again", dies)
+        assert CliRunner().invoke(trim_half_days_cmd).exit_code == 1  # the files are moved
+    monkeypatch.setattr(book, "paper_again", again)
+    first, second = (CliRunner().invoke(trim_half_days_cmd).output for _ in range(2))
+    assert len(put_again) == 1 and put_again[0] <= HALF
+    assert "1 paper sessions put again" in first
+    assert "already ends at its close" in second

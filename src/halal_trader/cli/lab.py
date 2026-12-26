@@ -66,7 +66,8 @@ def backfill_cmd(start: Any, end: Any) -> None:
 @lab.command("trim-half-days")
 def trim_half_days_cmd() -> None:
     """Cut the stored half days at their 13:00 close, once, and put the paper sessions
-    from the first rule's on them again. Run it outside market hours.
+    from the first rule's on them again. Run it outside market hours; a run cut short
+    anywhere is finished by the next.
 
     Until December 2026 a half day was stored with the few bars that traded after its
     close, and a rule held to the close sold in them. The rules' tests are not run
@@ -85,6 +86,7 @@ def trim_half_days_cmd() -> None:
     if starts:
         again = book.paper_again(data_dir, min(starts))
         console.print(f"{again} paper sessions put again on the corrected files")
+    writer.trim_done(data_dir)
 
 
 def research_rules() -> list[Any]:

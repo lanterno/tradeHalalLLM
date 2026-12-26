@@ -188,7 +188,8 @@ def trim_half_days(data_dir: Path) -> list[date]:
 
     Run it while no session is being written. The new files are all written aside
     first and then moved in, and a run cut short in the middle of the move is
-    finished by the next one.
+    finished by the next one. The same half days are returned again until
+    ``trim_done``: what was worked out from the old files has to be put right too.
     """
     folder, aside = store.folder(data_dir), data_dir / "lab" / "days.trimmed"
     ready = aside / "ready"
@@ -237,8 +238,12 @@ def trim_half_days(data_dir: Path) -> list[date]:
     trimmed = [date.fromisoformat(x) for x in json.loads(ready.read_text())]
     for path in sorted(aside.glob("*.npz")):
         path.replace(folder / path.name)
-    shutil.rmtree(aside)
     return trimmed
+
+
+def trim_done(data_dir: Path) -> None:
+    """All that rests on the trimmed half days has been put right."""
+    shutil.rmtree(data_dir / "lab" / "days.trimmed", ignore_errors=True)
 
 
 def due(data_dir: Path, now: datetime) -> list[date]:
