@@ -21,7 +21,7 @@ SNAKE = {
     "daily_bar": {"open": 99.0, "close": 100.5, "volume": 1_000_000},
     "prev_daily_bar": {"close": 98.0},
 }
-EXPECTED = Snapshot(101.0, 100.9, 101.1, 100.8, 99.0, 100.5, 1_000_000.0, 98.0)
+EXPECTED = Snapshot(101.0, 100.9, 101.1, 100.8, 99.0, 100.5, 1_000_000.0, 98.0, None, 98.0)
 
 
 def test_every_envelope_and_key_style_reads_the_same() -> None:

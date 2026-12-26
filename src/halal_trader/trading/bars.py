@@ -128,6 +128,9 @@ class Snapshot:
     previous close is then ``dailyBar``'s, and the new session has no open and no
     volume (``daily_close`` stays the last session's). Until 2026-12 every 09:30
     look measured the day's move from the close of two sessions ago.
+
+    ``daily_prev_close`` is the close before ``daily_close``, whenever the last
+    trade was: the one to compare with where ``daily_close`` is the price shown.
     """
 
     last_trade: float | None
@@ -139,6 +142,7 @@ class Snapshot:
     daily_volume: float | None
     prev_close: float | None
     last_trade_at: datetime | None = None
+    daily_prev_close: float | None = None
 
 
 def _field(entry: dict[str, Any], nodes: tuple[str, ...], keys: tuple[str, ...]) -> float | None:
@@ -193,17 +197,19 @@ def parse_snapshot(payload: Any, symbol: str) -> Snapshot | None:
         and daily_at is not None
         and daily_at.astimezone(MARKET_TZ).date() < traded_at.astimezone(MARKET_TZ).date()
     )
-    before = daily if between else ("prevDailyBar", "prev_daily_bar")
+    daily_close = _field(entry, daily, ("c", "close"))
+    daily_prev_close = _field(entry, ("prevDailyBar", "prev_daily_bar"), ("c", "close"))
     return Snapshot(
         last_trade=_field(entry, ("latestTrade", "latest_trade", "trade"), ("p", "price")),
         bid=_field(entry, ("latestQuote", "latest_quote"), ("bp", "bid_price")),
         ask=_field(entry, ("latestQuote", "latest_quote"), ("ap", "ask_price")),
         minute_close=_field(entry, ("minuteBar", "minute_bar"), ("c", "close")),
         daily_open=None if between else _field(entry, daily, ("o", "open")),
-        daily_close=_field(entry, daily, ("c", "close")),
+        daily_close=daily_close,
         daily_volume=None if between else _field(entry, daily, ("v", "volume")),
-        prev_close=_field(entry, before, ("c", "close")),
+        prev_close=daily_close if between else daily_prev_close,
         last_trade_at=traded_at,
+        daily_prev_close=daily_prev_close,
     )
 
 

@@ -47,11 +47,12 @@ def quote_row(
     s = parse_snapshot(snap or {}, symbol)
     if s is None:
         return None
-    trade, close = s.last_trade, s.daily_close
-    price = (trade or close) if in_session else (close or trade)
-    if not price:
-        return None
-    return {"symbol": symbol, "price": price, "prev_close": s.prev_close}
+    trade = (s.last_trade, s.prev_close)
+    close = (s.daily_close, s.daily_prev_close)
+    for price, before in (trade, close) if in_session else (close, trade):
+        if price:
+            return {"symbol": symbol, "price": price, "prev_close": before}
+    return None
 
 
 @dataclass(frozen=True, slots=True)
