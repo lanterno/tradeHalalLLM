@@ -17,6 +17,8 @@ function detail(p: OpsProcess): string | null {
   if (p.component === "web.watchdog") {
     const alerting = (d.alerting as string[] | undefined) ?? [];
     const suspect = (d.suspect as string[] | undefined) ?? [];
+    const data = Object.keys((d.data as Record<string, string> | undefined) ?? {});
+    if (data.length) return `ringing about the data: ${[...data, ...alerting].join(", ")}`;
     if (alerting.length) return `alerting: ${alerting.join(", ")}`;
     if (suspect.length) return `suspect: ${suspect.join(", ")}`;
     return "nothing suspect, nothing alerting";

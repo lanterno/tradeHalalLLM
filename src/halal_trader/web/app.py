@@ -92,6 +92,7 @@ def _start_watchdog(
             engine,
             notifier,
             interval_s=float(interval),
+            agent_budget_usd=settings.llm.monthly_agent_usd,
         ),
         name="fleet-watchdog",
     )

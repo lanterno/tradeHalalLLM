@@ -970,7 +970,7 @@ export interface OperationsStatus {
     jobs_due: number;
     jobs_ran: number;
     problems: string[];
-    watchdog: { suspect?: string[]; alerting?: string[] } | null;
+    watchdog: { suspect?: string[]; alerting?: string[]; data?: Record<string, string> } | null;
   };
   halt: { enabled: boolean; reason: string | null; set_by: string | null; set_at: string | null };
   jobs: OpsJob[];
