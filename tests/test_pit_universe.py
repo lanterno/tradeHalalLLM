@@ -200,15 +200,86 @@ async def test_an_eligible_firm_carries_what_its_screen_recorded(engine: AsyncEn
     }
 
 
-async def test_years_whose_delisted_names_are_missing_are_named(engine: AsyncEngine) -> None:
-    """The stored names of 2023 on lack the companies taken over since: no share of what
-    is stored can show it, and the count of names that end each year does."""
+async def _ending(engine: AsyncEngine, counts: dict[date, int]) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO monthly_bars (symbol, month, close, volume, vwap) "
+                "VALUES (:s, :m, 10, 1000, 10)"
+            ),
+            [
+                {"s": f"{chr(65 + k)}{chr(65 + i // 26)}{chr(65 + i % 26)}", "m": m}
+                for k, (m, n) in enumerate(counts.items())
+                for i in range(n)
+            ],
+        )
+
+
+# The last bars of the stored names on 26 December 2026, a tenth of the full months.
+ENDED = {
+    date(2021, 2, 1): 9,
+    date(2021, 5, 1): 11,
+    date(2021, 8, 1): 10,
+    date(2021, 11, 1): 14,
+    date(2022, 2, 1): 8,
+    date(2022, 6, 1): 8,
+    date(2022, 9, 1): 9,
+    date(2022, 12, 1): 1,
+    date(2023, 9, 1): 1,
+    date(2026, 1, 1): 1,
+    date(2026, 9, 1): 1,
+    date(2026, 10, 1): 19,  # units and rights that have not traded lately, for the most part
+    date(2026, 11, 1): 54,
+    date(2026, 12, 1): 200,
+}
+
+
+async def test_the_stretch_whose_delisted_names_are_missing_is_named_to_its_end(
+    engine: AsyncEngine,
+) -> None:
+    """The stored names lack the companies taken over since the autumn of 2022: no share of
+    what is stored can show it, and the count of names that end each quarter does."""
     from halal_trader.research.pit import pit_schedule
 
-    for year, n in ((2020, 8), (2021, 12), (2022, 9), (2023, 1), (2026, 30)):  # 2024, 2025: none
-        for i in range(n):
-            await _months(engine, f"Y{year % 100}{chr(65 + i)}", [date(year, 3, 1)], 100.0, 1e6)
+    await _ending(engine, ENDED)
     sched = await pit_schedule(engine, start=date(2023, 1, 1), end=date(2023, 2, 1), top_n=10)
-    assert sched.endings == {2020: 8, 2021: 12, 2022: 9, 2023: 1, 2024: 0, 2025: 0}
-    assert sched.missing_delistings == [2023, 2024, 2025]
-    assert "In 2023, 2024, 2025 takeovers and failures are left out" in sched.bias
+    assert max(sched.endings) == date(2026, 7, 1)
+    assert sched.endings[date(2022, 7, 1)] == 9 and sched.endings[date(2025, 4, 1)] == 0
+    assert sched.missing_delistings == [(date(2022, 10, 1), date(2026, 7, 1))]
+    assert "2021 44  2022 26  2023 1  2024 0  2025 0  2026 2 (to September 2026)" in sched.bias
+    assert (
+        "From October 2022 to September 2026 takeovers and failures are left out of the test"
+        in sched.bias
+    )
+    assert sched.bias.endswith("; later months cannot be judged yet.")
+
+
+async def test_a_new_year_s_first_bars_do_not_hide_the_year_before(engine: AsyncEngine) -> None:
+    """Once a January bar is stored, 2026 is no longer the newest year: the names that merely
+    have no recent bar must not make it look sound."""
+    from halal_trader.research.pit import endings, thin_stretches
+
+    hole = (date(2022, 10, 1), date(2026, 7, 1))
+    await _ending(engine, ENDED | {date(2027, 1, 1): 500})
+    counted = await endings(engine)
+    assert max(counted) == date(2026, 7, 1) and thin_stretches(counted) == [hole]
+    await _months(engine, "ZZZZ", [date(2027, 3, 1)], 100.0, 1e6)
+    counted = await endings(engine)  # the last quarter is counted now, and the hole stays named
+    assert counted[date(2026, 10, 1)] == 273 and thin_stretches(counted) == [hole]
+
+
+async def test_years_stored_before_any_name_ends_are_a_hole_too(engine: AsyncEngine) -> None:
+    from halal_trader.research.pit import endings, thin_stretches
+
+    await _ending(engine, ENDED)
+    await _months(engine, "LIVE", month_starts(date(2020, 1, 1), date(2026, 12, 1)), 100.0, 1e6)
+    assert thin_stretches(await endings(engine)) == [
+        (date(2020, 1, 1), date(2020, 10, 1)),
+        (date(2022, 10, 1), date(2026, 7, 1)),
+    ]
+
+
+async def test_nothing_stored_has_no_endings(engine: AsyncEngine) -> None:
+    from halal_trader.research.pit import endings, thin_stretches
+
+    assert await endings(engine) == {} and thin_stretches({}) == []
